@@ -1396,6 +1396,17 @@ body.trial-mode #main-area,body.readonly-mode.trial-mode #main-area{padding-top:
 .be-formula-bar-label{font-size:15px;color:var(--muted);font-weight:700;flex-shrink:0;}
 .be-formula-bar-input{flex:1;background:transparent;border:none;outline:none;font-size:17px;color:var(--text);font-family:var(--fm);}
 .be-actions{background:var(--surface);border-bottom:1px solid var(--border);padding:6px 10px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;flex-shrink:0;}
+/* v0.3.188 (Books step 1): New / Saved / Unsaved under the title, and the question shown over the editor */
+.be-title-wrap{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;}
+.be-title-wrap .be-title-input{flex:none;width:100%;}
+.be-save-state{font-size:14px;font-weight:700;line-height:1.2;color:var(--muted);}
+.be-save-state.saved{color:var(--green);}
+.be-save-state.unsaved{color:var(--amber);}
+.be-dlg{position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:20px;}
+.be-dlg-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:18px 16px;max-width:380px;width:100%;}
+.be-dlg-t{font-family:var(--fh);font-size:21px;font-weight:700;color:var(--white);margin-bottom:8px;}
+.be-dlg-x{font-size:17px;line-height:1.5;color:var(--text);margin-bottom:16px;word-break:break-word;}
+.be-dlg-b{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;}
 /* ── FIX 30: DASHBOARD WIDGET TOGGLES ──────────────────────── */
 .dw-row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--border);}
 .dw-row:last-child{border-bottom:none;}
@@ -2390,7 +2401,10 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
 <div id="book-editor-screen">
   <div class="be-hdr">
     <button style="background:none;border:none;color:var(--muted);font-size:27px;cursor:pointer;padding:0 4px;touch-action:manipulation;" onclick="closeBookEditor()">←</button>
-    <input class="be-title-input" id="be-title" placeholder="Untitled" autocomplete="off" spellcheck="false"/>
+    <div class="be-title-wrap">
+      <input class="be-title-input" id="be-title" placeholder="Untitled" autocomplete="off" spellcheck="false" oninput="_beMarkDirty()"/>
+      <div class="be-save-state new" id="be-save-state" role="status" aria-live="polite">New</div>
+    </div>
     <div class="be-page-badge" id="be-page-badge"></div>
     <div style="font-size:16px;color:var(--muted);flex-shrink:0" id="be-type-badge">—</div>
   </div>
@@ -2406,6 +2420,13 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
     <input class="be-formula-bar-input" id="be-formula-input" placeholder="Enter value or =formula" autocomplete="off" spellcheck="false"/>
   </div>
   <div class="be-doc-area" id="be-doc-area"><!-- injected by JS --></div>
+  <div class="be-dlg" id="be-dlg" role="dialog" aria-modal="true" aria-labelledby="be-dlg-t">
+    <div class="be-dlg-box">
+      <div class="be-dlg-t" id="be-dlg-t"></div>
+      <div class="be-dlg-x" id="be-dlg-x"></div>
+      <div class="be-dlg-b" id="be-dlg-b"></div>
+    </div>
+  </div>
 </div>
 
 <div id="update-toast">🔄 New version available — tap to update</div>
@@ -6799,7 +6820,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.187';
+const SW_VERSION  = 'v0.3.189';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -11333,9 +11354,9 @@ function renderDash(){
           <div class="db-act-ic">${dbIc(b.type==='xlsx'?'table':'file')}</div>
           <div class="db-act-b">
             <div class="db-act-t">${esc(b.name)}</div>
-            <div class="db-act-s">${b.type.toUpperCase()} · ${fmtDate(localYMD(new Date(b.updatedAt||b.createdAt||0)))}</div>
+            <div class="db-act-s">${esc(String(b.type||'').toUpperCase())} · ${fmtDate(localYMD(new Date(b.updatedAt||b.createdAt||0)))}</div>
           </div>
-          <button class="db-btn pri" onclick="openBookEditor('${b.id}')">Open</button>
+          ${_beSafeId(b.id)?`<button class="db-btn pri" onclick="openBookEditor('${b.id}')">Open</button>`:''}
         </div>`).join('')}
     </div>`;
     })() : ''}
@@ -29031,6 +29052,184 @@ function booksFmtSize(bytes) {
   return (bytes/(1024*1024)).toFixed(1) + ' MB';
 }
 
+// ── CLEAN SAVED HTML (v0.3.189, Books step 2) ─────────────────────────────────────────────
+// A Word document is stored as HTML (DATA.books[].htmlContent) and every login of the depot opens it, so what is in it must never be able to run
+// anything. THE RULE: nothing is trusted. HTML goes through _beCleanHtml(): an allow-list of tags, attributes and style properties; everything else is
+// removed (script, style, iframe, forms, svg ... together with what is inside them) or unwrapped (unknown tags such as Word's <o:p>: the text stays).
+// It runs (1) when something is pasted or dropped into the editor, (2) when a document is saved, (3) when a document or a draft is opened,
+// (4) before a document is printed or downloaded as PDF. It parses with DOMParser (an inert document: nothing runs while it is parsed) and never
+// returns anything it did not build itself; if the browser cannot parse, only the plain text comes back (it fails closed).
+const _BE_XHTML = 'http://www.w3.org/1999/xhtml';
+// removed WITH everything inside them
+const _BE_DROP = new Set(['script','style','title','head','xml','template','noscript','noembed','noframes','iframe','frame','frameset','object','embed','applet',
+  'svg','math','link','meta','base','canvas','audio','video','source','track','input','select','textarea','option','datalist','dialog']);
+// kept (after their attributes are cleaned); any other tag is unwrapped: its text and children stay, the tag goes
+const _BE_KEEP = new Set(['a','b','strong','i','em','u','s','strike','del','sub','sup','small','mark','br','hr','p','div','span','font','h1','h2','h3','h4','h5','h6',
+  'ul','ol','li','blockquote','pre','code','table','caption','colgroup','col','thead','tbody','tfoot','tr','th','td','img']);
+const _BE_VOID = new Set(['br','hr','col','img']);
+// block-level tags that are not kept as they are become a plain <div> (so the line break stays); <center> also keeps its centring
+const _BE_TO_DIV = new Set(['section','article','header','footer','main','nav','aside','figure','figcaption','address','center','form','fieldset','dl','dt','dd','details','summary']);
+const _BE_ATTR = {   // attributes allowed per tag (style is handled apart; class, id, name and every on... attribute are never kept)
+  a:['href','title'], img:['src','alt','width','height'], td:['colspan','rowspan','align','width','height','valign'], th:['colspan','rowspan','align','width','height','valign'],
+  table:['border','cellpadding','cellspacing','width','align'], col:['span','width'], colgroup:['span','width'], font:['size','color'],
+  ol:['type','start'], li:['value'], p:['align'], div:['align'], h1:['align'], h2:['align'], h3:['align'], h4:['align'], h5:['align'], h6:['align'], tr:['align','valign']
+};
+const _BE_COLOR = /^(?:#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*(?:[,/]\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
+const _BE_LEN1 = '(?:0|(?:\\d{1,4}(?:\\.\\d+)?|\\.\\d+)(?:px|pt|em|rem|%|cm|mm|in|ex))';
+const _BE_LEN_RE = new RegExp('^(?:auto|'+_BE_LEN1+')$', 'i');
+const _BE_LEN4_RE = new RegExp('^(?:auto|'+_BE_LEN1+')(?:\\s+(?:auto|'+_BE_LEN1+')){0,3}$', 'i');
+const _BE_INDENT_RE = new RegExp('^-?'+_BE_LEN1+'$', 'i');
+const _BE_BORDER_RE = /^(?:\s*(?:#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*(?:[,/]\s*[\d.]+%?\s*)?\)|\d{1,2}(?:\.\d+)?(?:px|pt)?|[a-z]{3,20}))+$/i;
+const _BE_STYLE = {   // the only style properties that survive, each with the only values it may hold; everything else (mso-*, position, display, z-index, float, url(...)) is dropped
+  'color':v=>_BE_COLOR.test(v), 'background-color':v=>_BE_COLOR.test(v), 'background':v=>_BE_COLOR.test(v),
+  'font-weight':v=>/^(?:normal|bold|bolder|lighter|[1-9]00)$/i.test(v), 'font-style':v=>/^(?:normal|italic|oblique)$/i.test(v),
+  'font-size':v=>/^(?:\d{1,3}(?:\.\d+)?(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large|larger|smaller)$/i.test(v),
+  'font-family':v=>/^[a-z0-9 ,'"_-]{1,200}$/i.test(v),
+  'text-align':v=>/^(?:left|right|center|justify|start|end)$/i.test(v),
+  'text-decoration':v=>/^(?:none|(?:underline|line-through|overline)(?:\s+(?:underline|line-through|overline))*)$/i.test(v),
+  'text-indent':v=>_BE_INDENT_RE.test(v), 'line-height':v=>/^(?:normal|\d{1,3}(?:\.\d+)?(?:px|pt|em|%)?)$/i.test(v),
+  'vertical-align':v=>/^(?:baseline|top|middle|bottom|sub|super|text-top|text-bottom)$/i.test(v),
+  'white-space':v=>/^(?:normal|nowrap|pre|pre-wrap|pre-line)$/i.test(v),
+  'list-style-type':v=>/^(?:disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none)$/i.test(v),
+  'border-collapse':v=>/^(?:collapse|separate)$/i.test(v),
+  'border':v=>_BE_BORDER_RE.test(v), 'border-top':v=>_BE_BORDER_RE.test(v), 'border-bottom':v=>_BE_BORDER_RE.test(v), 'border-left':v=>_BE_BORDER_RE.test(v), 'border-right':v=>_BE_BORDER_RE.test(v),
+  'margin':v=>_BE_LEN4_RE.test(v), 'margin-top':v=>_BE_LEN_RE.test(v), 'margin-bottom':v=>_BE_LEN_RE.test(v), 'margin-left':v=>_BE_LEN_RE.test(v), 'margin-right':v=>_BE_LEN_RE.test(v),
+  'padding':v=>_BE_LEN4_RE.test(v), 'padding-top':v=>_BE_LEN_RE.test(v), 'padding-bottom':v=>_BE_LEN_RE.test(v), 'padding-left':v=>_BE_LEN_RE.test(v), 'padding-right':v=>_BE_LEN_RE.test(v),
+  'width':v=>_BE_LEN_RE.test(v), 'height':v=>_BE_LEN_RE.test(v), 'min-width':v=>_BE_LEN_RE.test(v), 'max-width':v=>_BE_LEN_RE.test(v), 'min-height':v=>_BE_LEN_RE.test(v),
+  'page-break-before':v=>/^(?:auto|always|avoid)$/i.test(v), 'page-break-after':v=>/^(?:auto|always|avoid)$/i.test(v), 'page-break-inside':v=>/^(?:auto|avoid)$/i.test(v)
+};
+function _beCleanStyle(css){
+  css = String(css).replace(/\/\*[\s\S]*?\*\//g, '');
+  if(/[\\<>{}@]|url\s*\(|expression|javascript|behaviou?r|binding/i.test(css)) css = css.split(';').filter(d=>!/[\\<>{}@]|url\s*\(|expression|javascript|behaviou?r|binding/i.test(d)).join(';');
+  const out = [];
+  css.split(';').forEach(d=>{
+    const i = d.indexOf(':'); if(i < 1) return;
+    const p = d.slice(0,i).trim().toLowerCase();
+    const v = d.slice(i+1).replace(/\s*!important\s*$/i,'').trim();
+    if(v && Object.prototype.hasOwnProperty.call(_BE_STYLE,p) && _BE_STYLE[p](v)) out.push(p+':'+v);
+  });
+  return out.join(';');
+}
+function _beSafeUrl(u){   // only http, https, mailto and tel links; control and invisible characters are removed first so "java\nscript:" cannot hide
+  u = String(u).replace(/[\u0000-\u0020\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u2060\ufeff]/g, '');
+  return (u.length <= 2000 && /^(?:https?:|mailto:|tel:)/i.test(u)) ? u : null;
+}
+function _beSafeImgSrc(u){   // only a picture that is inside the document itself (png, jpeg, gif, webp); never a web address, never svg
+  u = String(u).replace(/\s+/g, '');
+  return /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/i.test(u) ? u : null;
+}
+function _beScrubAttrs(n, t){
+  const keep = [];
+  Array.from(n.attributes).forEach(a=>{
+    const k = a.name.toLowerCase(), v = a.value;
+    n.removeAttributeNode(a);
+    if(k === 'style'){ const s = _beCleanStyle(v); if(s) keep.push(['style', s]); return; }
+    if(!(_BE_ATTR[t] && _BE_ATTR[t].indexOf(k) >= 0)) return;
+    let ok = null;
+    if(k === 'href') ok = _beSafeUrl(v);
+    else if(k === 'src') ok = _beSafeImgSrc(v);
+    else if(k === 'color') ok = _BE_COLOR.test(v.trim()) ? v.trim() : null;
+    else if(k === 'align') ok = /^(?:left|right|center|justify)$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
+    else if(k === 'valign') ok = /^(?:top|middle|bottom|baseline)$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
+    else if(k === 'type') ok = /^[1aAiI]$/.test(v.trim()) ? v.trim() : null;
+    else if(k === 'alt' || k === 'title') ok = v.slice(0,300);
+    else if(k === 'width' || k === 'height') ok = /^\d{1,4}(?:\.\d+)?%?$/.test(v.trim()) ? v.trim() : null;
+    else ok = /^\d{1,4}$/.test(v.trim()) ? v.trim() : null;   // colspan, rowspan, span, size, start, value, border, cellpadding, cellspacing
+    if(ok !== null) keep.push([k, ok]);
+  });
+  keep.forEach(p=>n.setAttribute(p[0], p[1]));
+  if(t === 'a' && n.getAttribute('href')){ n.setAttribute('target','_blank'); n.setAttribute('rel','noopener noreferrer'); }
+}
+function _beUnwrap(parent, n){   // the children take the tag's place; returns the first of them (or null when there were none)
+  const first = n.firstChild;
+  while(n.firstChild) parent.insertBefore(n.firstChild, n);
+  parent.removeChild(n);
+  return first;
+}
+function _beWalk(parent, depth){
+  if(depth > 150){ parent.textContent = parent.textContent; return; }   // absurdly deep: keep the text only
+  for(let n = parent.firstChild; n; ){
+    const next = n.nextSibling;
+    if(n.nodeType === 3){ n = next; continue; }
+    if(n.nodeType !== 1){ parent.removeChild(n); n = next; continue; }   // comments (Word's <!--[if ...]-->), processing instructions
+    let t = String(n.localName||'').toLowerCase();
+    if(n.namespaceURI !== _BE_XHTML || _BE_DROP.has(t)){ parent.removeChild(n); n = next; continue; }
+    let keep = _BE_KEEP.has(t);
+    if(_BE_TO_DIV.has(t)){
+      const dv = n.ownerDocument.createElement('div');
+      if(t === 'center') dv.setAttribute('style','text-align:center');
+      while(n.firstChild) dv.appendChild(n.firstChild);
+      parent.replaceChild(dv, n); n = dv; t = 'div'; keep = true;
+    }
+    if(keep){
+      _beScrubAttrs(n, t);
+      if((t === 'span' || t === 'font') && !n.attributes.length) keep = false;                       // Word and web pages: spans that carry nothing
+      else if(t === 'a' && !n.getAttribute('href')) keep = false;                                    // a link that is not a safe link is just its text
+      else if((t === 'b' || t === 'strong') && /font-weight:\s*(?:normal|400|lighter)/i.test(n.getAttribute('style')||'')) keep = false;   // Google Docs wraps a whole paste in <b style="font-weight:normal">
+      else if(t === 'img' && !n.getAttribute('src')){ parent.removeChild(n); n = next; continue; }  // no picture inside the document: remove it
+    }
+    if(!keep){ const first = _beUnwrap(parent, n); n = first || next; continue; }                   // the children are cleaned next, from the first one
+    if(!_BE_VOID.has(t)) _beWalk(n, depth+1);
+    n = next;
+  }
+}
+function _beCleanPass(html){
+  const doc = new DOMParser().parseFromString(String(html), 'text/html');
+  _beWalk(doc.body, 0);
+  return doc.body.innerHTML;
+}
+function _beCleanHtml(html){
+  if(html == null || html === '') return '';
+  html = String(html);
+  try{
+    // two passes: what the first pass writes is parsed and cleaned once more, so nothing that only appears when clean HTML is read back can get through
+    return _beCleanPass(_beCleanPass(html));
+  }catch(e){
+    // no parser, or a document too odd to walk: fail closed with the plain text only
+    return html.replace(/<[^>]*>?/g, ' ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;').replace(/`/g,'&#x60;').replace(/\s+/g,' ').trim();
+  }
+}
+function _beSafeTitle(n){   // a plain name for the print window's <title>: _pdfPrint writes the title into HTML and into a script block as it is
+  return String(n==null?'':n).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>&"'`\\]/g,'').trim().slice(0,120) || 'Document';
+}
+function _beSafeId(id){ return typeof id === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(id); }   // a document id is put inside onclick="..."; anything but these characters is never put there
+// Paste and drop: what comes in as HTML is cleaned before it touches the page. Plain text is left to the browser (text cannot carry markup).
+let _beDragInside = false;   // true while a drag that began inside the editor is in progress (moving the person's own, already clean, text)
+function _beInsertClean(html, plain){
+  const ed = document.getElementById('be-word-editor'); if(!ed) return;
+  ed.focus();
+  const clean = _beCleanHtml(html);
+  if(clean) document.execCommand('insertHTML', false, clean);
+  else if(plain) document.execCommand('insertText', false, plain);   // the HTML held nothing usable (only a script, a style, a remote picture ...): its plain text instead
+  _beMarkDirty();
+}
+function _beOnPaste(e){
+  const cd = e.clipboardData; if(!cd) return;
+  const html = cd.getData('text/html'), plain = cd.getData('text/plain');
+  const img = Array.from(cd.files||[]).find(f=>/^image\/(?:png|jpeg|gif|webp)$/i.test(f.type));
+  if(img && !plain){   // a copied picture or a screenshot: kept inside the document as a data: picture
+    e.preventDefault();
+    const rd = new FileReader();
+    rd.onload = ()=>{ const src = _beSafeImgSrc(rd.result); if(src && document.getElementById('be-word-editor')){ document.getElementById('be-word-editor').focus(); document.execCommand('insertHTML', false, '<img src="'+src+'">'); _beMarkDirty(); } };
+    rd.readAsDataURL(img);
+    return;
+  }
+  if(html){ e.preventDefault(); _beInsertClean(html, plain); }
+}
+function _beOnDrop(e){
+  const dt = e.dataTransfer; if(!dt) return;
+  const inside = _beDragInside; _beDragInside = false;
+  if(inside) return;   // the person's own text being moved: nothing new comes in
+  const html = dt.getData('text/html'); if(!html) return;   // plain text and files: left to the browser
+  e.preventDefault();
+  let r = null;
+  if(document.caretRangeFromPoint) r = document.caretRangeFromPoint(e.clientX, e.clientY);
+  else if(document.caretPositionFromPoint){ const p = document.caretPositionFromPoint(e.clientX, e.clientY); if(p){ r = document.createRange(); r.setStart(p.offsetNode, p.offset); r.collapse(true); } }
+  const ed = document.getElementById('be-word-editor');
+  if(r && ed && ed.contains(r.startContainer)){ const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }
+  _beInsertClean(html, dt.getData('text/plain'));
+}
+
 // ── RENDER BOOKS LIST ─────────────────────────────────────
 function renderBooks() {
   const books = (DATA.books||[]).slice().sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0));
@@ -29038,19 +29237,20 @@ function renderBooks() {
   const docxBooks = books.filter(b=>b.type==='docx');
 
   function bookRow(b) {
+    const idOk = _beSafeId(b.id);   // v0.3.189: an id with odd characters is never put inside onclick="..."; that document is listed but cannot be opened from here
     const dt = fmtDate(localYMD(new Date(b.updatedAt||b.createdAt||0)));
     const icon = b.type==='xlsx'?'📊':'📄';
     const label = b.type==='xlsx'?'SPREADSHEET':'WORD DOC';
     return `
-      <div class="book-card" onclick="openBookEditor('${b.id}')">
+      <div class="book-card"${idOk?` onclick="openBookEditor('${b.id}')"`:''}>
         <div class="book-icon ${b.type}">${icon}</div>
         <div class="book-meta">
           <div class="book-name">${esc(b.name||'Untitled')}</div>
           <div class="book-info">${label} · ${dt}</div>
         </div>
         <div class="book-actions" onclick="event.stopPropagation()">
-          <button class="book-btn dl" onclick="downloadBookById('${b.id}')" title="Download">⬇</button>
-          ${isAdmin()?`<button class="book-btn del" onclick="deleteBook('${b.id}')" title="Delete">🗑</button>`:''}
+          ${idOk?`<button class="book-btn dl" onclick="downloadBookById('${b.id}')" title="Download">⬇</button>`:''}
+          ${idOk&&isAdmin()?`<button class="book-btn del" onclick="deleteBook('${b.id}')" title="Delete">🗑</button>`:''}
         </div>
       </div>`;
   }
@@ -29082,8 +29282,10 @@ function newBookEditor(type) {
   if(isReadOnly()){alert('🔒 Account is in read-only mode.');return;}
   _beBookId = null;
   _beType   = type;
+  _beBaseUpdated = 0;
   _beGrid   = Array.from({length:BE_ROWS},()=>Array(BE_COLS).fill(''));
   _openEditorScreen('', type);
+  _beOfferDraft();   // v0.3.188: an unsaved new document of this kind kept on this phone
 }
 
 // ── OPEN EDITOR (existing) ────────────────────────────────
@@ -29103,7 +29305,9 @@ function openBookEditor(id) {
     while(_beGrid.length<BE_ROWS)_beGrid.push(Array(BE_COLS).fill(''));
     _beGrid=_beGrid.map(r=>{while(r.length<BE_COLS)r.push('');return r;});
   }
+  _beBaseUpdated = book.updatedAt||0;
   _openEditorScreen(book.name||'', book.type, book.htmlContent||'');
+  _beOfferDraft();   // v0.3.188: unsaved changes to this document kept on this phone
 }
 
 function _openEditorScreen(name, type, htmlContent='') {
@@ -29149,12 +29353,21 @@ function _openEditorScreen(name, type, htmlContent='') {
         <option value="h3">Heading 3</option>
         <option value="p">Paragraph</option>
       </select>`;
-    docArea.innerHTML = `<div class="be-word-area" id="be-word-editor" contenteditable="true" spellcheck="true">${htmlContent||'<p>Start typing your document…</p>'}</div>`;
+    // v0.3.189: the stored HTML is shared by every login, so it is cleaned before it reaches the page (old documents are cleaned here; they are stored clean at the next Save)
+    const cleanHtml = _beCleanHtml(htmlContent);
+    docArea.innerHTML = `<div class="be-word-area" id="be-word-editor" contenteditable="true" spellcheck="true">${cleanHtml||'<p>Start typing your document…</p>'}</div>`;
     const printBtn = document.getElementById('book-print-btn');
     if(printBtn) printBtn.style.display = 'none';
     const wEditor = document.getElementById('be-word-editor');
     if(wEditor){
+      // v0.3.189: pasted and dropped HTML is cleaned before it is inserted (Word and web junk, scripts, event handlers)
+      _beDragInside = false;
+      wEditor.addEventListener('paste', _beOnPaste);
+      wEditor.addEventListener('drop', _beOnDrop);
+      wEditor.addEventListener('dragstart', ()=>{ _beDragInside = true; });
+      wEditor.addEventListener('dragend', ()=>{ _beDragInside = false; });
       wEditor.addEventListener('input', ()=>{
+        _beMarkDirty();
         clearTimeout(_bePageCountTimer);
         _bePageCountTimer = setTimeout(_beUpdateWordPageCount, 200);
       });
@@ -29193,8 +29406,13 @@ function _openEditorScreen(name, type, htmlContent='') {
   }
 
   screen.style.display = 'flex';
-  // Focus title if new
-  if(!_beBookId && titleEl) setTimeout(()=>titleEl.focus(),100);
+  // v0.3.188: what the editor holds right now is the saved state; any question left over from the last document is gone
+  clearTimeout(_beDraftTimer); _beDlgClose();
+  _beDirty = false; _beDraftWarned = false;
+  _beBaseline = _beSnapshot();
+  _beSetState();
+  // Focus title if new (not while a question is showing over the editor)
+  if(!_beBookId && titleEl) setTimeout(()=>{ if(!_beDlgOpen()) titleEl.focus(); },100);
 }
 
 // ── WORD DOC — LIVE PAGE COUNT ─────────────────────────────
@@ -29236,17 +29454,19 @@ function printBookPDF() {
       return `<tr>${cells}</tr>`;
     }).join('');
   const html = `<div class="pdf-title">${esc(book.name)}</div><table>${thead}<tbody>${rows}</tbody></table>`;
-  _pdfPrint(html, book.name);
+  _pdfPrint(html, _beSafeTitle(book.name));   // v0.3.189: _pdfPrint writes the title into HTML and into a script block as it is
 }
 
 // ── WORD COMMANDS ─────────────────────────────────────────
 function beCmd(cmd, val) {
   document.getElementById('be-word-editor')?.focus();
   document.execCommand(cmd, false, val||null);
+  _beMarkDirty();
 }
 function beHeading(tag) {
   document.getElementById('be-word-editor')?.focus();
   document.execCommand('formatBlock', false, tag);
+  _beMarkDirty();
 }
 
 // ── WORD DOC — INSERT TABLE ────────────────────────────────
@@ -29274,6 +29494,7 @@ function beInsertTable() {
   if(!editor) return;
   editor.focus();
   document.execCommand('insertHTML', false, tableHtml);
+  _beMarkDirty();
 }
 
 // ── SPREADSHEET — INSERT TABLE TEMPLATE ───────────────────
@@ -29311,6 +29532,7 @@ function beInsertSheetTable() {
   const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap');
   if(wrap) wrap.innerHTML = _renderGrid();
   showToast('✅ Table template inserted at row '+(startRow+1));
+  _beMarkDirty();
 }
 
 // ── FORMULA ENGINE ────────────────────────────────────────
@@ -29511,6 +29733,7 @@ function _beFormulaBarInput(val) {
   if(!_beActiveCell) return;
   const {r,c}=_beActiveCell;
   _beGrid[r][c]=val;
+  _beMarkDirty();
   const inp=document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
   if(inp) inp.value=val;
 }
@@ -29541,6 +29764,7 @@ function _renderGrid() {
 
 function _beGridCell(r,c,val){
   _beGrid[r][c]=val;
+  _beMarkDirty();
 }
 function _beGridKey(e,r,c){
   // Tab → next cell, Enter → next row
@@ -29560,6 +29784,7 @@ function beAddRow(){
   const ri = _beGrid.length;
   const cols = _beGrid[0]?.length || BE_COLS;
   _beGrid.push(Array(cols).fill(''));
+  _beMarkDirty();
   const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap');
   if (!wrap) return;
   const tbody = wrap.querySelector('tbody');
@@ -29579,6 +29804,7 @@ function beAddRow(){
 function beAddCol(){
   const newLen = (_beGrid[0]?.length||BE_COLS) + 1;
   _beGrid = _beGrid.map(r=>[...r,'']);
+  _beMarkDirty();
   const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap');
   if (!wrap) return;
   const table = wrap.querySelector('.be-grid');
@@ -29607,8 +29833,8 @@ function beAddCol(){
 }
 
 // ── SAVE ──────────────────────────────────────────────────
-function saveBookFromEditor() {
-  if(isReadOnly()){alert('🔒 Account is in read-only mode.');return;}
+function saveBookFromEditor() {   // v0.3.188: returns true when the document was saved, false when it was refused
+  if(isReadOnly()){alert('🔒 Account is in read-only mode.');return false;}
   const titleEl = document.getElementById('be-title');
   const name = (titleEl?.value||'').trim() || 'Untitled';
   const now  = Date.now();
@@ -29616,7 +29842,7 @@ function saveBookFromEditor() {
   let book;
   if(_beType==='docx') {
     const editor = document.getElementById('be-word-editor');
-    const html = editor ? editor.innerHTML : '';
+    const html = editor ? _beCleanHtml(editor.innerHTML) : '';   // v0.3.189: only clean HTML is stored
     const text = editor ? editor.innerText : '';
     book = {
       type:'docx', name: name.endsWith('.docx')?name:name+'.docx',
@@ -29625,10 +29851,13 @@ function saveBookFromEditor() {
       createdBy: (USER||{}).username||''
     };
   } else {
-    // Sync grid from DOM inputs before saving
+    // Sync grid from DOM inputs before saving.
+    // v0.3.188: a cell that is not being edited and holds a formula shows the formula's RESULT (class formula-cell). That text is display only:
+    // copying it back used to turn every formula into its number the first time the sheet was saved. _beGrid already holds the formula (it is
+    // updated on every keystroke), so those cells are skipped here.
     document.querySelectorAll('#be-doc-area [data-r]').forEach(inp=>{
       const r=Number(inp.dataset.r), c=Number(inp.dataset.c);
-      if(_beGrid[r])_beGrid[r][c]=inp.value;
+      if(_beGrid[r]&&!inp.classList.contains('formula-cell'))_beGrid[r][c]=inp.value;
     });
     book = {
       type:'xlsx', name: name.endsWith('.csv')?name:name+'.csv',
@@ -29638,6 +29867,7 @@ function saveBookFromEditor() {
     };
   }
 
+  const oldSlot = _beSlot();   // v0.3.188: a new document is kept as a draft under 'new_…' until it gets its id
   if(_beBookId) {
     // Update existing
     updateData(d=>({...d, books:(d.books||[]).map(b=>b.id===_beBookId?{...b,...book}:b)}));
@@ -29648,7 +29878,13 @@ function saveBookFromEditor() {
     _beBookId = book.id;
     updateData(d=>({...d, books:[...(d.books||[]),book]}));
   }
+  // v0.3.188: saved, so what is on screen is the new baseline and the draft on this phone is no longer needed
+  clearTimeout(_beDraftTimer);
+  _beDraftClear(oldSlot); _beDraftClear();
+  _beDirty = false; _beBaseline = _beSnapshot(); _beBaseUpdated = now;
+  _beSetState();
   showToast('✅ Saved — "'+book.name+'"');
+  return true;
 }
 
 // ── DOWNLOAD ──────────────────────────────────────────────
@@ -29668,8 +29904,10 @@ function _triggerDownload(book) {
   let content, mime, filename;
   if(book.type==='docx') {
     // PDF: print the Word document content
-    const docBody = `<div style="font-family:'Times New Roman',serif;font-size:14pt;line-height:1.8;color:#111">${book.htmlContent||''}</div>`;
-    _pdfPrint(docBody, book.name);
+    // v0.3.189: the print window is a same-origin page that can reach the app (window.opener), so the stored HTML is cleaned again here (documents saved
+    // before this version may hold anything) and the title is made plain text
+    const docBody = `<div style="font-family:'Times New Roman',serif;font-size:14pt;line-height:1.8;color:#111">${_beCleanHtml(book.htmlContent||'')}</div>`;
+    _pdfPrint(docBody, _beSafeTitle(book.name));
     return;
   } else {
     // Spreadsheet: download as CSV (spreadsheet format)
@@ -29688,8 +29926,160 @@ function _triggerDownload(book) {
   URL.revokeObjectURL(a.href);
 }
 
+// ── UNSAVED-CHANGES PROTECTION (v0.3.188, Books step 1) ───────────────────────────────────
+// (1) The header says New / Saved / Unsaved. (2) Going back with unsaved changes asks 'Save changes?'. (3) A copy of the open document is kept on
+// this phone while you type (like the scanned-delivery draft), and offered back the next time the same document, or a new one of the same kind,
+// is opened. Nothing here touches DATA, the cloud or database_rules.json: the draft lives in this phone's localStorage only.
+let _beDirty = false;        // set by every edit; checked for real against _beBaseline before anything is asked
+let _beBaseline = '';        // what the editor held when it was opened or last saved
+let _beBaseUpdated = 0;      // updatedAt of the saved document when it was opened or last saved (0 = new)
+let _beDraftTimer = null;
+let _beDraftWarned = false;  // the 'could not keep a copy' toast shows once per document opened
+let _beDlgActs = [];
+
+function _beOpen(){ const s=document.getElementById('book-editor-screen'); return !!s && s.style.display==='flex'; }
+
+// One string that stands for everything the person can change: the title and the content.
+// Word: the live editor's HTML. Spreadsheet: _beGrid, which holds the FORMULAS (the cells show results; _beGrid is what is saved).
+function _beSnapshot(){
+  const name = document.getElementById('be-title')?.value || '';
+  if(_beType==='docx'){ const ed=document.getElementById('be-word-editor'); return JSON.stringify([name, ed?ed.innerHTML:'']); }
+  return JSON.stringify([name, _beGrid]);
+}
+
+function _beSetState(){
+  const el = document.getElementById('be-save-state'); if(!el) return;
+  const st = _beDirty ? 'unsaved' : (_beBookId ? 'saved' : 'new');
+  el.className = 'be-save-state '+st;
+  el.textContent = st==='unsaved' ? 'Unsaved' : (st==='saved' ? 'Saved' : 'New');
+}
+
+function _beMarkDirty(){
+  if(!_beOpen()) return;   // events from an editor that is already closed are ignored
+  _beDirty = true; _beSetState();
+  clearTimeout(_beDraftTimer); _beDraftTimer = setTimeout(_beDraftWrite, 800);
+}
+
+// True only when the content really differs from the baseline (typing a letter and deleting it again is not a change).
+function _beHasUnsaved(){
+  if(!_beDirty) return false;
+  if(_beSnapshot()===_beBaseline){ _beDirty=false; _beSetState(); _beDraftClear(); return false; }
+  return true;
+}
+
+// ── the draft on this phone (per depot, login and document) ──
+function _beSlot(){ return _beBookId || ('new_'+_beType); }
+function _beDraftKey(slot){
+  try{ return 'mdm_bookdraft_'+(DATA.installId||'')+'_'+String(USER&&USER.username||'').toLowerCase()+'_'+(slot||_beSlot()); }
+  catch(e){ return 'mdm_bookdraft_'+(slot||''); }
+}
+function _beDraftClear(slot){ try{ localStorage.removeItem(_beDraftKey(slot)); }catch(e){} }
+function _beDraftWrite(){
+  clearTimeout(_beDraftTimer);
+  if(!_beOpen() || !_beDirty) return;
+  if(isReadOnly()) return;   // nothing can be saved on a read-only account, so no draft is kept either
+  if(_beSnapshot()===_beBaseline){ _beDirty=false; _beSetState(); _beDraftClear(); return; }
+  const d = {v:1, at:Date.now(), type:_beType, id:_beBookId||'', base:_beBaseUpdated, name:document.getElementById('be-title')?.value||''};
+  if(_beType==='docx'){ const ed=document.getElementById('be-word-editor'); d.html = ed ? ed.innerHTML : ''; }
+  else d.grid = _beGrid;
+  try{ localStorage.setItem(_beDraftKey(), JSON.stringify(d)); }
+  catch(e){
+    if(!_beDraftWarned){ _beDraftWarned=true; showToast('⚠️ A copy could not be kept on this phone (storage is full). Tap Save so you do not lose your work.', 6000); }
+  }
+}
+// Rectangular, text-only grid of at least the default size; nothing odd in storage can reach the screen.
+function _beNormGrid(g){
+  const rows = g.slice(0,10000).map(r=>Array.isArray(r) ? r.slice(0,BE_COL_LABELS.length).map(c=>c==null?'':String(c)) : []);
+  const cols = Math.max(BE_COLS, ...rows.map(r=>r.length));
+  while(rows.length<BE_ROWS) rows.push([]);
+  return rows.map(r=>{ while(r.length<cols) r.push(''); return r; });
+}
+function _beDraftLoad(){   // -> {at,base,name,html|grid} or null
+  try{
+    const d = JSON.parse(localStorage.getItem(_beDraftKey())||'null');
+    if(!d || typeof d!=='object' || d.type!==_beType) return null;
+    const out = {at:Number(d.at)||0, base:Number(d.base)||0, name:String(d.name==null?'':d.name)};
+    if(_beType==='docx'){ if(typeof d.html!=='string') return null; out.html = d.html; }
+    else { if(!Array.isArray(d.grid)) return null; out.grid = _beNormGrid(d.grid); }
+    return out;
+  }catch(e){ return null; }
+}
+function _beOfferDraft(){
+  const d = _beDraftLoad(); if(!d) return;
+  const same = JSON.stringify([d.name, _beType==='docx' ? d.html : d.grid]) === _beBaseline;
+  if(same){ _beDraftClear(); return; }   // identical to what is already on screen: nothing to offer
+  const when = d.at ? new Date(d.at).toLocaleString() : '';
+  let text = _beBookId
+    ? 'You have changes to "'+((document.getElementById('be-title')?.value||'').trim()||'Untitled')+'" that were never saved'+(when?' ('+when+')':'')+'. Restore them?'
+    : 'You have a new '+(_beType==='xlsx'?'spreadsheet':'document')+' that was never saved'+(when?' ('+when+')':'')+'. Carry on with it?';
+  if(_beBookId && d.base && d.base!==_beBaseUpdated) text += ' The saved document was saved again after this copy was made (for example on another phone), so saving the restored copy will replace that newer version.';
+  _beDlg('Unsaved work found', text, [
+    {t:'Restore', k:'bg', f:()=>_beRestoreDraft(d)},
+    {t:'Delete it', k:'bo', f:()=>_beDraftClear()}
+  ], 0);   // Back answers Restore: it never loses anything
+}
+function _beRestoreDraft(d){
+  const t = document.getElementById('be-title'); if(t) t.value = d.name;
+  if(_beType==='docx'){
+    const ed = document.getElementById('be-word-editor'); if(ed) ed.innerHTML = _beCleanHtml(d.html);   // v0.3.189: a draft is cleaned like a saved document
+    _beUpdateWordPageCount();
+  } else {
+    _beGrid = d.grid;
+    const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap'); if(wrap) wrap.innerHTML = _renderGrid();
+  }
+  _beMarkDirty();
+}
+
+// ── the question shown over the editor ──
+function _beDlg(title, text, acts, dflt){
+  const d = document.getElementById('be-dlg'); if(!d) return;
+  _beDlgActs = acts; d._dflt = dflt||0;
+  document.getElementById('be-dlg-t').textContent = title;   // textContent: a document name can never become markup
+  document.getElementById('be-dlg-x').textContent = text;
+  const b = document.getElementById('be-dlg-b'); b.textContent = '';
+  acts.forEach((a,i)=>{
+    const el = document.createElement('button'); el.type='button'; el.className='btn '+(a.k||'bo')+' bsm'; el.textContent=a.t;
+    el.onclick = ()=>_beDlgPick(i); b.appendChild(el);
+  });
+  d.style.display = 'flex';
+  if(b.firstChild && b.firstChild.focus) b.firstChild.focus();
+}
+function _beDlgOpen(){ const d=document.getElementById('be-dlg'); return !!d && d.style.display==='flex'; }
+function _beDlgClose(){ const d=document.getElementById('be-dlg'); if(d) d.style.display='none'; _beDlgActs=[]; }
+function _beDlgPick(i){ const a=_beDlgActs[i]; _beDlgClose(); if(a && a.f) a.f(); }
+function _beDlgBack(){ const d=document.getElementById('be-dlg'); _beDlgPick((d&&d._dflt)||0); }
+
+function _beAskLeave(){
+  const nm = (document.getElementById('be-title')?.value||'').trim() || 'Untitled';
+  if(isReadOnly()){
+    _beDlg('Leave without saving?', 'This account is read-only, so your changes to "'+nm+'" cannot be saved.', [
+      {t:'Keep editing', k:'bg'},
+      {t:'Leave', k:'bo', f:()=>_beReallyClose()}
+    ], 0);
+    return;
+  }
+  _beDlg('Save changes?', 'You changed "'+nm+'". Save before you leave?', [
+    {t:'Save', k:'bg', f:()=>{ if(saveBookFromEditor()) _beReallyClose(); }},
+    {t:"Don't save", k:'bo', f:()=>{ _beDraftClear(); _beReallyClose(); }},
+    {t:'Keep editing', k:'bo'}
+  ], 2);   // Back answers Keep editing
+}
+
+// A copy goes to the phone the moment the app is hidden, switched away from or reloaded (an update can reload the page), not only after the typing pause.
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) _beDraftWrite(); });
+window.addEventListener('pagehide', _beDraftWrite);
+
 // ── CLOSE EDITOR ──────────────────────────────────────────
-function closeBookEditor() {
+// Called by the ← button and by the Android/browser Back handler (no argument). closeBookEditor(true) closes without asking.
+function closeBookEditor(force) {
+  if(_beDlgOpen()){ _beDlgBack(); return; }   // Back while the question is showing answers it with its safe choice
+  if(force!==true && _beHasUnsaved()){ _beAskLeave(); return; }
+  _beReallyClose();
+}
+function _beReallyClose() {
+  clearTimeout(_beDraftTimer);
+  _beDlgClose();
+  _beDirty = false;
   document.getElementById('book-editor-screen').style.display='none';
   if(TAB==='books') render();
 }
@@ -29702,6 +30092,7 @@ function deleteBook(id) {
   if(!isWithin24h(book)){alert('🔒 This record is older than the '+_editWindowLabel()+' edit window and cannot be deleted.');return;}
   requireAdminPassword('delete this document', ()=>{
     updateData(d=>({...d, books:(d.books||[]).filter(b=>b.id!==id)}));
+    _beDraftClear(id);   // v0.3.188: a deleted document leaves no draft behind
     if(TAB==='books') render();
   });
 }
@@ -32203,7 +32594,7 @@ const CHAPTERS=[
      '**Period buttons** above a report change the dates it covers.'),
   NOTE('lock','Some reports and exports are not on every account. The ⬇️ PDF button on a tab exports what you see. [[i:export]]',{f:'export_csv'}),
   H('Books'),
-  P('The **Books** tab is for your own documents. Tap **📄 Word** for a document or **📊 Sheet** for a spreadsheet. In the editor use **💾 Save**, **⬇ Download** or **🖨 Print PDF**.'),
+  P('The **Books** tab is for your own documents. Tap **📄 Word** for a document or **📊 Sheet** for a spreadsheet. In the editor use **💾 Save**, **⬇ Download** or **🖨 Print PDF**. The top bar says **Saved** or **Unsaved**. Going back with unsaved changes asks whether to save, and a copy of your work is also kept on this phone as you type. Text pasted from Word or a web page is cleaned: bold, lists, tables, links and colours stay, and the rest is removed.'),
   GO('saleshist','books')
 ]},
 {id:'contacts',part:2,icon:'👥',title:'Contacts, credit and suppliers',sum:'Customers, who owes what, supplier records',r:'am',blocks:[
