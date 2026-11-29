@@ -25,7 +25,17 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.194 (2026-11-29) — Books step 6: categories, Pinned and Recent (index.html, sw.js)
+// Current version: v0.3.195 (2026-11-29) — Books step 7: company letterhead, page setup (A4 / A5, portrait / landscape), page numbers and a footer on every Books output (index.html, sw.js)
+//   - WHY: a Word document printed to PDF was only its body; a sheet printed with a bare title; the shared HTML copy had no company at all. Reports already had the branded header; documents did not.
+//   - WHAT: Settings > Company Information gets an optional Address and Phone (depotInfo.address / .phone, one line of plain text each, audited). The LETTERHEAD is the reports' own _getBrandedHeader(title, {letter:true}):
+//     logo (or initials), company name, location on the left, address and phone on the right, no product name; reports call it as before and are unchanged.
+//     PAGE SETUP: Word PDF and sheet print now open as a PREVIEW (no automatic print) with a bar: Paper A4 / A5, Page portrait / landscape, Letterhead on / off; changes apply at once and are remembered on this phone per login
+//     and per kind (a spreadsheet starts landscape). Print / Save PDF then prints that page. Every page gets a footer "<company> · <phone> · Printed <date>" and "Page X of Y" (page-margin boxes: Chrome / Edge 131+
+//     and current Android WebViews; an older browser prints without them). "Share to WhatsApp" builds its PDF at the chosen page size. The shared HTML copy of a Word document carries the letterhead and a footer line;
+//     shared plain text gets a "— company · phone" line (only when there is text). _pdfPrint(html, title, filename, receipt, opts) takes the page setup; without opts every other caller is untouched.
+//   - NOT CHANGED: a spreadsheet CSV (download and share) stays a plain data file with no header lines; the page-setup choice is on the phone, not in the synced data; the Share-to-WhatsApp picture has the letterhead (it is on the page) but not the footer.
+//
+// Previous version: v0.3.194 (2026-11-29) — Books step 6: categories, Pinned and Recent (index.html, sw.js)
 //   - WHY: with more than a handful of documents the list was one long run sorted only by date; nothing could be kept at the top or grouped.
 //   - WHAT: CATEGORIES (Finance, Stock, Staff, Customers, Other; stored as cat on the document): a Category filter in the toolbar (incl. "No category"), the category shown on each row, and search also finds it.
 //     PINNED (pinned:true): pinned documents sit at the top under a "Pinned" label, the rest under "Other documents"; the chosen sort applies inside each group. RECENT: the last 3 documents OPENED on this phone by this login
@@ -3214,7 +3224,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.194';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.195';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

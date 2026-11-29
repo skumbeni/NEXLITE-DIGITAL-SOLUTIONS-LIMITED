@@ -2859,10 +2859,11 @@ const _slipPowered=depot=>`<div class="footer">${esc((depot&&depot.name)||'Shop 
 // path lazy-loads html2canvas + jsPDF from cdnjs on demand (first use only,
 // needs internet) to build a real .pdf File and hand it to navigator.share().
 // ══════════════════════════════════════════════════════════
-function _pdfPrint(htmlBody, title, filename, receipt) {
+function _pdfPrint(htmlBody, title, filename, receipt, opts) {   // v0.3.195: opts = page setup (Books). Without it nothing changes.
   // Built-in printer (Settings > Printer): `receipt` callers (receipts, slips, Z reports) print straight to the terminal's printer with
   // no screen. Other documents still open their screen, but its Print button prints straight to the printer instead of the browser dialog.
   const _bi = _prnOn();
+  const _ps = (opts && opts.pageSetup) ? opts : null;   // v0.3.195: a document with a page-setup bar, no automatic print
   // Inject brand colour as a CSS variable so every accent in the document
   // automatically reflects the depot's chosen colour.  Falls back to MDM
   // default green when no brand colour has been set.
@@ -2876,7 +2877,7 @@ function _pdfPrint(htmlBody, title, filename, receipt) {
 <title>${title||'MDM Export'}</title>
 <style>
   :root { --accent: ${_accent}; --accent-bg: color-mix(in srgb, ${_accent} 12%, #fff); }
-  @page { size: A4; margin: 1.5cm 2cm; }
+  ${_ps ? '' : '@page { size: A4; margin: 1.5cm 2cm; }'}
   * { box-sizing: border-box; }
   body {
     font-family: 'Segoe UI', Arial, sans-serif;
@@ -2949,12 +2950,17 @@ function _pdfPrint(htmlBody, title, filename, receipt) {
   .pdf-toolbar button#__share_btn{ background: #fff; color: var(--accent); }
   .pdf-toolbar button:disabled{ opacity: .6; cursor: default; }
   .pdf-toolbar-spacer{ height: 4px; }
+  .pg-bar{ display: inline-flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 9.5pt; color: #333; }
+  .pg-bar select{ font: inherit; padding: 5px 8px; border: 1.5px solid #bbb; border-radius: 6px; background: #fff; }
+  .pg-bar label{ display: inline-flex; gap: 6px; align-items: center; }
 </style>
+${_ps ? '<style id="pg-css">' + _pgCssText(_ps) + '</style>' : ''}
 </head>
 <body>
 <div class="pdf-toolbar">
   <button class="primary" id="__prn_btn" onclick="__prnPrint()">🖨 Print / Save PDF</button>
   <button id="__share_btn" onclick="_shareGeneratedPdf()">📤 Share to WhatsApp / Social</button>
+  ${_ps ? _pgBarHtml() : ''}
 </div>
 <div class="pdf-toolbar-spacer"></div>
 <div id="pdf-content">
@@ -3006,7 +3012,7 @@ function _dataUrlToUint8Array(dataUrl){
 // many A4 pages as needed (same image, repositioned per page — the standard
 // "tall screenshot across pages" trick). No library, no network, no CDN.
 function _buildPdfFromJpeg(jpegBytes, imgWpx, imgHpx){
-  var pageW = 595.28, pageH = 841.89;
+  var pageW = window.__pgW || 595.28, pageH = window.__pgH || 841.89;   // v0.3.195: the page chosen in the page-setup bar (A4 portrait otherwise)
   var imgW = pageW;
   var imgH = imgHpx * (imgW / imgWpx);
   var pages = Math.max(1, Math.ceil(imgH / pageH));
@@ -3137,6 +3143,7 @@ async function _shareGeneratedPdf(){
   }
 }
 <\/script>
+${_ps ? _pgScriptHtml(_ps) : ''}
 </body>
 </html>`;
 
@@ -3152,11 +3159,48 @@ async function _shareGeneratedPdf(){
   // Revoke after a generous delay to ensure the window has fully loaded
   setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
   // Give images/fonts a moment to load, then trigger print (not with the Built-in printer on: the screen stays and its Print button prints)
-  if (!_bi) {
+  if (!_bi && !_ps) {   // a document with a page-setup bar opens as a preview: choose the page, then tap Print
     w.onload = ()=>{ w.focus(); w.print(); };
     // Fallback if onload already fired
     setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} }, 600);
   }
+}
+
+// ── Page setup for documents (v0.3.195, Books step 7) ───────────────────────────────────────────────────────────────────
+// _pgCssText is self-contained on purpose: the print window gets its source text and rebuilds the @page rule when the person changes paper,
+// orientation or letterhead. The footer text and "Page X of Y" are page-margin boxes: Chrome / Edge 131+ and current Android WebViews draw them;
+// an older browser ignores them and prints without (nothing breaks).
+function _pgCssText(ps){
+  var size = ps && ps.size === 'A5' ? 'A5' : 'A4', orient = ps && ps.orient === 'landscape' ? 'landscape' : 'portrait';
+  var m = size === 'A5' ? '1.2cm 1.4cm 1.7cm' : '1.5cm 2cm 1.9cm';
+  var ft = String((ps && ps.footer) || '').replace(/[\\"<>\u0000-\u001f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  var f = "font-family:'Segoe UI',Arial,sans-serif;font-size:8pt;color:#888;";
+  return '@page{size:' + size + ' ' + orient + ';margin:' + m + ';@bottom-left{content:"' + ft + '";' + f + '}@bottom-right{content:"Page " counter(page) " of " counter(pages);' + f + '}}';
+}
+function _pgBarHtml(){
+  return '<span class="pg-bar" id="pg-bar"><label>Paper <select id="pg-size"><option value="A4">A4</option><option value="A5">A5</option></select></label>'
+    + '<label>Page <select id="pg-orient"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>'
+    + '<label><input type="checkbox" id="pg-lh"> Letterhead</label></span>';
+}
+function _pgScriptHtml(ps){
+  const st = {key:String(ps.key||''), kind:String(ps.kind||''), size:ps.size==='A5'?'A5':'A4', orient:ps.orient==='landscape'?'landscape':'portrait', lh:ps.lh!==false, footer:String(ps.footer||'')};
+  const j = JSON.stringify(st).replace(/</g,'\\u003c').replace(/\u2028|\u2029/g,' ');   // a company name can never close the script block
+  return '<script>\nvar _pgCssText = ' + _pgCssText.toString() + ';\nvar S = ' + j + ';\n' + `(function(){
+  function $(i){ return document.getElementById(i); }
+  function dims(){ var a5 = S.size === 'A5', w = a5 ? 419.53 : 595.28, h = a5 ? 595.28 : 841.89; return S.orient === 'landscape' ? {w:h,h:w} : {w:w,h:h}; }
+  function apply(save){
+    var el = $('pg-css'); if (el) el.textContent = _pgCssText(S);
+    var d = dims(); window.__pgW = d.w; window.__pgH = d.h;
+    var lh = $('pg-lh-box'); if (lh) lh.style.display = S.lh ? '' : 'none';
+    if (save) { try { var o = JSON.parse(localStorage.getItem(S.key) || '{}') || {}; o[S.kind] = {size:S.size, orient:S.orient, lh:S.lh}; localStorage.setItem(S.key, JSON.stringify(o)); } catch (e) {} }
+  }
+  var a = $('pg-size'), b = $('pg-orient'), c = $('pg-lh');
+  if (a) { a.value = S.size; a.onchange = function(){ S.size = a.value === 'A5' ? 'A5' : 'A4'; apply(true); }; }
+  if (b) { b.value = S.orient; b.onchange = function(){ S.orient = b.value === 'landscape' ? 'landscape' : 'portrait'; apply(true); }; }
+  if (c) { c.checked = !!S.lh; c.onchange = function(){ S.lh = !!c.checked; apply(true); }; }
+  apply(false);
+})();
+` + '<\/script>';
 }
 
 // Build the standard MDM header block for PDF exports
@@ -3175,7 +3219,8 @@ async function _shareGeneratedPdf(){
 // printouts regardless of subscription tier.  The custom_branding gate only
 // controls in-app UI theming (app header bar colour, etc.).
 // ─────────────────────────────────────────────────────────────────────────────
-function _getBrandedHeader(title){
+function _getBrandedHeader(title, o){   // v0.3.195: o.letter = company letterhead (address + phone on the right, no product name, no title line when the title is empty); reports pass nothing and are unchanged
+  const letter = !!(o && o.letter);
   const di     = DATA.depotInfo || {};
   const co     = di.name || 'Shop Inventory & Sales Manager';
   const loc    = [di.district, di.province, di.country].filter(Boolean).join(', ');
@@ -3200,9 +3245,9 @@ function _getBrandedHeader(title){
       <div style="font-size:11pt;font-weight:700;color:#1A1A2E">${esc(co)}</div>
       ${loc ? `<div style="font-size:9pt;color:#555">${esc(loc)}</div>` : ''}
     </div>
-    <div class="pdf-meta">Shop Inventory & Sales Manager<br>${esc(now)}</div>
+    <div class="pdf-meta">${letter ? [di.address, di.phone ? 'Tel: '+di.phone : ''].filter(Boolean).map(esc).join('<br>') : 'Shop Inventory & Sales Manager<br>'+esc(now)}</div>
   </div>
-  <div class="pdf-title" style="color:${esc(accent)}">${esc(title)}</div>`;
+  ${(letter && !title) ? '' : `<div class="pdf-title" style="color:${esc(accent)}">${esc(title)}</div>`}`;
 }
 
 function _pdfHeader(title){
@@ -6895,7 +6940,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.194';
+const SW_VERSION  = 'v0.3.195';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -25594,7 +25639,7 @@ function _renderCompanyInfoCard(){
     <div class="sh">Company Information</div>
     <div class="card">
       <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:17px;color:var(--muted)">🔒 The company name is permanent. Location details are managed by your Admin.</div>
-      ${row('Company Name', di.name)}${row('District', di.district)}${di.province ? row('Province / State', di.province) : ''}${row('Country', di.country)}
+      ${row('Company Name', di.name)}${row('District', di.district)}${di.province ? row('Province / State', di.province) : ''}${row('Country', di.country)}${di.address ? row('Address', di.address) : ''}${di.phone ? row('Phone', di.phone) : ''}
     </div>`;
 }
 // Admin version: the company name forms the company identity and license and stays locked. Country, province
@@ -25612,6 +25657,8 @@ function _renderCompanyEditCard(){
       <div class="fw"><div class="fl">Country</div><select class="fi" id="cd-country" onchange="onCountryFieldChange('cd')">${countryOptionsHtml(cc)}</select></div>
       <div class="fw"><div class="fl">Province / State <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional</span></div><div id="cd-province-wrap">${provinceFieldHtml('cd', cc, di.province)}</div></div>
       <div class="fw"><div class="fl">District</div><input class="fi" id="cd-district" value="${esc(di.district || '')}" oninput="this.value=this.value.toUpperCase()"/></div>
+      <div class="fw"><div class="fl">Address <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional, printed on your documents</span></div><input class="fi" id="cd-address" maxlength="120" value="${esc(di.address || '')}"/></div>
+      <div class="fw"><div class="fl">Phone <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional</span></div><input class="fi" id="cd-phone" type="tel" inputmode="tel" maxlength="30" value="${esc(di.phone || '')}"/></div>
       <button class="btn bg" onclick="saveCompanyDetails()">💾 Save Company Details</button>
     </div>`;
 }
@@ -25622,12 +25669,14 @@ function saveCompanyDetails(){
   const country = cc ? uc((countryByCode(cc) || {}).name || '') : '';
   const province = uc(document.getElementById('cd-province')?.value || '');
   const district = uc(document.getElementById('cd-district')?.value || '');
+  const _cl = (v,n) => String(v||'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);   // v0.3.195: letterhead address and phone: plain text, one line
+  const address = _cl(document.getElementById('cd-address')?.value, 120), phone = _cl(document.getElementById('cd-phone')?.value, 30);
   const missing = []; if(!country) missing.push('Country'); if(!district) missing.push('District');
   if(missing.length){ if(msg) msg.innerHTML = '<div class="err-box">Please fill in: ' + esc(missing.join(', ')) + '</div>'; return; }
   const di = DATA.depotInfo || {};
-  if(country === di.country && province === (di.province || '') && district === di.district){ showToast('No changes to save'); return; }
-  updateData(d => ({...d, depotInfo: {...(d.depotInfo || {}), district, province, country}}));
-  logAuditEvent('UPDATE', 'Company Details', `District: ${district} · Province: ${province || '—'} · Country: ${country}`);
+  if(country === di.country && province === (di.province || '') && district === di.district && address === (di.address || '') && phone === (di.phone || '')){ showToast('No changes to save'); return; }
+  updateData(d => ({...d, depotInfo: {...(d.depotInfo || {}), district, province, country, address, phone}}));
+  logAuditEvent('UPDATE', 'Company Details', `District: ${district} · Province: ${province || '—'} · Country: ${country} · Address: ${address || '—'} · Phone: ${phone || '—'}`);
   applyDepotInfo();
   showToast('✅ Company details updated');
 }
@@ -29636,10 +29685,12 @@ function _beShareBits(book){
     return {title, fileName:file0+'.csv', mime:'text/csv', fileBody:'\ufeff'+csv, text:rows.map(r=>r.join('\t')).join('\n')};
   }
   const body=_beCleanHtml(book.htmlContent||'');
+  const _di=DATA.depotInfo||{}, brand=!!_di.name && _bkPgState('docx').lh;   // v0.3.195: letterhead + footer on the shared copy when the company has a name and the letterhead is on
   let text=typeof book.textContent==='string' ? book.textContent : '';
   if(!text.trim()){ try{ text=new DOMParser().parseFromString(body,'text/html').body.textContent||''; }catch(e){ text=''; } }
+  if(brand && String(text).trim()) text=String(text).replace(/\s+$/,'')+'\n\n\u2014 '+[_di.name,_di.phone].filter(Boolean).join(' \u00b7 ');
   const html='<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title>'
-    +'<style>body{font-family:"Times New Roman",serif;font-size:14pt;line-height:1.7;color:#111;max-width:820px;margin:16px auto;padding:0 12px}table{border-collapse:collapse;max-width:100%}img{max-width:100%;height:auto}</style></head><body>'+body+'</body></html>';
+    +'<style>body{font-family:"Times New Roman",serif;font-size:14pt;line-height:1.7;color:#111;max-width:820px;margin:16px auto;padding:0 12px}table{border-collapse:collapse;max-width:100%}img{max-width:100%;height:auto}.pdf-header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2.5px solid #1E8449;padding-bottom:8px;margin-bottom:18px;font-family:"Segoe UI",Arial,sans-serif;line-height:1.4}.pdf-meta{text-align:right;font-size:9pt;color:#555}.sh-foot{margin-top:24px;border-top:1px solid #ddd;padding-top:7px;font:8.5pt "Segoe UI",Arial,sans-serif;color:#888}</style></head><body>'+(brand?_getBrandedHeader('',{letter:true}):'')+body+(brand?'<div class="sh-foot">'+esc([_di.name,_di.phone].filter(Boolean).join(' \u00b7 '))+' \u00b7 '+esc(new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}))+'</div>':'')+'</body></html>';
   return {title, fileName:file0+'.html', mime:'text/html', fileBody:html, text};
 }
 function beShareFlow(){
@@ -30036,8 +30087,8 @@ function printBookPDF() {
       }).join('');
       return `<tr>${cells}</tr>`;
     }).join('');
-  const html = `<div class="pdf-title">${esc(book.name)}</div><table>${thead}<tbody>${rows}</tbody></table>`;
-  _pdfPrint(html, _beSafeTitle(book.name));   // v0.3.189: _pdfPrint writes the title into HTML and into a script block as it is
+  const html = _bkLH(book.name)+`<table>${thead}<tbody>${rows}</tbody></table>`;   // v0.3.195: the header carries the title
+  _pdfPrint(html, _beSafeTitle(book.name), undefined, false, _bkPgState('xlsx'));   // v0.3.189: _pdfPrint writes the title into HTML and into a script block as it is
 }
 
 // ── WORD COMMANDS ─────────────────────────────────────────
@@ -30524,6 +30575,18 @@ function downloadBookById(id) {
   if(!_beCanSee(book)){alert('⛔ This document belongs to another account.');return;}   // v0.3.191
   _triggerDownload(book);
 }
+// ── Books step 7 (v0.3.195): company letterhead, page setup and footer on every output ─────────────────────────────────────
+// The choice (paper, orientation, letterhead) is remembered on this phone per login and per kind (Word / spreadsheet). A spreadsheet starts landscape.
+function _bkPgKey(){ try{ return 'mdm_bookpg_'+(DATA.installId||'')+'_'+String(USER&&USER.username||'').toLowerCase(); }catch(e){ return 'mdm_bookpg_'; } }
+function _bkPgState(kind){
+  let o={}; try{ o=JSON.parse(localStorage.getItem(_bkPgKey())||'{}')||{}; }catch(e){}
+  const d=(o&&typeof o[kind]==='object'&&o[kind])||{}, di=DATA.depotInfo||{};
+  const who=[di.name, di.phone].filter(Boolean).join(' \u00b7 '), day=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+  return {pageSetup:true, key:_bkPgKey(), kind, size:d.size==='A5'?'A5':'A4',
+    orient:d.orient ? (d.orient==='landscape'?'landscape':'portrait') : (kind==='xlsx'?'landscape':'portrait'),
+    lh:d.lh!==false, footer:(who?who+' \u00b7 ':'')+'Printed '+day};
+}
+function _bkLH(title){ return '<div id="pg-lh-box">'+_getBrandedHeader(title,{letter:true})+'</div>'; }   // the same header helper the reports use
 function _triggerDownload(book) {
   let content, mime, filename;
   if(book.type==='docx') {
@@ -30531,7 +30594,7 @@ function _triggerDownload(book) {
     // v0.3.189: the print window is a same-origin page that can reach the app (window.opener), so the stored HTML is cleaned again here (documents saved
     // before this version may hold anything) and the title is made plain text
     const docBody = `<div style="font-family:'Times New Roman',serif;font-size:14pt;line-height:1.8;color:#111">${_beCleanHtml(book.htmlContent||'')}</div>`;
-    _pdfPrint(docBody, _beSafeTitle(book.name));
+    _pdfPrint(_bkLH('')+docBody, _beSafeTitle(book.name), undefined, false, _bkPgState('docx'));   // v0.3.195: letterhead + page setup
     return;
   } else {
     // Spreadsheet: download as CSV (spreadsheet format)
