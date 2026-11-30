@@ -7009,7 +7009,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.201';
+const SW_VERSION  = 'v0.3.202';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -34675,8 +34675,10 @@ function buildCopilotContext(daysBack, full, fromDate, question){
   const lowStock = (DATA.inventoryItems||[])
     .map(x=>typeof x==='string'?{name:x,minStock:0}:x)
     .filter(it=>{
-      const onHand = (typeof getCurrentStockBalance === 'function') ? getCurrentStockBalance(_invItemName(it)) : null;
-      return it.minStock && onHand !== null && onHand <= it.minStock;
+      // v0.3.202: getCurrentStockBalance() was never defined, so this list was always empty. Same rule as the Dashboard low-stock alert.
+      const min = _invItemMin(it);
+      let onHand = null; try { onHand = genStock(_invItemName(it)).bal; } catch(e){}
+      return min > 0 && onHand !== null && onHand <= min;
     })
     .map(it=>({ item: _invItemName(it), minStock: it.minStock }));
 
@@ -34716,6 +34718,7 @@ function openCopilot(){
   if(!_copilotHistoryLoaded) _copilotHydrate();
   openDialog(`
     <div class="ctitle">✨ Depot Assistant</div>
+    <div id="cop-offline" class="cop-msg sys" style="display:${navigator.onLine?'none':''}">📴 Offline — I answer from this phone's saved data and can still log work, clock staff in and out, and record stock and payments. Everything syncs when you're back online.</div>
     <div id="cop-log">${_copilotHistory.length? _renderCopilotLog() : '<div class="cop-msg sys">Ask about stock, staff, or run an end-of-day reconciliation — or ask it to do data entry: clock in/out, log work, log commodity received/issued, log transport, log an absence, or record a payment. E.g. "Log 12 bags of Loading for John Banda today" or "Received 50 bags of maize, batch B1". You\'ll always confirm before anything is saved. Powered by Gemini.</div>'}</div>
     <div class="cop-quick">
       <button onclick="askCopilot('Any low stock items I should reorder?')">Low stock check</button>
@@ -34732,6 +34735,8 @@ function openCopilot(){
     <div style="font-size:12px;color:var(--muted);margin-top:2px">Enter for a new line · Ctrl+Enter (⌘+Enter on Mac) or Send to submit</div>
     <div style="font-size:12px;color:var(--muted);margin-top:8px">Uses ${_copilotUsageToday()}/${COPILOT_DAILY_SOFT_CAP} today · answers may be imperfect, verify anything critical</div>
   `);
+  if(!window._copilotBadgeWired){ window._copilotBadgeWired = true; window.addEventListener('online', _copilotSyncOfflineBadge); window.addEventListener('offline', _copilotSyncOfflineBadge); }
+  _copilotSyncOfflineBadge();
 }
 
 function _renderCopilotLog(){
@@ -36361,6 +36366,495 @@ async function _callCopilot(mode, userText, context, priorTurns){
   return { reply: reply || '', functionCalls };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// OFFLINE ASSISTANT (v0.3.202)
+// The Depot Assistant normally needs the internet (the AI runs on a server). This block lets it keep working with no signal:
+//   - It answers the everyday questions from this phone's saved data (stock, low stock, today's summary, who is clocked in,
+//     earnings, absences, loans, transport, Role History vs stock, reconciliation).
+//   - It understands the data-entry commands (clock in / out, log work, received, issued, transport, absence, payment,
+//     prepare payroll) and hands them to the SAME AI_ACTIONS resolve/confirm/execute path the online Assistant uses, so
+//     nothing is written until the person taps Confirm, and what is written is the same as a manual entry.
+// It is used when the phone is offline, when the AI service can't be reached or answers with an error, and when the daily
+// AI limit is reached. Scope follows the login exactly as the online Assistant does: a Staff login only ever sees its own
+// record and gets no commands; loans, Role History, the stock check and payroll stay Admin-only.
+// Everything here is rule-based (keywords and the app's own helpers). It never guesses a name, task, batch or quantity.
+// ═══════════════════════════════════════════════════════════════════════════
+const _OFF_MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
+const _OFF_STOP=new Set(['the','and','for','from','with','that','this','last','next','who','what','how','much','many','did','does','was','were','has','have','had','show','tell','give','list','all','any','log','add','pay','paid','clock','out','bags','bag','today','yesterday','week','month','year','earn','earned','work','worked','done','mark','sick','leave','absent','payment','record','please','staff','shift','shifts','hours','units','trips','unit','trip','hour','cash','batch','maize','stock','received','issued','receive','issue','task','tasks','role','roles','total','totals','top','most','least','best','me','my','our','their','his','her','them','are','you','can','could','would','should','than','then','into','onto','over','under','about','also','just','not','now','new','old','day','days','weeks','months','years','kwacha','zmw']);
+function _offEsc(s){return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+function _offN(n){return Number(n||0).toLocaleString(undefined,{maximumFractionDigits:2});}
+function _offLg(n){return n+' log'+(n===1?'':'s');}
+function _offYmd(d){return localYMD(d);}
+function _offDaysAgo(n){const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-n);return localYMD(d);}
+function _offToday(){const t=today();return{from:t,to:t,label:'today'};}
+function _offAllRange(){return{from:'0000-01-01',to:'9999-12-31',label:'all time',all:true};}
+function _offInR(r,d){return !!d&&d>=r.from&&d<=r.to;}
+// Date language -> {from,to,label}. null when the question names no period.
+function _offRange(q){
+  const now=new Date();
+  if(/\ball[\s-]?time\b|\bever\b|\boverall\b|\bsince (the )?(start|beginning)\b|\bfrom the beginning\b/.test(q))return _offAllRange();
+  let m=/\b(\d{4}-\d{2}-\d{2})\b/.exec(q);
+  if(m)return{from:m[1],to:m[1],label:fmtDate(m[1])};
+  if(/\byesterday\b/.test(q)){const y=_offDaysAgo(1);return{from:y,to:y,label:'yesterday'};}
+  if(/\btoday\b/.test(q))return _offToday();
+  if(/\b(?:last|previous|past) week\b/.test(q)&&!/\b(?:last|past) 7 days\b/.test(q)){const w=_prWeek(-1);return{from:w.from,to:w.to,label:'last week ('+fmtDate(w.from)+' to '+fmtDate(w.to)+')'};}
+  if(/\bthis week\b/.test(q)){const w=_prWeek(0);return{from:w.from,to:w.to,label:'this week'};}
+  if(/\b(?:last|previous) month\b/.test(q)){const r=_prRange('lastmonth');return{from:r.from,to:r.to,label:'last month'};}
+  if(/\bthis month\b/.test(q)){const r=_prRange('thismonth');return{from:r.from,to:r.to,label:'this month'};}
+  if(/\blast year\b/.test(q)){const y=now.getFullYear()-1;return{from:y+'-01-01',to:y+'-12-31',label:String(y)};}
+  if(/\bthis year\b|\bytd\b|\byear to date\b/.test(q))return{from:now.getFullYear()+'-01-01',to:_offYmd(now),label:'this year'};
+  m=/\b(?:last|past)\s+(\d+)\s*(day|week|month)s?\b/.exec(q);
+  if(m){const n=parseInt(m[1],10)*(m[2]==='week'?7:m[2]==='month'?30:1);return{from:_offDaysAgo(n-1),to:today(),label:'the last '+m[1]+' '+m[2]+(parseInt(m[1],10)>1?'s':'')};}
+  if(/\b(?:last|past) 7 days\b/.test(q))return{from:_offDaysAgo(6),to:today(),label:'the last 7 days'};
+  for(let i=0;i<12;i++){
+    const nm=_OFF_MONTHS[i];
+    const hit=nm==='may'?/\b(?:in|for|during|of)\s+may\b|\bmay\s+\d{4}\b/.test(q):new RegExp('\\b'+nm+'\\b').test(q);
+    if(hit){const y=i<=now.getMonth()?now.getFullYear():now.getFullYear()-1;return{from:_offYmd(new Date(y,i,1)),to:_offYmd(new Date(y,i+1,0)),label:nm[0].toUpperCase()+nm.slice(1)+' '+y};}
+  }
+  return null;
+}
+function _offDateIn(q){
+  const m=/\b(\d{4}-\d{2}-\d{2})\b/.exec(q);
+  if(m)return m[1];
+  if(/\byesterday\b/.test(q))return _offDaysAgo(1);
+  return '';
+}
+// Staff named in the text. Full name first, then by name parts (the best-scoring person; a tie is reported as ambiguous).
+function _offStaffIn(q,activeOnly){
+  const pool=(DATA.staff||[]).filter(s=>s&&s.name&&(!activeOnly||!s.status||s.status==='active'));
+  const full=pool.filter(s=>new RegExp('\\b'+_offEsc(String(s.name).toLowerCase().trim())+'\\b').test(q));
+  if(full.length){full.sort((a,b)=>String(b.name).length-String(a.name).length);return{staff:full[0]};}
+  const toks=q.replace(/[^a-z0-9'\- ]/g,' ').split(/\s+/).filter(t=>t.length>=3&&!_OFF_STOP.has(t));
+  const score=new Map();
+  pool.forEach(s=>{const parts=String(s.name).toLowerCase().split(/\s+/);let sc=0;toks.forEach(t=>{if(parts.includes(t))sc++;});if(sc)score.set(s,sc);});
+  if(!score.size)return{};
+  const max=Math.max(...score.values()),top=[...score.keys()].filter(s=>score.get(s)===max);
+  return top.length===1?{staff:top[0]}:{ambiguous:top};
+}
+function _offTasksIn(q,s){
+  const out=[],seen=new Set();
+  staffRoleList(s).forEach(r=>tasksForRole(r).forEach(t=>{
+    const n=String(t.name||'').toLowerCase();
+    if(n&&!seen.has(n)&&new RegExp('\\b'+_offEsc(n)).test(q)){seen.add(n);out.push({role:r,name:t.name});}
+  }));
+  return out.sort((a,b)=>b.name.length-a.name.length);
+}
+function _offRoleIn(q){
+  const roles=(DATA.staffRoles||[]).map(r=>r.name).filter(Boolean).sort((a,b)=>b.length-a.length);
+  return roles.find(r=>new RegExp('\\b'+_offEsc(r.toLowerCase())+'s?\\b').test(q))||'';
+}
+function _offComIn(q){
+  const coms=(DATA.commodities||[]).filter(c=>c&&c.name&&new RegExp('\\b'+_offEsc(String(c.name).toLowerCase())+'s?\\b').test(q));
+  coms.sort((a,b)=>String(b.name).length-String(a.name).length);
+  return coms[0]||null;
+}
+// First plain number in the text; ignores digits that are part of a word (B1, K200 handled separately) and dates.
+function _offQty(s){
+  s=String(s).replace(/\d{4}-\d{2}-\d{2}/g,' ').replace(/(\d),(\d{3})\b/g,'$1$2');
+  const re=/\d+(?:\.\d+)?/g;let m;
+  while((m=re.exec(s))){
+    const b=s[m.index-1];
+    if(b&&/[a-z_]/i.test(b))continue;
+    return Number(m[0]);
+  }
+  return null;
+}
+function _offNoStaff(who){
+  if(who&&who.ambiguous)return{text:'A few staff match that: '+who.ambiguous.map(s=>s.name).join(', ')+'. Which one did you mean? Please use the full name.'};
+  return{text:'Which staff member? I could not find a name in that. Please use the name as it appears on the Staff list.'};
+}
+
+// ── Commands -> AI_ACTIONS ────────────────────────────────────────────────
+function _offAction(q0,q){
+  let m;
+  const lead=/^(?:please\s+|can you\s+|could you\s+)?(log|add|record|enter|receive[d]?|issue[d]?|dispatch(?:ed)?|pay|paid|mark|clock(?:ing)?|prepare|start|run|begin|delete|remove|edit|change|update|correct|fix|move)\b/.exec(q);
+  if(!lead)return null;
+  const verb=lead[1];
+  // Bulk edits / deletes need the online Assistant's review step.
+  if(/^(delete|remove|edit|change|update|correct|fix|move)$/.test(verb)&&/\b(logs?|entries|entry|records?|payments?|receipts?|trips?|dates?)\b/.test(q))
+    return{text:'Editing or deleting several records is only available with the online Assistant, because it needs a careful review step. You can still do it from the Staff, Stock or Transport screens, which work offline, or ask again when you are back online.'};
+  // Payroll
+  if(/^(prepare|start|run|begin)$/.test(verb)&&/\bpayroll\b/.test(q)){
+    const per=/\blast week\b|\bprevious week\b/.test(q)?'last_week':/\bthis week\b/.test(q)?'this_week':/\blast month\b/.test(q)?'last_month':/\bthis month\b/.test(q)?'this_month':/\b(?:last|past) 7 days\b/.test(q)?'last_7_days':'';
+    const d=q.match(/\b(\d{4}-\d{2}-\d{2})\b.*?\b(\d{4}-\d{2}-\d{2})\b/);
+    if(!per&&!d)return{text:'Which period should I prepare payroll for: last week, this week, last month, this month, last 7 days, or two dates (for example 2026-11-01 to 2026-11-15)?'};
+    return{action:{name:'prepare_payroll',args:{period:per,from:d?d[1]:'',to:d?d[2]:'',role:_offRoleIn(q)}}};
+  }
+  // Clock in / out
+  if(verb.indexOf('clock')===0){
+    const out=/\bclock(?:ing)?[\s-]*out\b/.test(q),inn=/\bclock(?:ing)?[\s-]*in\b/.test(q);
+    if(!out&&!inn)return null;
+    const who=_offStaffIn(q,true);
+    if(!who.staff)return _offNoStaff(who);
+    if(inn){
+      const tasks=_offTasksIn(q,who.staff),roles=staffRoleList(who.staff).filter(r=>new RegExp('\\b'+_offEsc(r.toLowerCase())+'s?\\b').test(q));
+      return{action:{name:'clock_in_staff',args:{staffName:who.staff.name,task:tasks[0]?tasks[0].name:'',role:roles[0]||(tasks[0]?tasks[0].role:'')}}};
+    }
+    const rest=q.replace(new RegExp(_offEsc(String(who.staff.name).toLowerCase()),'g'),' ');
+    const qty=_offQty(rest);
+    const tasks=_offTasksIn(q,who.staff);
+    return{action:{name:'clock_out_staff',args:{staffName:who.staff.name,quantity:qty==null?undefined:qty,task:tasks[0]?tasks[0].name:''}}};
+  }
+  const date=_offDateIn(q);
+  // Stock received
+  if(/^(receive[d]?)$/.test(verb)||(/^(log|add|record|enter)$/.test(verb)&&/\breceiv\w*|\breceipt\b/.test(q)&&!/\bissu\w*/.test(q))){
+    return _offReceived(q0,q,date);
+  }
+  // Stock issued
+  if(/^(issue[d]?|dispatch(?:ed)?)$/.test(verb)||(/^(log|add|record|enter)$/.test(verb)&&/\bissu\w*|\bdispatch\w*/.test(q))){
+    return _offIssued(q0,q,date);
+  }
+  // Transport
+  if(/\btransport\b|\btrip\b|\bvehicle\b|\bdriver\b|\btruck\b/.test(q))return _offTransportCmd(q0,q);
+  // Absence / leave / sick
+  if(/\babsent\b|\bon leave\b|\bsick\b|\bleave\b/.test(q)&&!/\bbags?\b/.test(q)){
+    const who=_offStaffIn(q,true);
+    if(!who.staff)return _offNoStaff(who);
+    const type=/\bsick\b/.test(q)?'sick':/\bleave\b/.test(q)?'leave':'absent';
+    const nm=/\b(?:because|reason|due to|note)\s*[:\-]?\s*(.+)$/i.exec(q0);
+    return{action:{name:'log_staff_absence',args:{staffName:who.staff.name,type,date,note:nm?nm[1].trim():''}}};
+  }
+  // Payment
+  if(/^(pay|paid)$/.test(verb)||/\bpayment\b|\bpaid\b|\bpay\b/.test(q)){
+    const who=_offStaffIn(q,true);
+    if(!who.staff)return _offNoStaff(who);
+    const rest=q.replace(new RegExp(_offEsc(String(who.staff.name).toLowerCase()),'g'),' ').replace(/\d{4}-\d{2}-\d{2}/g,' ').replace(/(\d),(\d{3})\b/g,'$1$2');
+    const am=/(?:\bk|\bzmw|\bkw)?\s*(\d+(?:\.\d+)?)/.exec(rest);
+    const notes=(/\b(cash|mobile money|momo|airtel|mtn|bank)\b/.exec(q)||[])[1]||'';
+    if(!am)return{text:'How much should I record for '+who.staff.name+'? For example: "Pay '+who.staff.name+' 200 cash".'};
+    return{action:{name:'record_staff_payment',args:{staffName:who.staff.name,amount:Number(am[1]),date,notes}}};
+  }
+  // Work log (staff + task + quantity)
+  if(/^(log|add|record|enter)$/.test(verb)){
+    const who=_offStaffIn(q,true);
+    if(!who.staff)return _offNoStaff(who);
+    const rest=q.replace(new RegExp(_offEsc(String(who.staff.name).toLowerCase()),'g'),' ');
+    const qty=_offQty(rest);
+    const tasks=_offTasksIn(q,who.staff);
+    if(qty==null||!(qty>0))return{text:'How much should I log for '+who.staff.name+'? For example: "Log 12 bags of Loading for '+who.staff.name+' today".'};
+    if(!tasks.length){
+      const avail=staffRoleList(who.staff).flatMap(r=>tasksForRole(r).map(t=>t.name)).join(', ')||'none defined';
+      return{text:'Which task? I could not match one for '+who.staff.name+'. Their tasks: '+avail+'.'};
+    }
+    return{action:{name:'log_completed_work',args:{staffName:who.staff.name,task:tasks[0].name,quantity:qty,date}}};
+  }
+  return null;
+}
+function _offReceived(q0,q,date){
+  const com=_offComIn(q),bm=/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*([a-z0-9][\w\-\/]*)/i.exec(q0);
+  const pm=/(?:@|\bat\b|\bprice(?:d)?(?:\s+of)?\b|\bcosting\b)\s*(?:k|zmw|kw)?\s*(\d+(?:\.\d+)?)(?!\s*[:h\d])/i.exec(q0);
+  let w=q0.replace(/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*[a-z0-9][\w\-\/]*/ig,' ').replace(pm?pm[0]:'\u0000',' ');
+  const qty=_offQty(w);
+  if(qty==null||!(qty>0))return{text:'How much was received? For example: "Received 50 bags of Maize, batch B1".'};
+  if(!bm)return{text:'Which batch name should I use for this receipt? For example: "Received '+_offN(qty)+' bags of '+((com&&com.name)||((DATA.commodities||[])[0]||{}).name||'Maize')+', batch B1".'};
+  return{action:{name:'log_commodity_received',args:{commodityName:com?com.name:'',batchName:bm[1],quantity:qty,unitPrice:pm?Number(pm[1]):undefined,date}}};
+}
+function _offIssued(q0,q,date){
+  const com=_offComIn(q),bm=/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*([a-z0-9][\w\-\/]*)/i.exec(q0);
+  const pm=/(?:@|\bat\b|\bprice(?:d)?(?:\s+of)?\b|\bsold at\b)\s*(?:k|zmw|kw)?\s*(\d+(?:\.\d+)?)(?!\s*[:h\d])/i.exec(q0);
+  const tm=/\b(?:transporter|truck|via|by)\s+([a-z0-9][a-z0-9 .'\-]*?)(?=,|\s+(?:batch|at|@|price|on|today|yesterday|\d)|$)/i.exec(q0)||/\bto\s+([a-z0-9][a-z0-9 .'\-]*?)(?=,|\s+(?:batch|at|@|price|on|today|yesterday|\d)|$)/i.exec(q0);
+  let w=q0.replace(/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*[a-z0-9][\w\-\/]*/ig,' ').replace(pm?pm[0]:'\u0000',' ');
+  const qty=_offQty(w);
+  if(qty==null||!(qty>0))return{text:'How much was issued? For example: "Issued 20 bags of Maize, batch B1 to transporter Joe".'};
+  if(!bm)return{text:'Which batch should I issue from? For example: "Issued '+_offN(qty)+' bags, batch B1 to transporter Joe".'};
+  if(!tm)return{text:'Who is the transporter? For example: "Issued '+_offN(qty)+' bags, batch '+bm[1]+' to transporter Joe".'};
+  return{action:{name:'log_commodity_issued',args:{commodityName:com?com.name:'',batchName:bm[1],transporterName:tm[1].trim(),quantity:qty,salePrice:pm?Number(pm[1]):undefined,date}}};
+}
+function _offTransportCmd(q0,q){
+  const reg=(/\b(?:vehicle|truck|reg(?:istration)?|plate)\s*(?:no\.?|number|#|:)?\s*([a-z]{2,3}\s?\d{3,4}\s?[a-z]{0,2})\b/i.exec(q0)||/\b([A-Z]{2,3}\s?\d{3,4}(?:\s?[A-Z]{1,2})?)\b/.exec(q0)||[])[1]||'';
+  const dm=/\bdriver\s*(?:name)?\s*[:\-]?\s*([a-z][a-z .'\-]*?)(?=,|\s+(?:with|carrying|loaded|qty|quantity|from|to|truck|vehicle|reg|batch|\d)|$)/i.exec(q0);
+  const om=/\bfrom\s+([a-z][a-z .'\-]*?)(?=\s+to\b|,|\s+(?:driver|with|truck|vehicle|batch|\d)|$)/i.exec(q0);
+  const dest=/\bto\s+([a-z][a-z .'\-]*?)(?=,|\s+(?:driver|with|truck|vehicle|from|batch|\d)|$)/i.exec(q0);
+  const bm=/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*([a-z0-9][\w\-\/]*)/i.exec(q0);
+  const status=/\bscheduled\b/.test(q)?'scheduled':/\bcompleted\b|\bdelivered\b/.test(q)?'completed':'';
+  const com=_offComIn(q);
+  const w=q0.replace(reg||'\u0000',' ').replace(/\bbatch\s*(?:name|no\.?|number|#)?\s*[:#\-]?\s*[a-z0-9][\w\-\/]*/ig,' ');
+  const qty=_offQty(w);
+  const miss=[];if(!reg)miss.push('the vehicle registration');if(!dm)miss.push('the driver\'s name');if(!(qty>0))miss.push('the quantity');
+  if(miss.length)return{text:'I still need '+miss.join(', ')+'. For example: "Log transport: truck BAE 1234, driver Joe Phiri, 200 bags from Mansa to Kitwe".'};
+  return{action:{name:'log_transport',args:{commodityName:com?com.name:'',vehicleReg:reg.toUpperCase(),driverName:dm[1].trim(),batchName:bm?bm[1]:'',quantity:qty,origin:om?om[1].trim():'',destination:dest?dest[1].trim():'',status}}};
+}
+
+// ── Questions ─────────────────────────────────────────────────────────────
+function _offLowRows(){
+  const rows=[];
+  (DATA.inventoryItems||[]).forEach(it=>{
+    const name=_invItemName(it),min=_invItemMin(it);
+    if(!name||!(min>0))return;
+    let bal=null;try{bal=genStock(name).bal;}catch(e){}
+    if(bal!==null&&bal<=min)rows.push({name,bal,min});
+  });
+  return rows;
+}
+function _offLowStock(){
+  const rows=_offLowRows();
+  const neg=[];
+  (DATA.commodities||[]).forEach(c=>{try{const b=comBatchBook(c.id).total();if(b<0)neg.push(c.name+' is negative ('+_offN(b)+')');}catch(e){}});
+  const out=[];
+  if(rows.length){out.push('Items at or below their minimum level:');rows.sort((a,b)=>a.bal-b.bal).forEach(r=>out.push('• '+r.name+': '+_offN(r.bal)+' on hand (minimum '+_offN(r.min)+')'));}
+  else out.push('No item is at or below its minimum stock level. (Only items with a minimum set are checked.)');
+  if(neg.length)out.push('','Check these balances: '+neg.join('; '));
+  return out.join('\n');
+}
+function _offStockLines(q,r,com){
+  const coms=com?[com]:(DATA.commodities||[]);
+  if(!coms.length)return'No commodities are set up yet.';
+  const out=['Stock'+(r?' ('+r.label+')':' (all time)')+':'];
+  coms.forEach(c=>{
+    const rec=approvedArr([...cRec(c.id),...(c.id==='maize'?DATA.maizeReceived||[]:[])]).filter(x=>!r||_offInR(r,x.date)),
+          iss=approvedArr([...cIss(c.id),...(c.id==='maize'?DATA.maizeIssued||[]:[])]).filter(x=>!r||_offInR(r,x.date));
+    const R=rec.reduce((a,x)=>a+Number(x.received||0),0),I=iss.reduce((a,x)=>a+Number(x.issued||0),0);
+    let bal=null;try{bal=comBatchBook(c.id).total();}catch(e){}
+    const u=(c.unit&&c.unit!=='units')?' '+c.unit:'';
+    out.push('• '+c.name+': '+(bal===null?'':'on hand '+_offN(bal)+u+' · ')+'received '+_offN(R)+u+' · issued '+_offN(I)+u);
+  });
+  if(com&&coms.length===1){
+    try{
+      const bk=comBatchBook(com.id),names=comBatchNames(com.id).map(n=>({n,b:bk.get(n).bal})).filter(x=>x.b>0.004).slice(0,8);
+      if(names.length){out.push('','Batches with stock:');names.forEach(x=>out.push('• '+x.n+': '+_offN(x.b)));}
+    }catch(e){}
+  }
+  return out.join('\n');
+}
+function _offOpenShifts(){
+  const open=(DATA.staffLogs||[]).filter(l=>l&&l.status==='open'&&!isRejected(l)&&(!l.entryType||l.entryType==='work'));
+  if(!open.length)return'Nobody is clocked in right now.';
+  const t=today(),nm=id=>((DATA.staff||[]).find(s=>String(s.id)===String(id))||{}).name||'Unknown';
+  const out=['Clocked in now ('+open.length+'):'];
+  open.forEach(l=>out.push('• '+nm(l.staffId)+(l.task?' · '+l.task:'')+' · since '+(l.timeIn||'—')+(l.date&&l.date<t?' on '+fmtDate(l.date)+' (left open, needs a clock-out)':'')));
+  return out.join('\n');
+}
+function _offAbsences(q,rng){
+  const r=rng||_offToday(),nm=id=>((DATA.staff||[]).find(s=>String(s.id)===String(id))||{}).name||'Unknown';
+  const rows=[];
+  (DATA.staffLogs||[]).forEach(l=>{if(l&&l.entryType&&l.entryType!=='work'&&_offInR(r,l.date)&&!isRejected(l))rows.push({n:nm(l.staffId),t:l.entryType,d:l.date,note:l.absenceNote||''});});
+  approvedArr(DATA.leaveLog||[]).forEach(l=>{if(l&&_offInR(r,l.date)&&!rows.some(x=>x.n===nm(l.staffId)&&x.d===l.date))rows.push({n:nm(l.staffId),t:l.type||'leave',d:l.date,note:l.note||''});});
+  if(!rows.length)return'No absences or leave recorded for '+r.label+'.';
+  rows.sort((a,b)=>a.d.localeCompare(b.d));
+  return'Absences and leave, '+r.label+' ('+rows.length+'):\n'+rows.slice(0,30).map(x=>'• '+x.n+' · '+x.t+' · '+fmtDate(x.d)+(x.note?' · '+x.note:'')).join('\n');
+}
+function _offLoans(q){
+  if(!isAdmin())return'Advances and loans are an Admin-only screen, so I can only show them to an Admin login.';
+  const who=_offStaffIn(q,false);
+  let rows=_copilotLoans(who.staff?who.staff.id:undefined).filter(L=>L.balance>0.004);
+  if(!rows.length)return(who.staff?who.staff.name+' has':'There are')+' no outstanding loans or advances.';
+  rows.sort((a,b)=>b.balance-a.balance);
+  const tot=rows.reduce((a,L)=>a+L.balance,0);
+  return'Outstanding loans and advances ('+rows.length+'), total '+zm(tot)+':\n'+rows.slice(0,15).map(L=>'• '+L.staffName+': '+zm(L.balance)+' owed'+(L.nextInstalment?' · next '+zm(L.nextInstalment.amount)+' on '+fmtDate(L.nextInstalment.date)+(L.nextInstalment.overdue?' (overdue)':''):'')).join('\n');
+}
+function _offTransport(rng){
+  const r=rng||_offToday(),rows=(DATA.transportLog||[]).filter(x=>x&&_offInR(r,x.date)&&!isRejected(x));
+  const open=(DATA.transportLog||[]).filter(x=>x&&x.status==='in-transit'&&!isRejected(x));
+  const qty=rows.reduce((a,x)=>a+Number(x.quantity||x.qty||x.bags||0),0);
+  const out=['Transport, '+r.label+': '+rows.length+' trip'+(rows.length===1?'':'s')+(qty?' · '+_offN(qty)+' moved':'')];
+  rows.slice(-10).forEach(x=>out.push('• '+fmtDate(x.date)+' · '+(x.vehicleReg||x.vehicle||'vehicle')+(x.driverName||x.driver?' · '+(x.driverName||x.driver):'')+' · '+_offN(x.quantity||x.qty||x.bags||0)+(x.status?' · '+x.status:'')));
+  if(open.length)out.push('',open.length+' trip'+(open.length===1?' is':'s are')+' still in transit.');
+  return out.join('\n');
+}
+function _offPending(){
+  const n=a=>(a||[]).filter(isPending).length;
+  let c=n(DATA.staffLogs)+n(DATA.staffPayments)+n(DATA.leaveLog)+n(DATA.transportLog);
+  Object.values(DATA.commodityReceived||{}).forEach(a=>{c+=n(a);});Object.values(DATA.commodityIssued||{}).forEach(a=>{c+=n(a);});
+  return c;
+}
+function _offSummary(r){
+  const out=['Summary for '+r.label+(r.from===r.to?' ('+fmtDate(r.from)+')':'')+':'];
+  (DATA.commodities||[]).forEach(c=>{
+    const rec=approvedArr([...cRec(c.id),...(c.id==='maize'?DATA.maizeReceived||[]:[])]).filter(x=>_offInR(r,x.date)),iss=approvedArr([...cIss(c.id),...(c.id==='maize'?DATA.maizeIssued||[]:[])]).filter(x=>_offInR(r,x.date));
+    if(rec.length||iss.length)out.push('• '+c.name+': received '+_offN(rec.reduce((a,x)=>a+Number(x.received||0),0))+' ('+rec.length+') · issued '+_offN(iss.reduce((a,x)=>a+Number(x.issued||0),0))+' ('+iss.length+')');
+  });
+  const logs=(DATA.staffLogs||[]).filter(l=>l&&_offInR(r,l.date)),S=_stfSum(logs);
+  out.push('• Work logged: '+S.n+' entr'+(S.n===1?'y':'ies')+(S.n?' · '+_stfQtyText(S)+' · net '+zm(S.net):''));
+  const pays=approvedArr(DATA.staffPayments||[]).filter(p=>_offInR(r,p.date));
+  if(pays.length)out.push('• Staff payments: '+zm(pays.reduce((a,p)=>a+Number(p.amount||0),0))+' ('+pays.length+')');
+  const tr=(DATA.transportLog||[]).filter(x=>x&&_offInR(r,x.date)&&!isRejected(x));
+  if(tr.length)out.push('• Transport trips: '+tr.length);
+  const ab=logs.filter(l=>l.entryType&&l.entryType!=='work'&&!isRejected(l));
+  if(ab.length)out.push('• Absences / leave: '+ab.length);
+  const open=(DATA.staffLogs||[]).filter(l=>l&&l.status==='open'&&!isRejected(l)&&(!l.entryType||l.entryType==='work')).length;
+  if(open)out.push('• Clocked in now: '+open);
+  const p=_offPending();if(p)out.push('• Waiting for approval: '+p);
+  if(out.length===1)out.push('Nothing was recorded for this period.');
+  return out.join('\n');
+}
+// Staff earnings: one person, or a ranking.
+function _offStaffReport(q,rng){
+  const r=rng||_offAllRange(),who=_offStaffIn(q,false),role=_offRoleIn(q);
+  if(who.ambiguous)return'A few staff match that: '+who.ambiguous.map(s=>s.name).join(', ')+'. Which one did you mean?';
+  const logsFor=s=>(DATA.staffLogs||[]).filter(l=>l&&String(l.staffId)===String(s.id)&&_offInR(r,l.date)&&(!role||l.role===role));
+  if(who.staff){
+    const s=who.staff,L=logsFor(s),S=_stfSum(L);
+    const out=[s.name+' ('+staffRoleLabel(s)+') — '+r.label+':'];
+    out.push('• Shifts: '+S.n+(S.n?' · '+_stfQtyText(S):''));
+    out.push('• Gross '+zm(S.gross)+' · deductions '+zm(S.ded)+' · net '+zm(S.net));
+    try{const b=_stfBalance(s.id);out.push('• All time: paid '+zm(b.paid)+' · unpaid '+zm(b.unpaid));}catch(e){}
+    const notCounted=L.filter(l=>(!l.entryType||l.entryType==='work')&&(!isApproved(l)||l.status==='open')).length;
+    if(notCounted)out.push('• '+notCounted+' entr'+(notCounted===1?'y is':'ies are')+' not counted yet (waiting for approval or still clocked in).');
+    if(s.payType==='salary')out.push('• Salaried: monthly salary is not included in these task earnings.');
+    return out.join('\n');
+  }
+  const rows=(DATA.staff||[]).map(s=>({s,S:_stfSum(logsFor(s))})).filter(x=>x.S.n>0).sort((a,b)=>b.S.net-a.S.net);
+  if(!rows.length)return'No approved work logs found for '+r.label+(role?' in '+role:'')+'.';
+  const tot=rows.reduce((a,x)=>a+x.S.net,0);
+  const out=['Earnings by staff'+(role?' ('+role+')':'')+', '+r.label+' — total net '+zm(tot)+':'];
+  rows.slice(0,10).forEach((x,i)=>out.push((i+1)+'. '+x.s.name+' — '+x.S.n+' shift'+(x.S.n===1?'':'s')+' · '+_stfQtyText(x.S)+' · net '+zm(x.S.net)));
+  if(rows.length>10)out.push('…and '+(rows.length-10)+' more.');
+  if(!rng)out.push('','Add a period (for example "last week" or "this month") to narrow this.');
+  return out.join('\n');
+}
+// Role History vs stock: what makes up the Role History total and how it lines up with stock received.
+function _offRoleVsStock(q,rng){
+  if(!isAdmin())return'Role History is an Admin-only screen, so I can only break it down for an Admin login.';
+  const r=rng||_offAllRange(),com=_offComIn(q)||(((DATA.commodities||[]).find(c=>c.id==='maize'))||null);
+  const logs=_stfCounted((DATA.staffLogs||[]).filter(l=>l&&l.entryType!=='leave'&&_offInR(r,l.date)));
+  const bagLogs=logs.filter(l=>_ppUnit(l)==='bag'),qv=l=>Number(l.qty!=null?l.qty:l.bags||0);
+  const sum=a=>a.reduce((t,l)=>t+qv(l),0);
+  const total=sum(bagLogs),ref=com?'com:'+com.id:'';
+  const tagIn=l=>l.stockRef===ref;
+  const recSide=bagLogs.filter(l=>tagIn(l)&&l.stockDir==='received'),issSide=bagLogs.filter(l=>tagIn(l)&&l.stockDir==='issued'),otherDir=bagLogs.filter(l=>tagIn(l)&&l.stockDir!=='received'&&l.stockDir!=='issued');
+  const otherItem=bagLogs.filter(l=>l.stockRef&&!tagIn(l)),untagged=bagLogs.filter(l=>!l.stockRef),gapFix=bagLogs.filter(l=>l.gapAction);
+  let received=0;
+  (com?[com]:(DATA.commodities||[])).forEach(c=>{received+=approvedArr([...cRec(c.id),...(c.id==='maize'?DATA.maizeReceived||[]:[])]).filter(x=>_offInR(r,x.date)).reduce((a,x)=>a+Number(x.received||0),0);});
+  const nm=com?com.name:'all commodities',out=[];
+  out.push('Role History counts approved, finished work logs only ('+r.label+'). In bags it adds up to '+_offN(total)+'.');
+  out.push('Stock received ('+nm+', approved records): '+_offN(received)+'. Difference: '+(total-received>=0?'+':'−')+_offN(Math.abs(total-received))+'.');
+  out.push('','What the '+_offN(total)+' is made of:');
+  if(com){
+    out.push('• Tagged to '+com.name+', received side: '+_offN(sum(recSide))+' ('+_offLg(recSide.length)+')  ← compare this with received stock');
+    out.push('• Tagged to '+com.name+', issued side: '+_offN(sum(issSide))+' ('+_offLg(issSide.length)+')');
+    if(otherDir.length)out.push('• Tagged to '+com.name+', no direction: '+_offN(sum(otherDir))+' ('+_offLg(otherDir.length)+')');
+    out.push('• Tagged to other items: '+_offN(sum(otherItem))+' ('+_offLg(otherItem.length)+')');
+  }
+  out.push('• Not tagged to any stock: '+_offN(sum(untagged))+' ('+_offLg(untagged.length)+')');
+  if(gapFix.length)out.push('• Late or pooled gap-fix logs (already inside the figures above): '+_offN(sum(gapFix))+' ('+_offLg(gapFix.length)+')');
+  const all=(DATA.staffLogs||[]).filter(l=>l&&(!l.entryType||l.entryType==='work')&&_offInR(r,l.date));
+  const pend=all.filter(l=>!isApproved(l)),opn=all.filter(l=>isApproved(l)&&l.status==='open');
+  if(pend.length||opn.length)out.push('','Not counted in Role History: '+pend.length+' pending or rejected log'+(pend.length===1?'':'s')+' ('+_offN(sum(pend))+') and '+opn.length+' shift'+(opn.length===1?'':'s')+' still clocked in.');
+  const sc=_copilotStockVsLogged(r.all?'':r.from);
+  if(sc&&sc.byTaskAndItem&&sc.byTaskAndItem.length){
+    out.push('','Stock check (stock bags against bags logged, per task):');
+    sc.byTaskAndItem.slice(0,10).forEach(x=>out.push('• '+x.task+' ('+x.direction+') · '+x.item+': '+(x.stock===null?'':'stock '+_offN(x.stock)+' · ')+'logged '+_offN(x.logged)+(x.gap===null?'':' · gap '+(x.gap>0?'+':x.gap<0?'−':'')+_offN(Math.abs(x.gap)))));
+  }
+  out.push('','Usual reasons for a difference: logs on the issued side counted with the received side, logs tagged to another item or not tagged, late or pooled gap-fix logs, and the same bags logged under more than one task.');
+  return out.join('\n');
+}
+// Reconciliation without the AI: the checks a person would run by hand.
+function _offReconcile(){
+  const flags=[],t=today();
+  const open=(DATA.staffLogs||[]).filter(l=>l&&l.status==='open'&&!isRejected(l)&&(!l.entryType||l.entryType==='work'));
+  const old=open.filter(l=>l.date&&l.date<t);
+  if(old.length)flags.push('Missing clock-out: '+old.length+' shift'+(old.length===1?'':'s')+' still open from an earlier day ('+old.slice(0,5).map(l=>(((DATA.staff||[]).find(s=>String(s.id)===String(l.staffId))||{}).name||'?')+' '+fmtDate(l.date)).join(', ')+').');
+  (DATA.commodities||[]).forEach(c=>{
+    try{
+      const bk=comBatchBook(c.id),tot=bk.total();
+      if(tot<0)flags.push(c.name+' balance is negative ('+_offN(tot)+'): more has gone out than came in.');
+      comBatchNames(c.id).forEach(n=>{const b=bk.get(n).bal;if(b<-0.004)flags.push(c.name+' batch '+n+' is negative ('+_offN(b)+').');});
+    }catch(e){}
+  });
+  const low=_offLowRows();
+  if(low.length)flags.push('Low stock ('+low.length+'): '+low.slice(0,6).map(r=>r.name+' '+_offN(r.bal)+' (minimum '+_offN(r.min)+')').join('; ')+'.');
+  const p=_offPending();if(p)flags.push(p+' entr'+(p===1?'y is':'ies are')+' waiting for approval.');
+  if(isAdmin()){
+    try{
+      const sc=_copilotStockVsLogged(_offDaysAgo(90));
+      const gaps=((sc&&sc.byTaskAndItem)||[]).filter(x=>x.gap!==null&&Math.abs(x.gap)>=1);
+      if(gaps.length)flags.push('Work logged does not match stock (last 90 days): '+gaps.slice(0,5).map(x=>x.task+' · '+x.item+' gap '+(x.gap>0?'+':'−')+_offN(Math.abs(x.gap))).join('; ')+'.');
+    }catch(e){}
+  }
+  const zero=(DATA.staffLogs||[]).filter(l=>l&&(!l.entryType||l.entryType==='work')&&l.status!=='open'&&isApproved(l)&&Number(l.qty!=null?l.qty:l.bags||0)<=0&&l.date&&l.date>=_offDaysAgo(30)).length;
+  if(zero)flags.push(zero+' completed work log'+(zero===1?'':'s')+' in the last 30 days with a zero quantity.');
+  const out=['End-of-day check from this phone\'s saved data ('+fmtDate(t)+'):',''];
+  out.push(_offSummary(_offToday()),'');
+  if(!flags.length)out.push('✅ Nothing unusual found.');
+  else{out.push('⚠️ '+flags.length+' thing'+(flags.length===1?'':'s')+' to look at:');flags.forEach(f=>out.push('• '+f));}
+  return out.join('\n');
+}
+// A Staff login: its own record only, no commands (same scope as the online Assistant).
+function _offStaffSelf(q){
+  const me=myStaffRecord();
+  if(!me)return{text:'Your login is not linked to a staff profile yet, so I have nothing to show. Ask your Admin to link it.'};
+  const rng=_offRange(q)||_prRange('thismonth')&&{..._prRange('thismonth'),label:'this month'};
+  const mine=(DATA.staffLogs||[]).filter(l=>l&&String(l.staffId)===String(me.id)&&_offInR(rng,l.date));
+  if(/\babsen\w*|\bleave\b|\bsick\b/.test(q)){
+    const ab=mine.filter(l=>l.entryType&&l.entryType!=='work'&&!isRejected(l));
+    return{text:ab.length?'Your absences and leave, '+rng.label+':\n'+ab.map(l=>'• '+l.entryType+' · '+fmtDate(l.date)).join('\n'):'No absences or leave recorded for you in '+rng.label+'.'};
+  }
+  if(/\bloan\w*|\badvance\w*|\bowe\w*/.test(q)){
+    const L=_copilotLoans(me.id).filter(x=>x.balance>0.004);
+    return{text:L.length?'Your outstanding loans and advances:\n'+L.map(x=>'• '+zm(x.balance)+' owed'+(x.nextInstalment?' · next '+zm(x.nextInstalment.amount)+' on '+fmtDate(x.nextInstalment.date):'')).join('\n'):'You have no outstanding loans or advances.'};
+  }
+  if(/\bearn\w*|\bpay\w*|\bpaid\b|\bwage\w*|\bsalar\w*|\bwork\w*|\bshift\w*|\bbags?\b|\bhow much\b/.test(q)){
+    const S=_stfSum(mine);
+    return{text:'Your work, '+rng.label+':\n• Shifts: '+S.n+(S.n?' · '+_stfQtyText(S):'')+'\n• Gross '+zm(S.gross)+' · deductions '+zm(S.ded)+' · net '+zm(S.net)};
+  }
+  return{text:'Offline, I can show your own work and earnings, absences and leave, and loans or advances. For example: "How much did I earn this month?"'};
+}
+function _offHelp(){
+  const adm=isAdmin();
+  return 'I can\'t work that one out without the internet. Offline I can answer from this phone\'s saved data:\n'+
+    '• "Low stock check" · "How much maize is in stock?" · "Maize received this month"\n'+
+    '• "Summarize today" · "Who is clocked in?" · "Who was absent yesterday?"\n'+
+    '• "Who earned the most last week?" · "How much did John Banda earn this month?"\n'+
+    (adm?'• "Outstanding loans" · "Why does role history not match maize received?"\n':'')+
+    '• "Run reconciliation"\n\n'+
+    'And I can still do tasks (you confirm each one, and it syncs when you are back online):\n'+
+    '• "Clock in John Banda" · "Clock out John Banda 40"\n'+
+    '• "Log 12 bags of Loading for John Banda today"\n'+
+    '• "Received 50 bags of Maize, batch B1" · "Issued 20 bags, batch B1 to transporter Joe"\n'+
+    '• "Log transport: truck BAE 1234, driver Joe Phiri, 200 bags"\n'+
+    '• "Mark John Banda sick today" · "Pay John Banda 200 cash"\n'+
+    (adm?'• "Prepare payroll for last week"\n':'');
+}
+// The router. Returns {text} | {action:{name,args}} | null (not understood).
+function _offlineCopilot(question){
+  const q0=String(question||'').trim(),q=q0.toLowerCase().replace(/[\u2018\u2019]/g,"'");
+  if(!q)return null;
+  if(isStaffRole())return _offStaffSelf(q);
+  const isQ=/^(who|what|whats|what's|how|why|when|where|which|is|are|do|does|did|can|could|any|show|list|tell|give|check|find|compare|count)\b|\?\s*$/.test(q);
+  if(!isQ){const a=_offAction(q0,q);if(a)return a;}
+  const rng=_offRange(q);
+  if(/\breconcil\w*|\bend[- ]of[- ]day (?:check|report)\b|\bdaily check\b/.test(q))return{text:_offReconcile()};
+  if(/\brole history\b|\b(?:work ?logs?|logged|role|roles)\b.*\b(?:stock|received|maize|commodit\w*)\b|\b(?:stock|received|maize|commodit\w*)\b.*\b(?:work ?logs?|logged|role history)\b/.test(q))return{text:_offRoleVsStock(q,rng)};
+  if(/\blow stock\b|\breorder\w*|\brestock\w*|\brunning low\b|\bout of stock\b|\bshortage\b/.test(q))return{text:_offLowStock()};
+  if(/\bclocked in\b|\bon shift\b|\bopen shifts?\b|\bcurrently working\b|\bnot clocked out\b|\bwho(?:'s| is| are)? (?:working|here)\b|\bmissing clock/.test(q))return{text:_offOpenShifts()};
+  if(/\babsen\w*|\bon leave\b|\bsick\b|\bwho(?:'s| is| was)? off\b/.test(q))return{text:_offAbsences(q,rng)};
+  if(/\bloans?\b|\badvances?\b|\bowes?\b|\bowed\b|\bborrow\w*|\brepay\w*/.test(q))return{text:_offLoans(q)};
+  if(/\bsummar\w*|\bactivity\b|\boverview\b|\bwhat happened\b|\bhow (?:was|did) (?:today|yesterday|the day)\b/.test(q))return{text:_offSummary(rng||_offToday())};
+  const who=_offStaffIn(q,false),com=_offComIn(q);
+  const earnW=/\bearn\w*|\bwages?\b|\bsalar\w*|\bpay(?:roll)?\b|\bpaid\b|\bunpaid\b|\bowing\b|\btop\b|\bbest\b|\bmost\b|\bleast\b|\bwho (?:loaded|worked|stitched|did)\b|\bproductiv\w*|\bperformance\b|\bwork ?logs?\b|\bshifts?\b|\btasks?\b/.test(q);
+  const stockW=/\bstock\b|\binventory\b|\breceiv\w*|\bissu\w*|\bon hand\b|\bbalance\b|\bbatch\w*|\bsold\b/.test(q);
+  if(who.staff||who.ambiguous||earnW){if(!(stockW&&!earnW&&!who.staff))return{text:_offStaffReport(q,rng)};}
+  if(/\btransport\b|\btrips?\b|\btrucks?\b|\bvehicles?\b|\bdrivers?\b/.test(q))return{text:_offTransport(rng)};
+  if(stockW||com||/\bmaize\b|\bbags?\b|\bhow much\b/.test(q))return{text:_offStockLines(q,rng,com)};
+  if(/\bpending\b|\bapprov\w*/.test(q)){const p=_offPending();return{text:p?p+' entr'+(p===1?'y is':'ies are')+' waiting for approval.':'Nothing is waiting for approval.'};}
+  return null;
+}
+function _copilotIsConnectivityError(e){
+  if(!e)return false;
+  if(e.name==='AbortError'||e instanceof TypeError)return true;
+  return /failed to fetch|networkerror|load failed|network request failed|timed out|err_internet|offline/i.test(String(e.message||''));
+}
+// Posts the offline answer (or confirm card) to the chat. true = something was posted.
+function _copilotRunOffline(question,why){
+  try{
+    const r=_offlineCopilot(question);
+    if(!r)return false;
+    if(r.action){
+      _handleAIActionCall(r.action.name,r.action.args||{});
+      const last=_copilotHistory[_copilotHistory.length-1];
+      if(last&&last.type==='action'&&!navigator.onLine)last.content+='\n\n📴 Offline: this is saved on this phone and syncs when you are back online.';
+      return true;
+    }
+    const why2=why==='limit'?'Daily AI limit reached':why==='error'?'The AI service is unavailable':'Offline';
+    _copilotAppend('assistant',r.text+'\n\n📴 '+why2+' — answered from this phone\'s saved data.');
+    return true;
+  }catch(e){console.warn('[MDM] offline assistant failed:',e);return false;}
+}
+function _copilotSyncOfflineBadge(){
+  const el=document.getElementById('cop-offline');
+  if(el)el.style.display=navigator.onLine?'none':'';
+}
+
 async function askCopilot(question){
   question = (question||'').trim();
   if(!question || _copilotBusy) return;
@@ -36378,18 +36872,34 @@ async function askCopilot(question){
     // keyword narrows the window. Same pattern for topics: only send the
     // data groups the question's keywords actually touch — falls back to
     // everything if nothing matches, so open-ended questions still work.
-    const range = _inferContextRange(question);
-    const context = buildCopilotContext(range ? range.days : 3650, false, range ? range.fromDate : null, question);
-    const data = await _callCopilot('chat', question, context, priorTurns);
+    // v0.3.202: no signal, daily AI limit reached, or the AI service can't be reached / errors -> the offline Assistant
+    // answers from this phone's data and turns commands into the usual Confirm card. Online and working = unchanged.
+    let data = null, offlineWhy = '', onlineErr = null;
+    if(!navigator.onLine) offlineWhy = 'offline';
+    else if(_copilotUsageToday() >= COPILOT_DAILY_SOFT_CAP) offlineWhy = 'limit';
+    else {
+      try {
+        const range = _inferContextRange(question);
+        const context = buildCopilotContext(range ? range.days : 3650, false, range ? range.fromDate : null, question);
+        data = await _callCopilot('chat', question, context, priorTurns);
+        if(!data) offlineWhy = navigator.onLine ? 'limit' : 'offline';
+      } catch(e){ onlineErr = e; offlineWhy = _copilotIsConnectivityError(e) ? 'network' : 'error'; }
+    }
     _copilotHistory.pop(); // remove the "…thinking" placeholder
-    if(data){
+    if(offlineWhy){
+      if(!_copilotRunOffline(question, offlineWhy)){
+        _copilotAppend('assistant', onlineErr
+          ? '❌ '+((onlineErr.name === 'AbortError') ? 'Request timed out — check your connection and try again' : (onlineErr.message||'Something went wrong'))
+          : (offlineWhy === 'limit' ? '⚠️ Daily Assistant limit reached — resets tomorrow.\n\n' : '📴 You are offline.\n\n') + _offHelp());
+      }
+    } else if(data){
       const call = (data.functionCalls||[])[0];
       if(call && AI_ACTIONS[call.name]){
         _handleAIActionCall(call.name, call.arguments||{});
       } else {
         _copilotAppend('assistant', data.reply || '(no response)');
       }
-    } else _copilotHistory.pop();
+    }
   } catch(e){
     _copilotHistory.pop();
     const msg = (e && e.name === 'AbortError')
@@ -36481,12 +36991,23 @@ async function runReconciliation(){
   if(_copilotBusy) return;
   _copilotBusy = true;
   _copilotAppend('user', 'Run end-of-day reconciliation');
-  _copilotAppend('assistant', '…running full reconciliation, this can take up to a minute');
+  _copilotAppend('assistant', navigator.onLine ? '…running full reconciliation, this can take up to a minute' : '…checking this phone\'s saved data');
   try {
-    const context = buildCopilotContext(30, true); // wider window + full data for a real reconciliation
-    const data = await _callCopilot('reconciliation', '', context);
+    // v0.3.202: offline (or AI unreachable / limit reached) -> the same checks run on this phone's data
+    let data = null, offlineWhy = '', err = null;
+    if(!navigator.onLine) offlineWhy = 'offline';
+    else {
+      try {
+        const context = buildCopilotContext(30, true); // wider window + full data for a real reconciliation
+        data = await _callCopilot('reconciliation', '', context);
+        if(!data) offlineWhy = navigator.onLine ? 'limit' : 'offline';
+      } catch(e){ err = e; offlineWhy = _copilotIsConnectivityError(e) ? 'network' : 'error'; }
+    }
     _copilotHistory.pop();
-    if(data) _copilotAppend('assistant', data.reply || '(no response)');
+    if(offlineWhy){
+      if(!_copilotRunOffline('run reconciliation', offlineWhy))
+        _copilotAppend('assistant', '❌ '+(err ? ((err.name === 'AbortError') ? 'Reconciliation timed out — check your connection and try again' : (err.message||'Reconciliation failed')) : 'Reconciliation could not be run on this phone.'));
+    } else if(data) _copilotAppend('assistant', data.reply || '(no response)');
   } catch(e){
     _copilotHistory.pop();
     const msg = (e && e.name === 'AbortError')

@@ -25,7 +25,19 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.201 (2026-11-30) — Depot Assistant can now answer "Role History shows more than stock received" (index.html, sw.js)
+// Current version: v0.3.202 (2026-11-30) — Depot Assistant works offline: it answers questions and takes commands from this phone's data (index.html, sw.js)
+//   - WHY: with no signal the Assistant only showed "needs an internet connection" and dropped the question, because the AI runs on a server. Depots work offline all day.
+//   - WHAT: when the phone is offline, the daily AI limit is reached, or the AI service can't be reached or errors, a built-in offline Assistant answers from this phone's saved data: low stock,
+//     stock on hand / received / issued, a summary of today (or any period), who is clocked in, absences, earnings (one person or a ranking), loans (Admin), transport, Role History vs stock
+//     (Admin), and "Run reconciliation". It also understands the commands: clock in / out, log work, received, issued, transport, absence / leave / sick, payment, prepare payroll. A command goes
+//     through the same Confirm card and the same entry code as the online Assistant, so nothing is written until Confirm and it syncs when the phone is back online.
+//   - SCOPE: unchanged. A Staff login only sees its own record and gets no commands; loans, Role History, the stock check and payroll stay Admin-only. It never guesses a name, task, batch or quantity:
+//     if something is missing it asks, with an example. Editing or deleting many records still needs the online Assistant.
+//   - ALSO: the online "Low stock check" called a function that was never defined (getCurrentStockBalance), so it never listed anything. It now uses the same rule as the Dashboard alert.
+//   - A small "Offline" note shows at the top of the Assistant while there is no signal. Online and working, nothing changes.
+//   - Ships on top of v0.3.201 (index.html + sw.js).
+//
+// Previous version: v0.3.201 (2026-11-30) — Depot Assistant can now answer "Role History shows more than stock received" (index.html, sw.js)
 //   - WHY: asked why Role History showed 26,011 when maize received was 25,544, the Assistant said the staff logs were not in the data. "role" and "history" were not staff keywords,
 //     and the stock keywords receiv / issu / commodit / financ never matched received / issued / commodity / finance (a word boundary after a stem), so only the stock topic was sent.
 //   - WHAT: role, roles, work log(s), logged, tagged, stacker, stacking and crew now pull in the staff topic; the stock stems match whole words. A question that says it does not match,
@@ -3324,7 +3336,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.201';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.202';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
