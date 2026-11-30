@@ -7009,7 +7009,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.203';
+const SW_VERSION  = 'v0.3.204';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -12122,6 +12122,30 @@ function renderGenIssued(){
     </table></div></div>`}`;
 }
 
+// ── SALES FIGURES SHARED BY SALES HISTORY AND BOOKS (v0.3.204) ─────────────────────────────────────────────────────────
+// These two functions are the sales code renderGenSales used to hold inside itself, moved out unchanged so Books (Insert > Sales summary) sums the SAME documents the SAME way.
+// _salesDocs(): one document per till receipt (sales.js) and per void/refund (returns.js), plus the main app's own Issue Item rows that carry a selling price (they are not in the ledger).
+//   The overlay rows (_sale) are not used. _salesSum(list): revenue = sales less voids/refunds; paid = money taken less money handed back; credit = still owed (a return first clears
+//   the customer's balance). New: items = every item with its sales, biggest first (top is still items[0]).
+function _salesDocs(){
+  const docs=[];
+  (_SALE_LIST||[]).forEach(s=>{if(s)docs.push({k:'sale',id:s.id,date:s.date,time:s.time||'',at:s.at||0,r:s});});
+  (_RET_LIST||[]).forEach(r=>{if(r)docs.push({k:'ret',id:r.id,date:r.date,time:r.time||'',at:r.at||0,r});});
+  (DATA.generalIssued||[]).forEach(x=>{if(x&&!x._sale&&Number(x.sellingPrice||0)>0&&Number(x.issued||0)>0)docs.push({k:'app',id:x.id,date:x.date,time:x.time||'',at:0,r:x});});
+  return docs;
+}
+function _salesSum(list){
+  const _n=v=>Number(v)||0;
+  let rev=0,paid=0,credit=0,n=0;const byItem={};
+  list.forEach(d=>{const r=d.r;
+    if(d.k==='sale'){n+=(+r.n>0?Math.floor(+r.n):1);rev+=_n(r.total);paid+=_n(r.amountPaid);credit+=_n(r.balance);(r.lines||[]).forEach(l=>{byItem[l.name]=(byItem[l.name]||0)+_n(l.total);});}
+    else if(d.k==='ret'){rev-=_n(r.total);paid-=_n(r.refunded);credit-=_n(r.creditApplied);(r.lines||[]).forEach(l=>{byItem[l.name]=(byItem[l.name]||0)-_n(l.total);});}
+    else{n++;const v=_n(r.issued)*_n(r.sellingPrice),cs=r.creditStatus||'paid',p=cs==='paid'?v:cs==='partial'?_n(r.partialPaid):0;
+      rev+=v;paid+=p;credit+=v-p;byItem[r.itemName]=(byItem[r.itemName]||0)+v;}
+  });
+  const items=Object.entries(byItem).sort((a,b)=>b[1]-a[1]);
+  return{rev,paid,credit,n,top:items[0],items};
+}
 // ── SALES HISTORY TAB (till roadmap step 23; was "Sales", feature key still daily_sales) ─────────────────────────
 // The back-office view of sales: today's figures, the daily close-out (Z report), receipts and the period summary. Selling happens at the Till
 // (pos.html). Since the follow-up to step 23 it reads the ledgers (_SALE_LIST, _RET_LIST) directly, one row per receipt and per void/refund, over the period
@@ -12131,22 +12155,9 @@ function renderGenSales(){
   const todayStr=today();
   // Sales History reads the LEDGERS directly (till roadmap step 23): one document per till receipt (sales.js) and per void/refund (returns.js),
   // plus the main app's own Issue Item rows that carry a selling price (they are not in the ledger). The overlay rows (_sale) are not used here.
-  const docs=[];
-  (_SALE_LIST||[]).forEach(s=>{if(s)docs.push({k:'sale',id:s.id,date:s.date,time:s.time||'',at:s.at||0,r:s});});
-  (_RET_LIST||[]).forEach(r=>{if(r)docs.push({k:'ret',id:r.id,date:r.date,time:r.time||'',at:r.at||0,r});});
-  (DATA.generalIssued||[]).forEach(x=>{if(x&&!x._sale&&Number(x.sellingPrice||0)>0&&Number(x.issued||0)>0)docs.push({k:'app',id:x.id,date:x.date,time:x.time||'',at:0,r:x});});
+  const docs=_salesDocs();
   const _n=v=>Number(v)||0;
-  // revenue = sales less voids/refunds; paid = money taken less money handed back; credit = still owed (a return first clears the customer's balance)
-  const sumDocs=list=>{
-    let rev=0,paid=0,credit=0,n=0;const byItem={};
-    list.forEach(d=>{const r=d.r;
-      if(d.k==='sale'){n+=(+r.n>0?Math.floor(+r.n):1);rev+=_n(r.total);paid+=_n(r.amountPaid);credit+=_n(r.balance);(r.lines||[]).forEach(l=>{byItem[l.name]=(byItem[l.name]||0)+_n(l.total);});}
-      else if(d.k==='ret'){rev-=_n(r.total);paid-=_n(r.refunded);credit-=_n(r.creditApplied);(r.lines||[]).forEach(l=>{byItem[l.name]=(byItem[l.name]||0)-_n(l.total);});}
-      else{n++;const v=_n(r.issued)*_n(r.sellingPrice),cs=r.creditStatus||'paid',p=cs==='paid'?v:cs==='partial'?_n(r.partialPaid):0;
-        rev+=v;paid+=p;credit+=v-p;byItem[r.itemName]=(byItem[r.itemName]||0)+v;}
-    });
-    return{rev,paid,credit,n,top:Object.entries(byItem).sort((a,b)=>b[1]-a[1])[0]};
-  };
+  const sumDocs=_salesSum;   // v0.3.204: the same code now also serves Books (Insert > Sales summary), so the two can never show different figures
   const todaySales=docs.filter(d=>d.date===todayStr);
   const T=sumDocs(todaySales);
   const todayCash=T.paid,todayRevenue=T.rev,todayTxCount=T.n,todayOutstanding=Math.max(0,T.credit),topItem=T.top;
@@ -30453,6 +30464,300 @@ function beCalcTotals(){
   showToast(r.msg, 5500);
 }
 
+// ── LIVE DATA AND MERGE FIELDS (v0.3.204, Books step 9) ───────────────────────────────────────────────────────────────────
+// "Insert" in the Word toolbar opens one menu of things that come from the app itself:
+//   FIELDS  the company name, address and phone (Settings > Company Information), today's date, and a customer's or supplier's name, address and phone (Contacts).
+//   TABLES  stock balances, low stock, a sales summary (today, last 7 days, this month, last month, this year, all time) and the staff list. They are made from the same figures the
+//           Stock, Sales History and Staff tabs show (genStock, _lowStockList, _salesDocs / _salesSum, scopedStaff), at the moment of the tap.
+// WHAT GOES IN IS TEXT. A field is plain text and a table is an ordinary Word table built from the tags _beCleanHtml keeps, with every value escaped. Nothing stays linked to the app: the
+// figures are as they were when they were inserted, and the table says when ("As at 30 Nov 2026, 14:05"). To refresh one, delete it and insert it again.
+// A CUSTOMER OR SUPPLIER fills the box a template already has (Bill to, Prepared for, Deliver to, Supplier, To): the empty Customer / Name / To line with the empty Address line (and Phone line)
+// under it. With the cursor inside such a box that box is filled; otherwise the first such box; with no empty box the details go in as lines in a new paragraph below the cursor's paragraph.
+// WHERE THINGS GO: a field is text at the cursor. A table (or the contact lines) goes BELOW the paragraph or table the cursor is in, at the end of the document when there is no cursor in the text.
+// WHO: the fields and the contact picker are for every login that can use Books (a Cashier gets customers only: the till already shows him those). The stock, sales and staff tables are for
+// the Admin and the Manager only, because those are the logins that see the Stock, Sales History and Staff tabs. The sales summary also needs the plan's daily_sales feature, like Sales History.
+// The staff list has names, roles, phones and status; never pay, NRC numbers or contract details. Customer and supplier balances are never inserted.
+const BL_MAX_ROWS = 300;   // a table is cut here (a document cannot pass 2 MB); the cut is written under the table and in the toast
+const BL_PERIODS = [['today','Today'], ['week','Last 7 days'], ['month','This month'], ['lastmonth','Last month'], ['year','This year'], ['all','All time']];
+const _BL_NAME_LABELS = ['customer', 'name', 'to', 'client'];   // the first line of a customer box
+let _blSel = null;        // where the cursor was when the menu opened
+let _blContacts = [];     // the contacts the picker shows; a row is chosen by its position in this list, no id is ever put into onclick
+
+function _blTablesOk(){ return !!USER && (isAdmin() || isManagerRole()); }
+
+// ── the cursor ──
+function _blSaveSel(){
+  _blSel = null;
+  const ed = document.getElementById('be-word-editor'), s = window.getSelection ? window.getSelection() : null;
+  if(ed && s && s.rangeCount){ const r = s.getRangeAt(0); if(ed.contains(r.startContainer) && r.startContainer !== ed) _blSel = r.cloneRange(); }   // a cursor sitting on the editor itself is not a place in the text: it counts as no cursor
+}
+function _blRestoreSel(){   // the editor with the cursor back where it was (at the end of the text when it was not in it)
+  const ed = document.getElementById('be-word-editor'); if(!ed) return null;
+  ed.focus();
+  const s = window.getSelection();
+  let r = (_blSel && ed.contains(_blSel.startContainer) && _blSel.startContainer !== ed) ? _blSel : null;
+  if(!r){ r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); }
+  s.removeAllRanges(); s.addRange(r);
+  return ed;
+}
+function _blReady(){ return _beOpen() && _beType === 'docx' && !_beLocked && !!document.getElementById('be-word-editor'); }
+// A BLOCK (a table, a title line, the contact lines) is put in an EMPTY paragraph made just below the block the cursor is in. The browser's own insert at the cursor cannot be used for
+// this: with the cursor at the end of a paragraph it glues the first inserted paragraph onto that paragraph's text, and it lets the lines of a <br> list spill out of the paragraph.
+// The paragraph is made with the DOM and the insert itself is still an editing command, so it can be undone like typing. A cursor already in an empty paragraph uses that one, and a
+// blank new document (only the line "Start typing your document…") counts as empty, so neither leaves a blank line or that line above what is put in.
+const BL_PLACEHOLDER = 'Start typing your document\u2026';
+function _blBlank(el){ return !!el && el.nodeType === 1 && el.localName === 'p' && !el.textContent.replace(/[\s\u00a0]/g, '') && !el.querySelector('img, table'); }
+function _blClearPlaceholder(ed){   // only when the whole document is that line; the cursor is then in a fresh empty paragraph
+  if(ed.textContent.replace(/\u00a0/g, ' ').trim() !== BL_PLACEHOLDER || ed.querySelector('img, table')) return;
+  ed.innerHTML = '<p><br></p>';
+  const r = document.createRange(); r.setStart(ed.firstChild, 0); r.collapse(true); _blSel = r;
+}
+function _blTopOf(ed, node){   // the child of the editor that holds this node
+  if(!node || node === ed || !ed.contains(node)) return null;
+  while(node.parentNode !== ed) node = node.parentNode;
+  return node;
+}
+function _blPlace(ed){   // the empty paragraph the next insert goes into, with the cursor in it
+  ed.focus();
+  _blClearPlaceholder(ed);
+  const top = (_blSel && ed.contains(_blSel.startContainer)) ? _blTopOf(ed, _blSel.startContainer) : null;
+  let p = _blBlank(top) ? top : null;
+  if(!p){
+    p = document.createElement('p'); p.appendChild(document.createElement('br'));
+    if(top) ed.insertBefore(p, top.nextSibling); else ed.appendChild(p);
+  }
+  const r = document.createRange(); r.setStart(p, 0); r.collapse(true);
+  const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+
+// ── the pieces ──
+function _blAsAt(){ const d = new Date(), p = n=>(n<10?'0':'')+n; return fmtDate(localYMD(d))+', '+p(d.getHours())+':'+p(d.getMinutes()); }
+function _blCompany(){ const di = DATA.depotInfo || {}; return {name:String(di.name||'').trim(), address:String(di.address||'').trim(), phone:String(di.phone||'').trim()}; }
+function _blNum(v){ return (Math.round((Number(v)||0)*1000)/1000).toLocaleString('en-GB', {maximumFractionDigits:3}); }
+function _blTable(title, sub, heads, rows){   // heads: [{t, a, w}]; rows: [[text, ...]]; text only, every value escaped; the same look as the item tables of the templates
+  const th = heads.map(h=>'<th style="'+_BT_B+';background:#e8e8e8;color:#111;font-weight:bold;font-size:11pt;white-space:normal;text-align:'+(h.a||'left')+(h.w?';width:'+h.w:'')+'">'+_btE(h.t)+'</th>').join('');
+  const body = rows.map(r=>'<tr>'+r.map((v,j)=>'<td style="'+_BT_B+(heads[j]&&heads[j].a?';text-align:'+heads[j].a:'')+'">'+((v===''||v==null)?'&nbsp;':_btE(v))+'</td>').join('')+'</tr>').join('');
+  return _btP('<b>'+_btE(title)+'</b>'+(sub?'<br>'+_btE(sub):''), 'margin:8px 0 4px')
+    +'<table style="border-collapse:collapse;width:100%;margin:4px 0 8px"><thead><tr>'+th+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
+function _blBuild(title, sub, heads, rows, noun){   // a numbered table, cut at BL_MAX_ROWS -> {html, what, cut}
+  const total = rows.length, cut = total > BL_MAX_ROWS;
+  const shown = (cut ? rows.slice(0, BL_MAX_ROWS) : rows).map((r,i)=>[String(i+1)].concat(r));
+  let html = _blTable(title, sub, [{t:'No.', w:'7%'}].concat(heads), shown);
+  if(cut) html += _btP('Showing the first '+BL_MAX_ROWS+' of '+total+' '+noun+'.', 'font-size:9pt;color:#555');
+  return {html:html+'<p><br></p>', what:title.toLowerCase(), cut:cut ? total : 0};
+}
+
+// ── stock ──
+function _blStockTable(kind){   // 'all' = every item, 'low' = at or below the minimum (the dashboard's own list) -> {html, what, cut} | {empty}
+  const units = new Map();
+  (DATA.inventoryItems||[]).forEach(x=>{ const n = _invItemName(x); if(n) units.set(n, String(_invItemObj(x).unit||'')); });
+  if(kind === 'low'){
+    const low = _lowStockList();
+    if(!low.length) return {empty:'No item is at or below its minimum stock.'};
+    return _blBuild('Low stock', 'As at '+_blAsAt(), [{t:'Item'}, {t:'Unit', w:'14%'}, {t:'In stock', a:'right', w:'16%'}, {t:'Minimum', a:'right', w:'16%'}],
+      low.map(x=>[x.name, units.get(x.name)||'', _blNum(x.bal), _blNum(x.min)]), 'items');   // emptiest first, as on the dashboard
+  }
+  const names = [...new Set([...(DATA.inventoryItems||[]).map(_invItemName), ...(DATA.generalInventory||[]).map(x=>x&&x.itemName), ...(DATA.generalIssued||[]).map(x=>x&&x.itemName)].filter(Boolean))]
+    .sort((a,b)=>a.localeCompare(b));   // the same names the Summary view lists
+  if(!names.length) return {empty:'There are no stock items yet.'};
+  return _blBuild('Stock balances', 'As at '+_blAsAt(), [{t:'Item'}, {t:'Unit', w:'14%'}, {t:'In stock', a:'right', w:'18%'}],
+    names.map(n=>[n, units.get(n)||'', _blNum(genStock(n).bal)]), 'items');
+}
+
+// ── sales ──
+function _blRange(key, now){   // -> {from, to, what, hint}; dates are YYYY-MM-DD, '' = no limit
+  const n = now || new Date(), y = n.getFullYear(), m = n.getMonth(), t = new Date(y, m, n.getDate()), f = d=>localYMD(d);
+  const span = (a, b, what)=>({from:f(a), to:f(b), what:what, hint:a.getTime()===b.getTime() ? fmtDate(f(a)) : fmtDate(f(a))+' to '+fmtDate(f(b))});
+  if(key === 'today') return span(t, t, 'today');
+  if(key === 'week'){ const s = new Date(t); s.setDate(s.getDate()-6); return span(s, t, 'the last 7 days'); }      // today and the six days before it: the app's own "weekly" window
+  if(key === 'month') return span(new Date(y, m, 1), t, 'this month');
+  if(key === 'lastmonth') return span(new Date(y, m-1, 1), new Date(y, m, 0), 'last month');
+  if(key === 'year') return span(new Date(y, 0, 1), t, 'this year');
+  return {from:'', to:'', what:'all time', hint:'Every sale on record'};
+}
+function _blSalesTable(key){   // the same sales Sales History shows (the ledgers plus priced Issue Item rows), summed by the same code
+  const rg = _blRange(key);
+  let list = _salesDocs().filter(d=>typeof d.date === 'string' && (!rg.from || d.date >= rg.from) && (!rg.to || d.date <= rg.to));
+  const before = list.length;
+  list = _historyClamp(list, 'date');   // a plan that keeps only some days of history shows only those, here as in Sales History
+  const S = _salesSum(list);
+  if(!list.length || (!S.n && !S.rev)) return {empty:'No sales were recorded for '+rg.what+'.'};
+  const cur = _btCur();
+  const title = 'Sales summary';
+  const sub = key === 'all' ? 'All time, as at '+_blAsAt() : (rg.hint+', as at '+_blAsAt());
+  let html = _blTable(title, sub, [{t:'Figure'}, {t:'Value', a:'right', w:'30%'}], [
+    ['Number of sales', S.n.toLocaleString('en-GB')],
+    ['Sales, after voids and refunds'+cur, _btFmt(S.rev)],
+    ['Paid'+cur, _btFmt(S.paid)],
+    ['Still owed on credit'+cur, _btFmt(Math.max(0, S.credit))]
+  ]);
+  const top = (S.items||[]).slice(0, 10);
+  if(top.length) html += _blTable('Top items by sales', '', [{t:'No.', w:'7%'}, {t:'Item'}, {t:'Sales'+cur, a:'right', w:'26%'}], top.map((x,i)=>[String(i+1), x[0], _btFmt(x[1])]));
+  if(list.length < before){ const dd = currentCaps().historyDays; html += _btP('Your plan keeps '+dd+' days of history, so older sales are not included.', 'font-size:9pt;color:#555'); }
+  return {html:html+'<p><br></p>', what:'the sales summary for '+rg.what, cut:0};
+}
+
+// ── staff ──
+function _blStatusWord(s){ const st = String(s.status||'').toLowerCase(); return st === 'suspended' ? 'Suspended' : st === 'resigned' ? 'Resigned' : (st === 'terminated' || st === 'expelled') ? 'Terminated' : 'Active'; }
+function _blStaffTable(activeOnly){   // names, roles, phones (and status); never pay
+  const list = (scopedStaff()||[]).filter(s=>s && s.name && (!activeOnly || _stGroup(s) === 'active')).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  if(!list.length) return {empty:activeOnly ? 'There is no active staff member yet.' : 'There are no staff yet.'};
+  const role = s=>{ const r = staffRoleLabel(s); return r === '\u2014' ? '' : r; };
+  const heads = [{t:'Name'}, {t:'Role', w:'24%'}, {t:'Phone', w:'20%'}].concat(activeOnly ? [] : [{t:'Status', w:'14%'}]);
+  return _blBuild(activeOnly ? 'Staff list' : 'Staff list, everyone', 'As at '+_blAsAt(), heads,
+    list.map(s=>[String(s.name), role(s), String(s.phone||'')].concat(activeOnly ? [] : [_blStatusWord(s)])), 'staff');
+}
+
+// ── putting a table in ──
+function _blInsertHtml(html, what){   // a block of HTML, below the block the cursor is in
+  const ed = document.getElementById('be-word-editor'); if(!ed) return false;
+  const clean = _beCleanHtml(html);   // the same rule as everything else that enters the editor
+  if(!clean) return false;
+  if(!_beRoomFor(_beByteLen(clean), what)) return false;   // checked first: a refusal leaves the document exactly as it was
+  _blPlace(ed);
+  document.execCommand('insertHTML', false, clean);
+  _beMarkDirty();
+  return true;
+}
+function blInsertTable(kind, arg){
+  if(!_blReady()) return;
+  if(!_blTablesOk()){ showToast('\u26d4 Only an Admin or a Manager can insert this.', 6000); return; }
+  let r = null;
+  try{
+    if(kind === 'stock') r = _blStockTable('all');
+    else if(kind === 'low') r = _blStockTable('low');
+    else if(kind === 'staff') r = _blStaffTable(arg === 'active');
+    else if(kind === 'sales'){ if(!hasFeature('daily_sales')){ showUpgradePrompt('daily_sales'); return; } r = _blSalesTable(arg); }
+  }catch(e){ console.warn('Books live data failed (non-fatal):', e); showToast('\u26a0\ufe0f Could not read those figures. Nothing was inserted.', 6000); return; }
+  if(!r){ return; }
+  if(r.empty){ showToast('\u2139\ufe0f '+r.empty, 6000); return; }
+  if(_blInsertHtml(r.html, 'The table')) showToast('Inserted '+r.what+'.'+(r.cut ? ' Only the first '+BL_MAX_ROWS+' of '+r.cut+' fitted; the rest is not in the table.' : ' It shows the figures as they are now.'), r.cut ? 8000 : 4500);
+}
+
+// ── fields ──
+function blInsertField(key){
+  if(!_blReady()) return;
+  const co = _blCompany(), none = 'Add it in Settings > Company Information.';
+  const F = {name:[co.name, 'Your company name is not set. '+none], address:[co.address, 'Your company address is not set. '+none], phone:[co.phone, 'Your company phone is not set. '+none], date:[_btToday(), '']};
+  const f = F[key]; if(!f) return;
+  if(!f[0]){ showToast('\u2139\ufe0f '+f[1], 6000); return; }
+  if(!_beRoomFor(_beByteLen(f[0]), 'The text')) return;
+  const ed0 = document.getElementById('be-word-editor'); if(ed0) _blClearPlaceholder(ed0);   // a blank new document: the placeholder line makes way
+  const ed = _blRestoreSel(); if(!ed) return;
+  document.execCommand('insertText', false, f[0]);
+  _beMarkDirty();
+}
+
+// ── a customer or supplier ──   (the picker is an ordinary openModal() page since v0.3.199: a Back arrow and the title in the top bar; the menu stays a small dialog, as _amShow always is)
+function _blLines(el){   // the lines of a box, split at <br>: [{nodes, text, br}]
+  const out = []; let cur = {nodes:[], text:'', br:null};
+  Array.from(el.childNodes).forEach(n=>{
+    if(n.nodeType === 1 && n.localName === 'br'){ cur.br = n; out.push(cur); cur = {nodes:[], text:'', br:null}; return; }
+    cur.nodes.push(n); cur.text += (n.textContent || '');
+  });
+  out.push(cur); return out;
+}
+function _blLabelOf(line){   // "Customer:\u00a0Mulenga" -> {label:'customer', value:'Mulenga'}; a line with no label -> null
+  const m = /^\s*([A-Za-z ]{1,24}?)\s*:\s*([\s\S]*)$/.exec(String(line.text).replace(/\u00a0/g, ' '));
+  return m ? {label:m[1].trim().toLowerCase(), value:m[2].trim()} : null;
+}
+function _blBox(el){   // the empty name, Address and Phone lines of one box; null when this element is not such a box
+  const lines = _blLines(el); let n = -1, a = -1, p = -1;
+  lines.forEach((ln, i)=>{
+    const lb = _blLabelOf(ln); if(!lb || lb.value) return;
+    if(n < 0 && _BL_NAME_LABELS.indexOf(lb.label) >= 0) n = i;
+    else if(a < 0 && lb.label === 'address') a = i;
+    else if(p < 0 && (lb.label === 'phone' || lb.label === 'tel')) p = i;
+  });
+  if(n < 0 || a < 0) return null;
+  const first = lines[0] && !_blLabelOf(lines[0]) ? String(lines[0].text).trim() : '';
+  return {el:el, lines:lines, n:n, a:a, p:p, title:first};
+}
+function _blPut(box, idx, value){
+  value = String(value || '').trim(); if(idx < 0 || !value) return;
+  const ln = box.lines[idx]; let t = null;
+  for(let i = ln.nodes.length-1; i >= 0; i--) if(ln.nodes[i].nodeType === 3){ t = ln.nodes[i]; break; }
+  if(t) t.nodeValue = t.nodeValue.replace(/[\s\u00a0]*$/, '') + '\u00a0' + value;
+  else box.el.insertBefore(document.createTextNode('\u00a0'+value), ln.br || null);
+}
+function _blFindBox(ed){   // the box with the cursor in it, else the first empty box in the document
+  const q = el=>(['TD','TH','P','DIV'].indexOf(el.tagName) >= 0) ? _blBox(el) : null;
+  if(_blSel && ed.contains(_blSel.startContainer)){
+    let el = _blSel.startContainer.nodeType === 1 ? _blSel.startContainer : _blSel.startContainer.parentElement;
+    for(; el && el !== ed; el = el.parentElement){ const b = q(el); if(b) return b; }
+  }
+  const all = ed.querySelectorAll('td, th, p');
+  for(let i = 0; i < all.length; i++){ const b = _blBox(all[i]); if(b) return b; }
+  return null;
+}
+function _blFillBox(ed, c){   // -> {filled, title}
+  const box = _blFindBox(ed); if(!box) return {filled:false, title:''};
+  _blPut(box, box.n, c.name); _blPut(box, box.a, c.address); _blPut(box, box.p, c.phone);
+  return {filled:true, title:box.title};
+}
+function _blContactList(){
+  const types = _blTablesOk() ? ['customer', 'supplier'] : ['customer'];
+  return (DATA.contacts||[]).filter(c=>c && c.id && String(c.name||'').trim() && types.indexOf(c.type) >= 0).slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+}
+function blContactOpen(){
+  if(!_blReady()) return;
+  _blContacts = _blContactList();
+  if(!_blContacts.length){ showToast('\u2139\ufe0f There are no contacts to choose from yet. Add them in Contacts.', 6000); return; }
+  const rows = _blContacts.slice(0, 300).map((c, i)=>{
+    const sub = [c.type === 'supplier' ? 'Supplier' : 'Customer', c.phone].filter(Boolean).join(' \u00b7 ');
+    const q = (String(c.name)+' '+String(c.phone||'')).toLowerCase();
+    return '<button type="button" class="am-it bl-c" data-i="'+i+'" data-q="'+esc(q)+'" onclick="blContactPick(Number(this.dataset.i))">'+dbIc(c.type === 'supplier' ? 'truck' : 'user')+'<span><b>'+esc(c.name)+'</b><small>'+esc(sub)+'</small></span></button>';
+  }).join('');
+  openModal('<div class="mtitle">'+(_blTablesOk() ? 'Customer or supplier' : 'Customer')+'</div>'
+    +'<div class="fw"><input class="fi" id="bl-q" type="search" placeholder="Search by name or phone\u2026" autocomplete="off" aria-label="Search contacts" oninput="blContactFilter()"/></div>'
+    +'<div id="bl-list">'+rows+'</div>'
+    +(_blContacts.length > 300 ? '<div class="hint" style="margin-top:6px">Showing the first 300. Search by name to narrow it down.</div>' : '')
+    +'<div class="mact"><button type="button" class="btn bo" onclick="closeModal()">Cancel</button></div>');
+}
+function blContactFilter(){
+  const q = String((document.getElementById('bl-q')||{}).value || '').trim().toLowerCase();
+  document.querySelectorAll('#bl-list .bl-c').forEach(b=>{ b.hidden = !!q && (b.dataset.q || '').indexOf(q) < 0; });
+}
+function blContactPick(i){
+  const c = _blContacts[i]; closeModal();
+  if(!c || !_blReady()) return;
+  const ed = _blRestoreSel(); if(!ed) return;
+  const r = _blFillBox(ed, c);
+  if(r.filled){ _beMarkDirty(); showToast('Filled '+(r.title ? 'the \u201c'+r.title+'\u201d box' : 'the address lines')+' with '+c.name+'.', 4500); return; }
+  const lines = [c.name, c.address, c.phone].map(x=>String(x||'').trim()).filter(Boolean);
+  if(!_blInsertHtml('<p>'+lines.map(_btE).join('<br>')+'</p>', 'The contact details')) return;
+  showToast('This document has no empty customer box, so '+c.name+' was added as lines below the paragraph the cursor was in.', 6000);
+}
+
+// ── the menu ──
+function beLiveOpen(){
+  if(!_beOpen() || _beType !== 'docx') return;
+  if(_beLocked){ showToast('\ud83d\udd12 '+(_beLockWhy || 'This document is locked.'), 6000); return; }
+  _blSaveSel();
+  const co = _blCompany(), tb = _blTablesOk();
+  const R = (ic, t, h, fn)=>({ic:ic, t:t, h:h, fn:fn});
+  const G = [{label:'Fields', rows:[
+    R('bank', 'Company name', co.name || 'Not set yet', ()=>blInsertField('name')),
+    R('pin', 'Company address', co.address || 'Not set yet', ()=>blInsertField('address')),
+    R('phone', 'Company phone', co.phone || 'Not set yet', ()=>blInsertField('phone')),
+    R('calendar', 'Today\u2019s date', _btToday(), ()=>blInsertField('date')),
+    R('user', tb ? 'Customer or supplier' : 'Customer', 'Fills the box in the document, or goes at the cursor', ()=>blContactOpen())
+  ]}];
+  if(tb){
+    G.push({label:'Tables', rows:[
+      R('box', 'Stock balances', 'Every item and what is in stock', ()=>blInsertTable('stock')),
+      R('alert', 'Low stock', 'Items at or below their minimum', ()=>blInsertTable('low')),
+      R('users', 'Staff list', 'Active staff: name, role, phone', ()=>blInsertTable('staff', 'active')),
+      R('users', 'Staff list, everyone', 'With each person\u2019s status', ()=>blInsertTable('staff', 'all'))
+    ]});
+    G.push({label:'Sales summary', rows: hasFeature('daily_sales')
+      ? BL_PERIODS.map(p=>R('receipt', p[1], _blRange(p[0]).hint, ()=>blInsertTable('sales', p[0])))
+      : [R('lock', 'Sales summary', 'Not in your plan', ()=>showUpgradePrompt('daily_sales'))]});
+  }
+  _amShow('Insert from the app', G, 'be-live-btn');
+}
+
 // ── OPEN EDITOR (new) ─────────────────────────────────────
 function newBookEditor(type) {
   if(!_beRoleOk()){ alert('⛔ Your login cannot use Books.'); return; }   // v0.3.191
@@ -30530,6 +30835,7 @@ function _openEditorScreen(name, type, htmlContent='') {
       <div class="be-tb-sep"></div>
       <button class="be-tb-btn" onclick="beInsertTable()" title="Insert Table" style="color:var(--blue);border-color:var(--blue)">⊞ Table</button>
       <button class="be-tb-btn" onclick="beCalcTotals()" title="Work out the amounts and totals of an invoice, quotation or purchase order table" aria-label="Work out amounts and totals">Σ Totals</button>
+      <button class="be-tb-btn" id="be-live-btn" onclick="beLiveOpen()" title="Insert your company details, the date, a customer, stock, sales or staff from the app" aria-label="Insert from the app" aria-haspopup="dialog" aria-expanded="false" style="color:var(--blue);border-color:var(--blue)">⊕ Insert</button>
       <div class="be-tb-sep"></div>
       <select class="be-tb-btn" style="font-size:17px;padding:3px 6px;" onchange="beCmd('fontSize',this.value);this.value=''">
         <option value="">Size</option>
@@ -33854,6 +34160,7 @@ const CHAPTERS=[
   H('Books'),
   P('The **Books** tab is for your own documents. Tap **📄 Word** for a document or **📊 Sheet** for a spreadsheet. In the editor use **💾 Save**, **⬇ Download** or **🖨 Print PDF**. The top bar says **Saved** or **Unsaved**. Going back with unsaved changes asks whether to save, and a copy of your work is also kept on this phone as you type. Text pasted from Word or a web page is cleaned: bold, lists, tables, links and colours stay, and the rest is removed. Each document shows its size. A picture pasted into a Word document is made smaller first. From 1 MB a document is marked large, and a document cannot grow past 2 MB, because big documents are slow to send on a weak signal. Documents belong to the login that made them (Admin, Manager and Cashier each have their own) and other logins do not see them. **📤 Send** gives another login a copy through the normal secure (HTTPS) connection the app already uses; you keep yours. **↗ Share** uses the share sheet of the phone, as a file or as text, and **🖨 Print PDF** prints. A document can be changed or deleted only by its owner and only inside the edit window set in Settings; after that it is **Locked**, and **⧉ Make a copy** lets you carry on in a new one. A Cashier opens **📚 My documents** from the home card.'),
   P('**From template** (top of Books) starts a new document from a ready-made one: invoice, quotation, delivery note, purchase order, a business letter, a payment reminder, an employment confirmation letter, and the spreadsheets price list, stock count sheet and payroll sheet. The invoice, quotation, delivery note and purchase order get a number (INV-0001, QUO-0001, DN-0001, PO-0001). The number is used when you first **Save**, so going back without saving uses none, and a number stays used even if you delete the document. **Duplicate** gives the copy the next number. If two phones saved the same number at the same time, the later document is marked **DUPLICATE NO.** and its ⋮ menu has **New number**. Your company name, address and phone are not typed into a template: the letterhead prints them. In a Word document type the quantities and unit prices, then tap **Σ Totals**: it works out each amount, the subtotal and the total. Write the rate in the VAT label (for example VAT 16%) to have VAT worked out too. The spreadsheet templates work out the difference, gross pay, net pay and totals for you.'),
+  P('**⊕ Insert** (in a Word document) puts things from the app into the text: your company name, address and phone, today\'s date, and a customer\'s or supplier\'s name, address and phone. If the document has an empty customer box (Bill to, Deliver to, Supplier or To) the details go into it, otherwise they go where the cursor is. It also inserts a table of **Stock balances**, **Low stock**, a **Sales summary** (today, the last 7 days, this month, last month, this year or all time) or the **Staff list**. The stock, sales and staff tables are for an Admin or a Manager; a Cashier can insert the company details, the date and a customer. A table shows the figures as they are at that moment and is not updated afterwards: to refresh it, delete it and insert it again. The staff list shows names, roles, phones and status, never pay. Customer balances are never inserted.'),
   GO('saleshist','books')
 ]},
 {id:'contacts',part:2,icon:'👥',title:'Contacts, credit and suppliers',sum:'Customers, who owes what, supplier records',r:'am',blocks:[

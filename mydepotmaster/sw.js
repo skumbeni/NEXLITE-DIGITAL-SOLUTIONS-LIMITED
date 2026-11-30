@@ -25,7 +25,48 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.203 (2026-11-30) — Pay day edit / delete: change or remove the payments made on the selected day(s) (index.html, sw.js)
+// Current version: v0.3.204 (2026-11-30) — Books step 9: live data and merge fields, a new Insert button in the Word editor (index.html, sw.js)
+//   - WHY: a document could only hold what was typed. The company name, a customer's details, the stock, the sales and the staff all had to be retyped, and the step 8 templates left their customer box empty on purpose
+//     ("merge fields are step 9").
+//   - WHAT: a new button ⊕ INSERT in the Word toolbar (aria-label "Insert from the app") opens a menu; what is chosen goes in at the cursor.
+//       FIELDS: Company name, Company address, Company phone (Settings > Company Information; a field that is not set says so and inserts nothing), Today's date (written like the templates write it), and Customer or supplier
+//         (a pop-up page over Contacts, A to Z, with a search box that finds a name or a phone number).
+//       TABLES: Stock balances (every item A to Z with its unit and the stock figure of the Stock tab, genStock), Low stock (the dashboard's own list, _lowStockList: a minimum above 0 and stock at or below it, emptiest first),
+//         Staff list (active staff: name, role, phone), Staff list, everyone (adds Status: Active, Suspended, Resigned, Terminated), and Sales summary for Today, Last 7 days, This month, Last month, This year or All time
+//         (number of sales, sales after voids and refunds, paid, still owed on credit, and the top 10 items). Every table has a title, "As at 30 Nov 2026, 14:05", a numbered first column and an empty line after it to carry on typing.
+//   - IT IS TEXT, NOT A LINK: a field is plain text; a table is an ordinary Word table made of the tags and style properties _beCleanHtml keeps, with every value escaped and the whole table cleaned once more as it goes in
+//     (the rule for a paste). Nothing stays connected to the app: the figures are the ones at the moment of the tap and the table says when. To refresh one, delete it and insert it again.
+//   - CUSTOMER BOX: choosing a customer or supplier fills a box the document already has: an EMPTY Customer / Name / To / Client line with an EMPTY Address line under it (and a Phone or Tel line when there is one). The box with the
+//     cursor in it is used first, otherwise the first one. The invoice (Bill to), quotation (Prepared for), delivery note (Deliver to), purchase order (Supplier first; Deliver to when the cursor is in it) and the business letter and
+//     payment reminder (To / Address) have one. A signature box (Name, Signature, Date: no Address line) is never taken for one, and a box that is already filled is never overwritten. With no empty box, the name, address and phone
+//     go in at the cursor, one line each, and the toast says that is what happened. A customer's or supplier's balance is never inserted. A contact with no address or phone fills the name and leaves those lines empty.
+//   - WHO: the fields and the contact picker are for every login that can use Books; a CASHIER gets customers only (the till already lists them for him). The stock, sales and staff tables are for the ADMIN and the MANAGER only, the
+//     logins that see the Stock, Sales History and Staff tabs; the functions check this again at the moment of the tap, so a Cashier cannot reach them by another way. The sales summary also needs the plan's daily_sales feature, like
+//     Sales History (a plan without it shows one locked row that asks to upgrade). The staff list shows names, roles, phones and status, never pay, NRC numbers or contracts. A locked document, a spreadsheet or a closed editor opens no menu.
+//   - THE CURSOR: the position in the text is kept when the menu opens and put back when something is chosen, because tapping a button moves the focus. If that position is gone (the text was replaced) the thing goes at the end.
+//   - SIZE: a table is cut at 300 rows, and the cut is written under the table ("Showing the first 300 of 412 items.") and in the toast; the document's 2 MB limit is checked before anything goes in, as for a paste.
+//   - SALES CODE MOVED, NOT CHANGED: renderGenSales held the code that lists the sales documents and adds them up inside itself. It now lives in two top-level functions, _salesDocs() and _salesSum(list), and renderGenSales calls them,
+//     so Sales History and the Books summary use the SAME code and can never show different figures. _salesSum also returns items (every item with its sales, biggest first); top is still items[0]. The code is the old code, line for line.
+//     The periods follow the app: Last 7 days is today and the six days before it (the app's "weekly"), the plan's history limit (_historyClamp) is applied, and the table says so when it left something out.
+//   - POP-UPS (v0.3.199 and v0.3.200): the menu goes through _amShow, a small dialog as every row menu is; the contact picker goes through openModal, so it is a full page with a Back arrow and its title in the top bar, and the phone's
+//     Back button closes it. _MODAL_AS_PAGE = false makes the picker a small dialog and it still works.
+//   - NOT CHANGED: what a document stores, saving, drafts, the edit window, owner and audit lines, Send, Share, Print, the cleaner, the templates, numbering, Σ Totals, the spreadsheet editor, the list screen. Inserting makes the document
+//     Unsaved like typing does; the audit line is the usual "Edited" at Save. NOTHING new is stored: no field, no counter, no database path.
+//   - LIMITS: (1) a table is a snapshot (see above). (2) The stock table has quantities only: no prices and no stock value. (3) The sales summary has the six periods above; there is no free date range. (4) A document with a staff list
+//     or a sales summary in it can be SENT (Send) to another login, which is the Books rule for any document: whoever receives it sees what it holds. (5) The picker lists the first 300 contacts and then relies on the search.
+//     (6) A box is recognised by its labels (Customer / Name / To / Client, Address, Phone / Tel, each followed by a colon); a box laid out some other way gets the details at the cursor instead.
+//   - TESTS: test_books9.js (154 checks; the real cleaner, templates, menu and pop-up code and the new block cut out of index.html and run in headless Chromium through 'playwright', with the clock fixed to 30 Nov 2026 10:00): the files
+//     (versions, the button and its label, renderGenSales calling the shared functions, the Help paragraph); the moved sales code against the old code on 300 random sets and the old document list; the menu for Admin, Manager,
+//     data_entry, Cashier, a plan without daily_sales, a locked document, a spreadsheet and a closed editor; each field (set, not set, markup, no room, locked meanwhile); stock balances (names, units, A to Z, decimals, markup,
+//     the 300 cut, empty, no room, a failure); low stock; the sales summary for every period against fixed ledgers (receipts, refunds, Issue Item rows, overlay rows, the history limit, markup, no sales, a plan without the feature, a Cashier);
+//     the ranges over a year end and a short February; the staff list (active, everyone, statuses, no pay, markup, empty, 320 people); the customer picker (who is listed, search, Back arrow, page and dialog) and the box filling in
+//     all seven Word templates, with the cursor in a box, in a signature box, in a plain document, a hand-made box, a filled box, a contact with nothing but a name, markup in every field and a Cashier; the cursor kept across the
+//     menu; and that the cleaner, the templates, Σ Totals and the editor's save, open and draft code are byte for byte what they were, with only renderGenSales and _openEditorScreen changed outside the new block.
+//   - NOT CHECKED: opened on a phone; the real pop-up page and Back-button interplay (the pop-up code was cut out of v0.3.203 and run, the Back-button guard was not); the cursor being kept when a real phone keyboard closes; the
+//     real stock, ledger and staff data of a depot (fixed sets were used); a real printed PDF of a document holding these tables. renderGenSales itself was not run in a browser: the code it uses was compared with the old code instead.
+//   - Ships on top of v0.3.203 (index.html + sw.js); test_books9.js is not part of the app and is not precached.
+//
+// Previous version: v0.3.203 (2026-11-30) — Pay day edit / delete: change or remove the payments made on the selected day(s) (index.html, sw.js)
 //   - WHAT: the Payment Summary card (Staff > Payments) has a new "Pay day edit / delete" button for the Admin. It opens a list of pay days (the date a payment was made on) with
 //     the number of payments and the total for each. Tick one or more days (it starts from the card's Pay date, or every pay day inside its Range), optionally pick one person,
 //     then Edit payments or Delete payments.
@@ -3347,7 +3388,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.203';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.204';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
