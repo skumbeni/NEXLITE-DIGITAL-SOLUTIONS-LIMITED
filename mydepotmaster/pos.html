@@ -267,6 +267,16 @@ main.on-sell{max-width:none;margin:0;padding:0;flex:1;min-height:0}
 .h-acts .pri{flex:1;padding:10px 16px}
 .h-acts button:not(.pri){padding:10px 16px}
 .h-empty{text-align:center;color:var(--muted);padding:28px 8px;font-size:calc(14px*var(--ts,1))}
+/* v0.3.207: My sales span picker (quick buttons, From / To) and the day headings of a span */
+.mr-q{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
+.mr-q button{padding:9px 4px;font-size:calc(13px*var(--ts,1));border-radius:10px}
+.mr-q button.on{background:var(--green);border-color:var(--green);color:var(--on-green)}
+.mr-d{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mr-d .fld{margin-bottom:6px;min-width:0}
+.mr-d .fld input{min-width:0}
+.mr-day{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin:14px 0 0;padding:6px 0;border-bottom:2px solid var(--border);font-weight:700;font-size:calc(14px*var(--ts,1))}
+.mr-day span:last-child{font-weight:600;color:var(--muted);font-size:calc(13px*var(--ts,1))}
+.mr-more{width:100%;margin:10px 0 4px}
 
 /* ── CAMERA SCANNER (roadmap step 12) ── */
 #cam,#scn{min-width:48px;padding:0 12px;font-size:calc(20px*var(--ts,1));line-height:1}
@@ -973,7 +983,7 @@ const HELP_TXT=[
   ['6. Charge','Tap Charge and choose how the customer pays: Cash (type what you received, the change is shown), MTN Money or Airtel Money (type the transaction reference), or Card. A sale can be split over several methods. If the customer pays only part, the rest goes on their account.'],
   ['7. Receipt','The receipt shows after the sale and can be printed. Use the Printer button at the top to choose the printer on this phone, and to switch on the cash drawer if one is plugged into the printer.'],
   ['8. Returns','Tap Returns. A void cancels a whole sale, only in the shift it was made. A refund takes back some or all lines at any time. Both need a reason. An Admin or Manager approves it, anyone else needs a manager PIN. A sale is never edited or deleted.'],
-  ['9. Check your day','My sales shows what you sold today. Shift then X report shows how the open shift stands and changes nothing.'],
+  ['9. Check your day','My sales shows what you sold. It opens on today; pick From and To dates, or a quick button such as Yesterday or 30 days, to see your sales for any span of days. Shift then X report shows how the open shift stands and changes nothing.'],
   ['10. Close your shift','Shift then Close shift. Count the whole drawer including the float and type the amount. The app expects the float plus cash sales minus cash handed back, and saves any difference. Then print the Z report.'],
   ['11. Lock, PIN and password','Settings at the top holds Appearance (Auto, Light or Dark), Text size (the \u2212 A + buttons make the writing smaller or bigger), Stay logged in, your Till PIN and Change password. Set a Till PIN, switch on Stay logged in, and use the Lock button whenever you step away. Your Till PIN is not the manager PIN. The button with four corners, next to ?, takes the till full screen and back (Esc also leaves it).'],
   ['12. No signal','The Till keeps working without signal. Sales are saved on the phone and sent to the cloud when you are online again. A brand-new till needs signal once to get its code.'],
@@ -1031,7 +1041,7 @@ function askGuide(){
     ['Expired stock','Stock past its expiry date cannot be sold. The tile shows only what can still be sold. Ask the Admin or Manager to deal with expired stock.'],
     ['Printer and cash drawer','The Printer button chooses how this phone prints: the browser print dialog, the RawBT app, or a Bluetooth printer. A cash drawer plugged into the printer\u2019s drawer socket opens when cash changes hands (a sale with cash, cash handed back by a void or refund, opening or closing a shift). It works only with the RawBT or Bluetooth routes, not the browser print dialog, and is switched on under Printer > Cash drawer. A reprint, a Z report and a practice sale never open it. The app cannot close the drawer: shut it by hand.'],
     ['Manager PIN to leave the till','When the Admin turns on "Require a manager PIN to leave the till" (Settings > Manager PIN), a Cashier or Staff login needs an Admin or Manager to type the PIN to use Log out or Main app while a shift is open. Closing the shift is the way out that needs no PIN.'],
-    ['My sales and the items sold','My sales (header) lists today\u2019s sales rung up under this login: how many, the total, the money collected by method and what is still owed. Its rows show the number of items, not their names. For the list of items sold, tap Shift, then X report (does not close), and scroll to Items sold. If it says the item list is left out, this phone does not hold every sale of the shift yet: go online so it can download them, then open the report again.'],
+    ['My sales and the items sold','My sales (header) lists the sales rung up under this login: today\u2019s when it opens, or any span of days you pick with From and To or a quick button (Yesterday, 7 days, 30 days, This month, All). It shows how many, the total, the money collected by method and what is still owed, with a heading and total for each day. Its rows show the number of items, not their names. For the list of items sold, tap Shift, then X report (does not close), and scroll to Items sold. If it says the item list is left out, this phone does not hold every sale of the shift yet: go online so it can download them, then open the report again.'],
     ['Who can do what','A Cashier or Staff login can sell, but needs a manager PIN for anything above its limits. An Admin or Manager login has no such limits (except the maximum discount) and can open the main app. A Cashier has no main app: set-up, prices and stock corrections are done by the Admin there.']
   );
   return g;
@@ -3174,55 +3184,133 @@ function askManagerPin(go,msg,label,why){        // go(who) runs after a PIN hol
   inp.focus();
 }
 
-// ── MY SALES (till roadmap step 14): a cashier's own report ─────────────────────
-// A Cashier login has no main app, so this is the only report it gets: its own sales for the day, from the ledger on this phone
-// (own sales plus the same cashier's sales downloaded from other tills). Day = the ledger's day (the device's own date, as index.html's today()), so
-// the figures agree with Sales History. Read-only; shown to every role (an Admin or Manager sees the sales they rang up themselves).
-let MOVL=null,MBODY=null;
+// ── MY SALES (till roadmap step 14; v0.3.207: any span of days) ─────────────────
+// A Cashier login has no main app, so this is the only report it gets: its own sales, from the ledger on this phone (own sales plus the same
+// cashier's sales downloaded from other tills). Read-only; shown to every role (an Admin or Manager sees the sales they rang up themselves).
+// v0.3.207: it opens on today, but is no longer only today. The From and To dates (or a quick button: Yesterday, 7 days, 30 days, This month, All)
+// pick any span of days, and the whole span is listed, newest first, with the totals of the span. The span is read straight from the phone's own
+// store (LEDGER.each), so every sale is listed as it was rung up, even on days older than the ledger's hot days (SALES_ALL keeps those only as
+// day totals). Day = the ledger's day (the device's own date, as index.html's today()), so the figures agree with Sales History.
+// Nothing here writes anything. mineToday() stays: the Shop Assistant's "today" answers use it.
+let MOVL=null,MBODY=null,MCTL=null,MRES=null,MFROM='',MTO='',MREAD=0,MSHOW=0,MLAST=null;
+const MINE_PAGE=100;                       // rows drawn at a time; the totals always cover every sale in the span
 function mineToday(){
   const me=String((USER&&USER.username)||'').toLowerCase(),today=localYMD(Date.now());
   return SALES_ALL.filter(s=>s&&s.date===today&&String(s.cashier||'').toLowerCase()===me).sort((a,b)=>(b.at||0)-(a.at||0));
 }
+// This login's own sales of the days from..to (both included; from '' = since the start), newest first.
+async function mineRange(from,to){
+  const me=String((USER&&USER.username)||'').toLowerCase(),out=[];
+  const own=s=>s&&String(s.cashier||'').toLowerCase()===me;
+  try{await LEDGER.each(from,to,s=>{if(own(s))out.push(s);});}
+  catch(e){                                // the phone's store could not be read: fall back to what is held in memory (the hot days)
+    console.warn('My sales: could not read the span from the store',e);
+    out.length=0;SALES_ALL.forEach(s=>{if(own(s)&&(!from||s.date>=from)&&s.date<=to)out.push(s);});
+  }
+  return out.sort((a,b)=>(b.at||0)-(a.at||0)||String(b.id).localeCompare(String(a.id)));
+}
+function mineDayBack(n){const d=new Date();d.setDate(d.getDate()-n);return localYMD(d);}
+function minePresets(){
+  const t=localYMD(Date.now()),m=new Date();m.setDate(1);
+  return [['Today',t,t],['Yesterday',mineDayBack(1),mineDayBack(1)],['7 days',mineDayBack(6),t],['30 days',mineDayBack(29),t],['This month',localYMD(m),t],['All','',t]];
+}
+function mineSet(from,to){
+  const t=localYMD(Date.now()),ok=v=>/^\d{4}-\d{2}-\d{2}$/.test(String(v||''));
+  from=ok(from)?from:'';to=ok(to)?to:t;
+  if(to>t)to=t;
+  if(from>t)from=t;
+  if(from&&from>to){const x=from;from=to;to=x;}   // typed the wrong way round: swap, never an empty span
+  MFROM=from;MTO=to;MSHOW=MINE_PAGE;
+  syncMineCtl();renderMine();
+}
+function syncMineCtl(){
+  if(!MCTL)return;
+  let hit=false;                           // only the first matching button lights up (on the 1st of the month Today and This month are the same span)
+  MCTL.querySelectorAll('.mr-q button').forEach(b=>{const on=!hit&&b.dataset.f===MFROM&&b.dataset.t===MTO;if(on)hit=true;b.classList.toggle('on',on);});
+  const f=MCTL.querySelector('input[data-k="from"]'),t=MCTL.querySelector('input[data-k="to"]');
+  if(f&&f.value!==MFROM)f.value=MFROM;
+  if(t&&t.value!==MTO)t.value=MTO;
+}
 function openMine(){
   if(MOVL||PAYOVL||HOVL||PINOVL||SHOVL)return;
-  const ovl=el('div','povl','',{role:'dialog','aria-modal':'true','aria-label':'My sales today'});
+  const today=localYMD(Date.now());MFROM=MTO=today;MSHOW=MINE_PAGE;MLAST=null;
+  const ovl=el('div','povl','',{role:'dialog','aria-modal':'true','aria-label':'My sales'});
   const box=el('div','pay'),head=el('div','pay-h');
   const cx=el('button','sm','Close',{type:'button'});cx.onclick=closeMine;
-  head.append(el('h2','','My sales today'),cx);
+  head.append(el('h2','','My sales'),cx);
   MBODY=el('div','pay-body held-body');
+  MCTL=el('div','mr-ctl');
+  const q=el('div','mr-q');
+  minePresets().forEach(([label,f,t])=>{
+    const b=el('button','',label,{type:'button'});b.dataset.f=f;b.dataset.t=t;
+    b.onclick=()=>mineSet(f,t);q.append(b);
+  });
+  const d=el('div','mr-d');
+  [['from','From'],['to','To']].forEach(([k,label])=>{
+    const f=el('label','fld'),inp=el('input','',null,{type:'date',max:today,'aria-label':label+' date'});
+    inp.dataset.k=k;
+    inp.addEventListener('change',()=>{
+      const a=MCTL.querySelector('input[data-k="from"]').value,b=MCTL.querySelector('input[data-k="to"]').value;
+      mineSet(a,b);
+    });
+    f.append(el('span','',label),inp);d.append(f);
+  });
+  MCTL.append(q,d);
+  MRES=el('div','mr-res');
+  MBODY.append(MCTL,MRES);
   box.append(head,MBODY);ovl.append(box);
   ovl.addEventListener('click',e=>{if(e.target===ovl)closeMine();});
   document.body.append(ovl);MOVL=ovl;
-  renderMine();
+  syncMineCtl();renderMine();
 }
 function closeMine(){
   if(!MOVL)return;
-  MOVL.remove();MOVL=MBODY=null;
+  MREAD++;                                 // a read still running is dropped, not drawn
+  MOVL.remove();MOVL=MBODY=MCTL=MRES=null;MLAST=null;
   if(!COARSE)focusSearch();
 }
 function renderMine(){
-  if(!MBODY)return;
-  const a=mineToday(),fr=document.createDocumentFragment();
-  let total=0,credit=0;const by=new Map();
+  if(!MRES)return;
+  const my=++MREAD,from=MFROM,to=MTO;
+  mineRange(from,to).then(a=>{
+    if(my!==MREAD||!MRES)return;           // a later pick (or Close) came first
+    MLAST={a,from,to};drawMine();
+  }).catch(e=>{
+    console.warn('My sales failed',e);
+    if(my===MREAD&&MRES)MRES.replaceChildren(el('div','h-empty','Could not read the sales on this phone. Close My sales and open it again.'));
+  });
+}
+function drawMine(){
+  if(!MRES||!MLAST)return;
+  const {a,from,to}=MLAST,fr=document.createDocumentFragment(),today=localYMD(Date.now());
+  const one=!!from&&from===to,dayName=(d,long)=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',long?{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'}:{weekday:'short',day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  let total=0,credit=0;const by=new Map(),perDay=new Map();
   a.forEach(s=>{
     total+=Number(s.total)||0;credit+=Number(s.balance)||0;
     (s.payments||[]).forEach(p=>{const k=p.label||p.method||'Payment';by.set(k,(by.get(k)||0)+(Number(p.amount)||0));});
+    const g=perDay.get(s.date)||{n:0,total:0};g.n++;g.total+=Number(s.total)||0;perDay.set(s.date,g);
   });
-  const day=localYMD(Date.now());
-  fr.append(el('div','h-sub',new Date(day+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})+(USER?' \u00B7 '+USER.username:'')));
+  const who=USER?' \u00B7 '+USER.username:'';
+  fr.append(el('div','h-sub',(one?dayName(from,true):(from?dayName(from):'From the start')+' to '+dayName(to))+who));
   const sum=el('div','pay-sum');
   const row=(l,v)=>sum.append(el('span','',l),el('span','r',v));
   row('Sales',String(a.length));
   row('Total sold',money(total));
   by.forEach((v,k)=>row('Collected \u2014 '+k,money(v)));
   if(credit>0)row('Still owed (credit)',money(credit));
-  const mr=Shifts.returnsSummary(RETS_ALL.filter(r=>r&&r.date===day&&sameUser(r.cashier,USER&&USER.username)));   // step 19
+  const mr=Shifts.returnsSummary(RETS_ALL.filter(r=>r&&(!from||r.date>=from)&&r.date<=to&&sameUser(r.cashier,USER&&USER.username)));   // step 19
   if(mr.count)row('Voids & refunds ('+mr.count+')','\u2212'+money(mr.total));
   const sh=shiftMine();
-  if(sh){const sm=Shifts.summary(sh.open,SALES_ALL,{out:cashOutNow(sh.open.shiftId)});row('Shift '+sh.open.shiftId,'since '+sh.open.time);row('Float',money(sm.float));row('Cash sales this shift',money(sm.cashSales));if(sm.cashOut>0)row('Cash paid back (voids & refunds)','\u2212'+money(sm.cashOut));row('Cash that should be in the drawer',money(sm.expectedCash));}
+  if(sh&&to>=today&&(!from||from<=today)){const sm=Shifts.summary(sh.open,SALES_ALL,{out:cashOutNow(sh.open.shiftId)});row('Shift '+sh.open.shiftId,'since '+sh.open.time);row('Float',money(sm.float));row('Cash sales this shift',money(sm.cashSales));if(sm.cashOut>0)row('Cash paid back (voids & refunds)','\u2212'+money(sm.cashOut));row('Cash that should be in the drawer',money(sm.expectedCash));}
   fr.append(sum);
-  if(!a.length)fr.append(el('div','h-empty','No sales yet today.'));
-  a.forEach(s=>{
+  if(!a.length)fr.append(el('div','h-empty',one&&from===today?'No sales yet today.':(one?'No sales on this day.':'No sales in these days.')));
+  let lastDay='';
+  a.slice(0,MSHOW).forEach(s=>{
+    if(!one&&s.date!==lastDay){                // a span of days: a heading for each day, with that day's count and total
+      lastDay=s.date;const g=perDay.get(s.date);
+      const h=el('div','mr-day');h.append(el('span','',dayName(s.date)),el('span','',g.n+(g.n===1?' sale \u00B7 ':' sales \u00B7 ')+money(g.total)));
+      fr.append(h);
+    }
     const when=el('div');when.append(el('b','',s.time||''),el('span','ag',s.receiptNo));
     const top=el('div','h-top');top.append(when,el('b','',money(s.total)));
     const st=s.creditStatus==='credit'?'On credit':(s.creditStatus==='partial'?'Part paid':'Paid');
@@ -3231,8 +3319,14 @@ function renderMine(){
     r.append(top,el('div','h-sub',st+' \u00B7 '+n+(n===1?' item':' items')+(s.customerName?' \u00B7 '+s.customerName:'')));
     fr.append(r);
   });
+  if(a.length>MSHOW){
+    const more=el('button','sm mr-more','Show more ('+(a.length-MSHOW)+' left)',{type:'button'});
+    more.onclick=()=>{MSHOW+=MINE_PAGE;drawMine();};
+    fr.append(more);
+  }
   if(SALES_PENDING)fr.append(el('div','h-sub',SALES_PENDING+(SALES_PENDING===1?' sale is':' sales are')+' not uploaded yet \u2014 they go up when there is signal.'));
-  MBODY.replaceChildren(fr);
+  if(!navigator.onLine&&!one)fr.append(el('div','h-sub','Offline: sales made on other tills show here once this phone has downloaded them.'));
+  MRES.replaceChildren(fr);
 }
 // ── SHIFTS (till roadmap step 16) ───────────────────────────────────────────────
 // A shift is one cashier on this till: "Open shift" (the FLOAT, the cash already in the drawer) to "Close shift" (the cash COUNTED).
@@ -3321,7 +3415,10 @@ async function syncShifts(){
   shiftsBusy=true;
   try{
     const up=await SHIFTLG.push(CLOUD);
-    SHIFT_ERR=(up.left&&up.error&&up.error!=='NETWORK'&&up.error!=='NO_AUTH')?'shift upload problem ('+up.error+')':'';
+    // v0.3.207: say WHICH records the database refuses (shift open, shift close, audit log), so a refused kind is told apart from a refused till or login at a glance. The first id is in the console.
+    const SK={open:'shift open',close:'shift close',audit:'audit log'};
+    SHIFT_ERR=(up.left&&up.error&&up.error!=='NETWORK'&&up.error!=='NO_AUTH')?'shift upload problem ('+up.error+((up.kinds&&up.kinds.length)?' \u00B7 '+up.kinds.map(k=>SK[k]||k).join(' + '):'')+')':'';
+    if(SHIFT_ERR)console.warn('Shift upload refused:',up.error,up.kinds,up.ids);
     try{await SHIFTLG.pull(CLOUD);}catch(e){console.warn('Shift download failed',e);}
     await loadShift();
   }catch(e){console.warn('Shift sync failed',e);}

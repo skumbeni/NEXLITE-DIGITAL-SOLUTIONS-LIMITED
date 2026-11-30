@@ -25,7 +25,18 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.206 (2026-11-30) — Till: read-only Documents screen (pos.html, index.html, sw.js)
+// Current version: v0.3.207 (2026-12-01) — Till: My sales covers any span of days; the shift upload message says which records are refused (pos.html, sales.js, shifts.js, index.html, sw.js)
+//   - WHY (My sales): it listed today only. A cashier, who has no main app, could not look back at yesterday or last week.
+//   - WHAT (My sales): it still opens on today. Quick buttons (Today, Yesterday, 7 days, 30 days, This month, All) and From / To dates pick any span. The totals cover the whole span (sales, total sold, collected by method, still owed, voids and refunds);
+//     the list is newest first with a heading per day (count and total), 100 rows at a time with Show more. The span is read from the phone's own store with the new LEDGER.each (sales.js), so every sale is listed as rung up, even on days older than the ledger's hot days
+//     (SALES_ALL holds those only as day totals); nothing is kept in memory but this login's own sales. Own sales only, as before. The Shop Assistant's "today" answers (mineToday) and the Shift block (shown only when the span includes today) are unchanged.
+//   - WHAT (shift upload): Shifts.push (shifts.js) also returns which KINDS of record the database refused (open, close, audit) and the first id of each. The pill now reads, for example, "Sales: shift upload problem (HTTP_401 · audit log)"; the ids are in the browser console.
+//     Nothing about what is uploaded, in what order, or how a refused record is retried has changed. NOT changed: database_rules.json, gate.js, returns.js, the sync code in index.html.
+//   - NOT CHECKED: opened on a phone or the Android 6 terminal. Checked in Node: LEDGER.each on a span of old and new days (both ends included, other cashiers left out), the My sales screen against a stand-in page (today, Yesterday, 30 days, All with paging, dates typed the wrong way round),
+//     and Shifts.push reporting the refused kinds. The 401 itself is the database refusing a record; the message only names the kind, it does not cure it (see the reply that came with this version).
+//   - Ships on top of v0.3.206 (pos.html + sales.js + shifts.js + index.html + sw.js).
+//
+// Previous version: v0.3.206 (2026-11-30) — Till: read-only Documents screen (pos.html, index.html, sw.js)
 //   - WHY: reading a document sent to a cashier meant leaving the till for Books. A cashier has no main app, so the till now shows documents itself.
 //   - WHAT: the Books button of v0.3.205 is now Documents (Admin, Manager, Cashier; "N new" for copies sent to this login and not opened). It opens a read-only list of this login's own documents and the copies sent to it, as on this phone, and a reader:
 //     Word documents (cleaned with the same allow-list as Books, links shown as plain text) and sheets (formulas worked out by a small safe evaluator, no eval: + - * / ^ %, comparisons, SUM AVERAGE MIN MAX COUNT COUNTA ROUND ABS IF; checked against the Books engine, see NOT CHECKED).
@@ -3403,7 +3414,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.206';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.207';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

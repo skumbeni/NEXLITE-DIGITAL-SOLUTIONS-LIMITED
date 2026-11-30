@@ -1575,7 +1575,10 @@ const Sales = (function () {
       return { added, skipped: arr(list).length - good.length };
     }
 
-    return { append, all, load, get, pending, push, pull, importMany };
+    // v0.3.207: every REAL sale of the days from..to (both 'YYYY-MM-DD', to included) handed to fn one at a time, whatever its age: nothing is folded and nothing is kept.
+    // My sales (pos.html) takes its own cashier's sales out of this, so a long span on a busy till never holds the whole depot in memory.
+    async function each(from, to, fn) { await A.each(need(), String(from || ''), dayAdd(String(to), 1), fn); }
+    return { append, all, load, get, pending, push, pull, importMany, each };
   }
 
   return { V, ID_RE, BATCH_NAME, DISC_MAX_PCT, PROMO_BY, toRecord, validate, forCloud, fromCloud, issuedRows, soldById, stockBook, batchBook, expiryBook, marginBook, reorderBook, reorderPolicy, REORDER_DEFAULTS, REORDER_RANGE, EXPIRY_WARN, daysUntil, fOf, baseQty, unitList, FACTOR_MAX, linePaid, methodsOf, netPrice, discountPolicy, discountSplit, discountJudge, pctText, promoCheck, promoList, promoDay, promoActive, promoMatches, promoText, promoLine, promoApply, discountParts, WHOLESALE, levelPolicy, levelApply, ledgerPolicy, HOT_DAYS, keepFull, foldCold, saleCount, coldCut, dayAdd, create, memAdapter, idbAdapter };

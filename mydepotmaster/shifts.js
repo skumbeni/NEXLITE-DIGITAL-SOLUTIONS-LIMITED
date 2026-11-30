@@ -694,6 +694,8 @@ const Shifts = (function () {
       const rank = k => (k === OPEN ? 0 : k === CLOSE ? 1 : 2);
       const d = need(), queue = (await A.outbox(d)).sort((a, b) => rank(a.kind) - rank(b.kind));
       let sent = 0, lastErr = '';
+      const kinds = [], ids = [];                             // v0.3.207: which kinds of record the database refused (open / close / audit), in upload order, and the first id of each
+      const refused = q => { if (kinds.indexOf(q.kind) < 0) { kinds.push(q.kind); ids.push(q.id); } };
       for (const q of queue) {
         const rec = await A.get(d, q.kind, q.id);
         if (!rec) { await A.unqueue(d, q.kind, q.id); continue; }
@@ -703,12 +705,12 @@ const Shifts = (function () {
           const c = (e && e.code) || 'error';
           if (c === 'NETWORK' || c === 'NO_AUTH') { lastErr = c; break; }
           let there = null;
-          try { there = await cloud.get(path); } catch (e2) { lastErr = (e2 && e2.code) || 'error'; if (lastErr === 'NETWORK' || lastErr === 'NO_AUTH') break; await A.bump(d, q.kind, q.id, lastErr); continue; }
+          try { there = await cloud.get(path); } catch (e2) { lastErr = (e2 && e2.code) || 'error'; if (lastErr === 'NETWORK' || lastErr === 'NO_AUTH') break; refused(q); await A.bump(d, q.kind, q.id, lastErr); continue; }
           if (there && typeof there === 'object' && there.tillId === rec.tillId && there.at === rec.at) { await A.unqueue(d, q.kind, q.id); sent++; }
-          else { lastErr = c; await A.bump(d, q.kind, q.id, c); }
+          else { lastErr = c; refused(q); await A.bump(d, q.kind, q.id, c); }
         }
       }
-      return { sent, left: (await A.outbox(d)).length, error: lastErr };
+      return { sent, left: (await A.outbox(d)).length, error: lastErr, kinds, ids };
     }
 
     // Download the other tills' shift records (both kinds), incrementally.
