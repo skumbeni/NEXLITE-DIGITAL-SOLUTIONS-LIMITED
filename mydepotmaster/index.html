@@ -1363,11 +1363,14 @@ body.trial-mode #main-area,body.readonly-mode.trial-mode #main-area{padding-top:
 .book-chip{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.3px;line-height:1.5;padding:0 7px;border-radius:99px;margin-left:6px;vertical-align:middle;border:1px solid var(--border);color:var(--muted);white-space:nowrap;}
 .book-chip.new{border-color:rgba(0,214,143,.5);color:var(--green);}
 .book-chip.lock{border-color:rgba(245,158,11,.5);color:var(--amber);}
+.book-chip.dup{border-color:rgba(239,68,68,.5);color:var(--red);}
+.bkl-dup{display:flex;gap:10px;align-items:flex-start;margin:0 0 10px;padding:10px 12px;border:1px solid rgba(245,158,11,.5);border-radius:var(--radius-md);color:var(--text);font-size:var(--db-cap);line-height:1.5;}
+.bkl-dup .dbi{width:18px;height:18px;flex:none;color:var(--amber);margin-top:2px;}
 /* v0.3.193: the Books list in the Staff / Inventory style (search toolbar, one row per document, a menu on each row) */
 .bkl-h{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
 .bkl-t{display:flex;align-items:center;gap:8px;font-family:var(--fh);font-size:var(--db-title);font-weight:800;color:var(--white);}
 .bkl-t .dbi{width:22px;height:22px;color:var(--muted);}
-.bkl-new{display:flex;gap:8px;}
+.bkl-new{display:flex;gap:8px;flex-wrap:wrap;}
 .bkl-new .btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;}
 .bkl-new .dbi{width:18px;height:18px;}
 .bkl-ic{flex:none;width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;}
@@ -6940,7 +6943,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.195';
+const SW_VERSION  = 'v0.3.197';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -29180,6 +29183,7 @@ window.addEventListener('pagehide', () => {
 // Current editor state
 let _beBookId   = null;   // null = new doc
 let _beType     = 'docx'; // 'docx' | 'xlsx'
+let _beTpl      = null;   // v0.3.196: set while an unsaved NEW document that came from a template is open: {key, pre, no}; no = the number it expects (see Books step 8)
 let _beGrid     = [];     // spreadsheet rows: [[cell,...],...]
 const BE_ROWS   = 50;    // default initial rows (grid grows dynamically — no hard cap)
 const BE_COLS   = 8;     // default initial cols (grid grows dynamically — no hard cap)
@@ -29534,7 +29538,7 @@ function _beOwnerOf(b){ return String(b && (b.owner || b.createdBy) || '').toLow
 function _beOrphan(b){ const o=_beOwnerOf(b); return !o || !(DATA.users||[]).some(u=>String(u&&u.username||'').toLowerCase()===o); }
 // Who sees what: your own documents. The Admin also sees documents whose owner is gone (login deleted, or never recorded), so nothing is lost out of sight.
 function _beCanSee(b){
-  if(!b || !_beRoleOk()) return false;
+  if(!b || b.gone === true || !_beRoleOk()) return false;   // v0.3.197: gone = the stub a deleted numbered document leaves behind (it only keeps the number used)
   const o=_beOwnerOf(b);
   if(o && o===_beMe()) return true;
   return isAdmin() && _beOrphan(b);
@@ -29601,8 +29605,10 @@ function _beDoDelete(id){
   const book=(DATA.books||[]).find(b=>b.id===id); if(!book) return;
   const why=_beWhyNoDelete(book); if(why){ alert('🔒 '+why); return; }   // checked again: the password box or the question may have been open for a while
   // the audit line keeps who, what and how big, not the document itself (a document can be 2 MB and the log is kept to 2000 lines)
-  logAuditEvent('DELETE','Books','Deleted "'+_beNm(book.name)+'" · ID:'+book.id, {id:book.id, name:_beNm(book.name), type:book.type, owner:book.owner||book.createdBy||'', createdAt:_beBaseTs(book), bytes:booksRecSize(book)});
-  updateData(d=>({...d, books:(d.books||[]).filter(b=>b.id!==id)}));
+  logAuditEvent('DELETE','Books','Deleted "'+_beNm(book.name)+'" · ID:'+book.id+(book.docNo?' · No:'+book.docNo+' stays used':''), {id:book.id, name:_beNm(book.name), type:book.type, owner:book.owner||book.createdBy||'', createdAt:_beBaseTs(book), bytes:booksRecSize(book), docNo:book.docNo||''});
+  // v0.3.197: a numbered document leaves a small hidden stub so its number is never handed out again; every other document is removed as before
+  const _now=Date.now(), stub = book.docNo ? {id:book.id, type:book.type, name:'Deleted '+book.docNo, docNo:book.docNo, owner:book.owner||book.createdBy||'', createdAt:_beBaseTs(book), updatedAt:_now, gone:true, deletedBy:(USER||{}).username||'', deletedAt:_now} : null;
+  updateData(d=>({...d, books:(d.books||[]).flatMap(b=>b.id!==id ? [b] : (stub ? [stub] : []))}));
   _beDraftClear(id);   // v0.3.188: a deleted document leaves no draft behind
   if(TAB==='books') render();
 }
@@ -29622,15 +29628,20 @@ function beMakeCopy(srcId, fromList){   // v0.3.193: srcId + fromList when it is
   if(src.type==='docx'){ copy.htmlContent=_beCleanHtml(src.htmlContent||''); copy.textContent=src.textContent||''; }
   else copy.gridData=(src.gridData||[]).map(r=>Array.isArray(r)?[...r]:[]);
   if(_bklCatOk(src.cat)) copy.cat=src.cat;   // v0.3.194: a copy stays in the same category (it is not pinned)
+  let _newNo='';   // v0.3.197: a copy of a numbered document is a new document, so it takes the next number of that series and the old number is swapped for it
+  if(_btPre(src.docNo)){
+    _newNo=_btNextNo(_btPre(src.docNo)); copy.docNo=_newNo; copy.name=_btSwapNo(copy.name,src.docNo,_newNo);
+    if(src.type==='docx'){ copy.htmlContent=_btSwapNo(copy.htmlContent,src.docNo,_newNo); copy.textContent=_btSwapNo(copy.textContent,src.docNo,_newNo); }
+  }
   const bytes=_beRecBytes(copy);
   if(bytes>BE_MAX_BYTES && fromList){ alert('Document too big: this document is '+booksFmtSize(bytes)+' and the limit is '+booksFmtSize(BE_MAX_BYTES)+', so it cannot be copied as it is.'); return; }
   if(bytes>BE_MAX_BYTES){ _beDlg('Document too big', 'This document is '+booksFmtSize(bytes)+' and the limit is '+booksFmtSize(BE_MAX_BYTES)+', so it cannot be copied as it is.', [{t:'OK', k:'bg'}], 0); return; }
   updateData(d=>({...d, books:[...(d.books||[]),copy]}));
-  logAuditEvent('CREATE','Books','Copied "'+_beNm(src.name)+'" as "'+_beNm(copy.name)+'" · ID:'+copy.id+' (copy of '+src.id+')');
+  logAuditEvent('CREATE','Books','Copied "'+_beNm(src.name)+'" as "'+_beNm(copy.name)+'" · ID:'+copy.id+' (copy of '+src.id+')'+(_newNo?' · new number '+_newNo:''));
   if(fromList){ showToast('⧉ A copy was made: '+_beNm(copy.name)); return; }   // the list is already showing it (updateData re-rendered)
   _beReallyClose();
   openBookEditor(copy.id);
-  showToast('⧉ A copy was made. You can change this one.');
+  showToast('⧉ A copy was made. You can change this one.'+(_newNo?' It is numbered '+_newNo+'.':''));
 }
 
 // ── SEND to another login (in the app, over the normal HTTPS sync) ──
@@ -29735,7 +29746,7 @@ const _BKL_SORTS={recent:'Recently edited',name:'Name A to Z',size:'Largest firs
 const BOOKS_CATS=[{k:'finance',l:'Finance'},{k:'stock',l:'Stock'},{k:'staff',l:'Staff'},{k:'customers',l:'Customers'},{k:'other',l:'Other'}];
 function _bklCatOk(k){ return typeof k==='string' && BOOKS_CATS.some(c=>c.k===k); }
 function _bklCatLabel(k){ const c=BOOKS_CATS.find(x=>x.k===k); return c?c.l:''; }
-function _bklQtxt(b){ return [b.name, b.type==='xlsx'?'spreadsheet sheet':'word document doc', _bklCatLabel(b.cat), b.updatedBy||b.createdBy||'', b.sentBy, _beOwnerOf(b)].join(' ').toLowerCase(); }
+function _bklQtxt(b){ return [b.name, b.type==='xlsx'?'spreadsheet sheet':'word document doc', _bklCatLabel(b.cat), b.updatedBy||b.createdBy||'', b.sentBy, _beOwnerOf(b), b.docNo||''].join(' ').toLowerCase(); }
 // "Recent" = the last documents OPENED on this phone by this login. Kept on the phone only: it is not synced and adds nothing to the data.
 function _bklRecKey(){ try{ return 'mdm_bookrecent_'+(DATA.installId||'')+'_'+String(USER&&USER.username||'').toLowerCase(); }catch(e){ return 'mdm_bookrecent_'; } }
 function _bklRecent(){ try{ const a=JSON.parse(localStorage.getItem(_bklRecKey())||'[]'); return Array.isArray(a)?a.filter(x=>typeof x==='string').slice(0,5):[]; }catch(e){ return []; } }
@@ -29744,6 +29755,7 @@ function _bklSum(n,bytes){ return n+' document'+(n===1?'':'s')+(n?' \u00b7 '+boo
 function renderBooks() {
   if(!_beRoleOk()) return `<div class="card"><div class="ctitle">📚 Books</div><div class="hint" style="font-size:17px">Books are not available to this login.</div></div>`;
   const all = _beVisibleBooks();   // v0.3.191: only this login's own documents (and copies sent to it)
+  const dups = _btDupIds(), nDup = all.filter(b=>dups.has(b.id)).length;   // v0.3.197: numbers that an earlier document already has
   const t = (BOOKS_TYPE==='docx'||BOOKS_TYPE==='xlsx') ? BOOKS_TYPE : 'all';
   const when = b => b.updatedAt||b.createdAt||0, nm = b => String(b.name||'Untitled').toLowerCase();
   const sorter = ({recent:(x,y)=>when(y)-when(x), name:(x,y)=>nm(x).localeCompare(nm(y)), size:(x,y)=>booksRecSize(y)-booksRecSize(x)})[BOOKS_SORT] || ((x,y)=>when(y)-when(x));
@@ -29767,7 +29779,7 @@ function renderBooks() {
     const locked = BE_LOCK_AFTER_WINDOW && !_beInWindow(b);                      // past the edit window: can be read, copied, sent, shared, printed
     const others = isAdmin() && owner!==me;                                      // the Admin sees documents whose owner is gone
     const sc = _beSizeClass(bytes);
-    const chips = (isNew?'<span class="book-chip new">NEW</span>':'')+(locked?'<span class="book-chip lock">LOCKED</span>':'')
+    const chips = (isNew?'<span class="book-chip new">NEW</span>':'')+(locked?'<span class="book-chip lock">LOCKED</span>':'')+(dups.has(b.id)?'<span class="book-chip dup" title="A document made earlier has this number">DUPLICATE NO.</span>':'')
       +(others?`<span class="book-chip">${owner?'OWNER: '+esc(owner):'NO OWNER'}</span>`:'');
     return grp+`<div class="sfl-row" data-g="${g}" data-q="${esc(qtxt)}" data-b="${bytes}"${show?'':' hidden'}>
       <button type="button" class="sfl-main"${idOk?` onclick="openBookEditor('${b.id}')"`:' disabled'}>
@@ -29780,15 +29792,17 @@ function renderBooks() {
   const rec = (!q && t==='all' && cat==='all' && all.length>3) ? _bklRecent().map(id=>all.find(b=>b.id===id)).filter(b=>b&&_beSafeId(b.id)).slice(0,3) : [];   // the last 3 opened on this phone
   const recentHtml = rec.length ? `<div class="bkl-rcw" role="group" aria-label="Recently opened"><span class="bkl-rcl">Recent</span>${rec.map(b=>`<button type="button" class="bkl-rc" onclick="openBookEditor('${b.id}')">${esc(b.name||'Untitled')}</button>`).join('')}</div>` : '';
   const opt = (v,l,cur) => `<option value="${v}"${v===cur?' selected':''}>${l}</option>`;
-  const empty = `<div class="db-card"><div class="empty db-empty">No documents yet. Create a Word document or a spreadsheet.<div class="bkl-empty-b"><button type="button" class="db-btn pri" onclick="newBookEditor('docx')">New Word document</button><button type="button" class="db-btn" onclick="newBookEditor('xlsx')">New spreadsheet</button></div></div></div>`;
+  const empty = `<div class="db-card"><div class="empty db-empty">No documents yet. Create a Word document or a spreadsheet, or start from a template.<div class="bkl-empty-b"><button type="button" class="db-btn pri" onclick="newBookEditor('docx')">New Word document</button><button type="button" class="db-btn" onclick="newBookEditor('xlsx')">New spreadsheet</button><button type="button" class="db-btn" onclick="openBookTemplates()">From template</button></div></div></div>`;
   return `<div class="sfl bkl">
     <div class="bkl-h">
       <div class="bkl-t">${isCashierRole()?`<button type="button" class="btn bo bsm" onclick="showTab('dashboard')">\u2190 Back</button>`:''}${dbIc('book')}<span>Books</span></div>
       <div class="bkl-new">
         <button type="button" class="btn bg bsm" onclick="newBookEditor('docx')">${dbIc('plus')}<span>Word</span></button>
         <button type="button" class="btn bg bsm" onclick="newBookEditor('xlsx')">${dbIc('plus')}<span>Sheet</span></button>
+        <button type="button" class="btn bo bsm" id="bkl-tpl-btn" aria-haspopup="dialog" aria-expanded="false" onclick="openBookTemplates()">${dbIc('layers')}<span>From template</span></button>
       </div>
     </div>
+    ${nDup ? `<div class="bkl-dup" role="status">${dbIc('alert')}<span>${nDup} document${nDup===1?' has':'s have'} a number that a document made earlier already has (two phones saved at the same time). Tap the \u22ee button on a document marked DUPLICATE NO. and choose New number.</span></div>` : ''}
     ${all.length===0 ? empty : `<div class="invx-tb" role="toolbar" aria-label="Search, filter and sort documents">
       <div class="sbx tb-s">${dbIc('search')}<input class="fi" id="bkl-search" placeholder="Search documents" aria-label="Search documents" autocomplete="off" value="${esc(BOOKS_Q)}" oninput="filterBookRows(this.value)"/></div>
       <div class="tb-per"><select aria-label="Type" onchange="setBookType(this.value)">${opt('all','All types',t)}${opt('docx','Word documents',t)}${opt('xlsx','Spreadsheets',t)}</select></div>
@@ -29828,6 +29842,7 @@ function openBookRowMenu(id){
   const row=(ic,t,fn,cls)=>({ic,t,fn,cls});
   const doc=[row('file','Open',()=>openBookEditor(id))];
   if(!_beWhyLocked(b)) doc.push(row('edit','Rename',()=>bookRenameOpen(id)));
+  if(_btDupIds().has(id)) doc.push(row('tag','New number',()=>bookRenumberOpen(id)));   // v0.3.197
   doc.push(row('layers','Duplicate',()=>beMakeCopy(id,true)), row('download','Download',()=>downloadBookById(id)));
   const org=[row('pin',b.pinned===true?'Unpin':'Pin to top',()=>bookTogglePin(id)), row('folder','Move to category',()=>bookCategoryMenu(id))];
   const G=[{label:'Document',rows:doc},{label:'Organise',rows:org}];
@@ -29895,12 +29910,335 @@ function bookSetCategory(id,key){
   showToast(key?('\ud83d\udcc1 Moved to '+_bklCatLabel(key)+'.'):'Category removed.');
 }
 
+// ── READY-MADE TEMPLATES AND AUTOMATIC NUMBERS (v0.3.196, Books step 8) ───────────────────────────────────────────────────
+// "From template" (Books header, and the empty list) opens a menu of ready-made documents. Choosing one opens the editor on a NEW, UNSAVED document filled from the template.
+// Nothing is stored, no number is used and nothing is logged until the person taps Save, so backing out of a template costs nothing (the editor opens with the template as its
+// baseline, so leaving without a change asks nothing). A template only fills the editor: what is saved is an ordinary Word document or spreadsheet.
+//   Word documents: invoice, quotation, delivery note, purchase order, business letter, payment reminder, employment confirmation.
+//   Spreadsheets:   price list, stock count sheet, payroll sheet (the difference, gross pay, net pay and the totals are formulas the sheet already understands).
+// All HTML below uses only the tags, attributes and style properties that _beCleanHtml keeps, and the editor cleans it again when it opens it. The company name, address and phone
+// are NOT written into a template: the letterhead (step 7) prints them on every page. Only the date, the number and the currency code are filled in.
+// NUMBERS: the invoice, quotation, delivery note and purchase order get INV-0001, QUO-0001, DN-0001 and PO-0001: a prefix, a dash and four or more digits, one series each for the
+// whole depot. There is no stored counter: the next number is one more than the highest docNo of that prefix on any document in DATA.books (every login's, because every phone
+// holds them all), so nothing new is added to the synced data and the number cannot drift away from the documents. The number is TAKEN when the document is first saved (docNo on
+// the record). The editor shows the number it expects; if that number was used by another phone in the meantime, Save uses the next free one and says so.
+// Two phones that are both offline can still each save the same next number; v0.3.197 (below) finds that after the sync and offers a new number. A deleted numbered document leaves a hidden stub, so its number is never reused.
+function _btNum(no, pre){ const m = new RegExp('^'+pre+'-(\\d{4,9})$').exec(String(no==null?'':no)); return m ? Number(m[1]) : 0; }
+function _btNextNo(pre){
+  let max = 0;
+  (Array.isArray(DATA.books) ? DATA.books : []).forEach(b=>{ const n = _btNum(b && b.docNo, pre); if(n > max) max = n; });
+  return pre+'-'+String(max+1).padStart(4, '0');
+}
+function _btNoTaken(no){ return (Array.isArray(DATA.books) ? DATA.books : []).some(b=>b && b.docNo === no); }
+
+// ── the pieces the templates are made of ──
+const _BT_B = 'border:1px solid #999;padding:5px 8px';   // a column heading also gets its own colour and white-space: the app's th rule (grey, upper case, no wrapping) and the print rule (white text) would otherwise show through
+function _btE(s){ return esc(String(s==null?'':s)); }
+function _btToday(){ return fmtDate(localYMD(new Date())); }
+function _btCur(){ const c = String(DATA.currency||'').trim().toUpperCase(); return /^[A-Z]{2,6}$/.test(c) ? ' ('+c+')' : ''; }   // " (ZMW)" or nothing
+function _btP(inner, st){ return '<p'+(st ? ' style="'+st+'"' : '')+'>'+inner+'</p>'; }
+function _btLine(label){ return _btE(label)+':&nbsp;'; }                                           // "Name: " and the cursor can go after it
+function _btMeta(p){   // [[label, value], ...] two to a row: the left one, then the right one (right-aligned)
+  let h = '<table style="border-collapse:collapse;width:100%;margin:6px 0"><tbody>';
+  const c = (x, st)=>'<td style="padding:3px 0;width:50%'+(st||'')+'">'+(x ? '<b>'+_btE(x[0])+':</b>&nbsp;'+_btE(x[1]) : '')+'</td>';
+  for(let i = 0; i < p.length; i += 2) h += '<tr>'+c(p[i])+c(p[i+1], ';text-align:right')+'</tr>';
+  return h+'</tbody></table>';
+}
+function _btParties(list){   // [{t:'Bill to', f:['Name','Address','Phone']}, ...] one bordered box each, side by side
+  const w = Math.floor(100/list.length);
+  return '<table style="border-collapse:collapse;width:100%;margin:8px 0"><tbody><tr>'+list.map(x=>'<td style="'+_BT_B+';width:'+w+'%;vertical-align:top"><b>'+_btE(x.t)+'</b><br>'+x.f.map(_btLine).join('<br>')+'</td>').join('')+'</tr></tbody></table>';
+}
+function _btItems(heads, n){   // heads[0] is the numbered column; n empty rows
+  const th = heads.map(h=>'<th style="'+_BT_B+';background:#e8e8e8;color:#111;font-weight:bold;font-size:11pt;white-space:normal;text-align:'+(h.a||'left')+(h.w ? ';width:'+h.w : '')+'">'+_btE(h.t)+'</th>').join('');
+  let body = '';
+  for(let i = 1; i <= n; i++) body += '<tr>'+heads.map((h,j)=>'<td style="'+_BT_B+(h.a ? ';text-align:'+h.a : '')+'">'+(j === 0 ? i : '&nbsp;')+'</td>').join('')+'</tr>';
+  return '<table style="border-collapse:collapse;width:100%;margin:8px 0"><thead><tr>'+th+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
+function _btTotals(labels){   // the amounts are typed in: a Word table has no formulas (the spreadsheet templates do)
+  const rows = labels.map((l,i)=>{ const b = (i === labels.length-1) ? ';font-weight:bold' : ''; return '<tr><td style="'+_BT_B+';text-align:right;width:55%'+b+'">'+_btE(l)+'</td><td style="'+_BT_B+';text-align:right'+b+'">&nbsp;</td></tr>'; }).join('');
+  return '<table style="border-collapse:collapse;width:45%;margin:8px 0 8px 55%"><tbody>'+rows+'</tbody></table>';
+}
+function _btSign(titles){   // one box each: Name, Signature, Date
+  const w = Math.floor(100/titles.length);
+  return '<table style="border-collapse:collapse;width:100%;margin:12px 0"><tbody><tr>'+titles.map(t=>'<td style="'+_BT_B+';width:'+w+'%;vertical-align:top"><b>'+_btE(t)+'</b><br>'+['Name','Signature','Date'].map(_btLine).join('<br>')+'</td>').join('')+'</tr></tbody></table>';
+}
+const _BT_DOTS = '\u2026\u2026\u2026\u2026\u2026\u2026';   // a blank to fill in, inside a sentence
+
+// ── the Word templates (each returns {title, html}; `no` is the number the document expects) ──
+function _btInvoice(no){
+  return {title:'Invoice '+no, html:
+    '<h1 style="text-align:center;margin:0 0 6px">INVOICE</h1>'
+    +_btMeta([['Invoice no', no], ['Date', _btToday()], ['Due date', ''], ['Payment terms', '']])
+    +_btParties([{t:'Bill to', f:['Customer', 'Address', 'Phone']}])
+    +_btItems([{t:'No.', w:'7%'}, {t:'Description'}, {t:'Qty', w:'10%', a:'right'}, {t:'Unit price'+_btCur(), w:'18%', a:'right'}, {t:'Amount'+_btCur(), w:'18%', a:'right'}], 8)
+    +_btTotals(['Subtotal', 'VAT (if charged)', 'Total due'+_btCur()])
+    +_btP('<b>Payment details</b><br>'+['Bank or mobile money name', 'Account or number'].map(_btLine).join('<br>'), 'margin-top:10px')
+    +_btP('Thank you for your business.', 'text-align:center;margin-top:12px')};
+}
+function _btQuotation(no){
+  return {title:'Quotation '+no, html:
+    '<h1 style="text-align:center;margin:0 0 6px">QUOTATION</h1>'
+    +_btMeta([['Quotation no', no], ['Date', _btToday()], ['Valid until', ''], ['Reference', '']])
+    +_btParties([{t:'Prepared for', f:['Customer', 'Address', 'Phone']}])
+    +_btItems([{t:'No.', w:'7%'}, {t:'Description'}, {t:'Qty', w:'10%', a:'right'}, {t:'Unit price'+_btCur(), w:'18%', a:'right'}, {t:'Amount'+_btCur(), w:'18%', a:'right'}], 8)
+    +_btTotals(['Subtotal', 'VAT (if charged)', 'Total'+_btCur()])
+    +_btP('<b>Terms</b><br>'+['Delivery', 'Payment'].map(_btLine).join('<br>')+'<br>This quotation is valid until the date above.', 'margin-top:10px')
+    +_btSign(['Accepted by (customer)'])};
+}
+function _btDelivery(no){
+  return {title:'Delivery note '+no, html:
+    '<h1 style="text-align:center;margin:0 0 6px">DELIVERY NOTE</h1>'
+    +_btMeta([['Delivery note no', no], ['Date', _btToday()], ['Order or invoice no', ''], ['Vehicle registration', '']])
+    +_btParties([{t:'Deliver to', f:['Customer', 'Address', 'Phone']}])
+    +_btItems([{t:'No.', w:'7%'}, {t:'Description'}, {t:'Unit', w:'12%'}, {t:'Qty', w:'12%', a:'right'}, {t:'Remarks', w:'24%'}], 10)
+    +_btP('Goods received in good order and condition, unless a remark above says otherwise.', 'margin-top:10px')
+    +_btSign(['Delivered by', 'Received by'])};
+}
+function _btPurchase(no){
+  return {title:'Purchase order '+no, html:
+    '<h1 style="text-align:center;margin:0 0 6px">PURCHASE ORDER</h1>'
+    +_btMeta([['Purchase order no', no], ['Date', _btToday()], ['Deliver by', ''], ['Payment terms', '']])
+    +_btParties([{t:'Supplier', f:['Name', 'Address', 'Phone']}, {t:'Deliver to', f:['Name', 'Address', 'Phone']}])
+    +_btItems([{t:'No.', w:'7%'}, {t:'Description'}, {t:'Qty', w:'10%', a:'right'}, {t:'Unit price'+_btCur(), w:'18%', a:'right'}, {t:'Amount'+_btCur(), w:'18%', a:'right'}], 8)
+    +_btTotals(['Subtotal', 'VAT (if charged)', 'Total'+_btCur()])
+    +_btP('Please quote the purchase order number on your delivery note and your invoice.', 'margin-top:10px')
+    +_btSign(['Authorised by'])};
+}
+function _btLetter(){
+  return {title:'Business letter', html:
+    _btP(_btE(_btToday()), 'text-align:right')
+    +_btP(['To', 'Address'].map(_btLine).join('<br>'))
+    +_btP('Dear '+_BT_DOTS+',')
+    +_btP('<b>Subject:&nbsp;</b>')
+    +_btP('Write your letter here.')
+    +_btP('<br>')
+    +_btP('Yours sincerely,')
+    +_btP('<br><br>')
+    +_btP(['Name', 'Position'].map(_btLine).join('<br>'))};
+}
+function _btReminder(){
+  return {title:'Payment reminder', html:
+    _btP(_btE(_btToday()), 'text-align:right')
+    +_btP(['To', 'Address'].map(_btLine).join('<br>'))
+    +_btP('Dear '+_BT_DOTS+',')
+    +_btP('<b>Subject: Payment reminder, invoice no. '+_BT_DOTS+'</b>')
+    +_btP('Our records show that invoice no. '+_BT_DOTS+' dated '+_BT_DOTS+' for '+_BT_DOTS+' has not been paid. Please arrange payment by '+_BT_DOTS+'.')
+    +_btP('If you have already paid, please send us the payment reference so that we can update our records. If you have a question about the invoice, please contact us.')
+    +_btP('Thank you for your business.')
+    +_btP('Yours sincerely,')
+    +_btP('<br><br>')
+    +_btP(['Name', 'Position'].map(_btLine).join('<br>'))};
+}
+function _btEmployment(){
+  return {title:'Employment confirmation letter', html:
+    _btP(_btE(_btToday()), 'text-align:right')
+    +_btP('To whom it may concern,')
+    +_btP('<b>Subject: Confirmation of employment</b>')
+    +_btP('This is to confirm that '+_BT_DOTS+' (full name), NRC no. '+_BT_DOTS+', has been employed by our company as '+_BT_DOTS+' (job title) since '+_BT_DOTS+'.')
+    +_btP('Type of employment (full-time, part-time or casual): '+_BT_DOTS+'.')
+    +_btP('This letter is issued at the request of the employee, for '+_BT_DOTS+'.')
+    +_btP('Yours faithfully,')
+    +_btP('<br><br>')
+    +_btP(['Name', 'Position'].map(_btLine).join('<br>'))
+    +_btSign(['Authorised by'])};
+}
+
+// ── the spreadsheet templates (each returns {title, grid}; the formulas use only what the engine already has) ──
+function _btPadGrid(rows){   // rectangular, text only, and at least the default size (the same minimum openBookEditor gives a saved sheet)
+  const w = Math.max(BE_COLS, ...rows.map(r=>r.length));
+  const g = rows.map(r=>{ const o = r.map(c=>c==null ? '' : String(c)); while(o.length < w) o.push(''); return o; });
+  while(g.length < BE_ROWS) g.push(Array(w).fill(''));
+  return g;
+}
+function _btPriceList(){
+  const rows = [['PRICE LIST'], ['Valid from: '+_btToday()], [], ['No.', 'Item', 'Unit', 'Price'+_btCur(), 'Notes']];
+  for(let i = 1; i <= 30; i++) rows.push([String(i)]);
+  return {title:'Price list', grid:_btPadGrid(rows)};
+}
+function _btStockCount(){
+  const rows = [['STOCK COUNT SHEET'], ['Date: '+_btToday()], ['Counted by:'], ['Checked by:'], [], ['No.', 'Item', 'Unit', 'System qty', 'Counted qty', 'Difference', 'Remarks']];
+  for(let i = 1; i <= 30; i++){ const r = rows.length+1; rows.push([String(i), '', '', '', '', '=IF(COUNTA(E'+r+')>0,E'+r+'-D'+r+',"")']); }   // a difference only once a count is typed
+  return {title:'Stock count '+_btToday(), grid:_btPadGrid(rows)};
+}
+function _btPayroll(){
+  const rows = [['PAYROLL SHEET'], ['Pay period:'], ['Prepared by:'], [], ['No.', 'Employee', 'Role', 'Days or units', 'Rate'+_btCur(), 'Gross pay', 'Advances', 'Other deductions', 'Net pay', 'Signature']];
+  const first = rows.length+1;
+  for(let i = 1; i <= 25; i++){ const r = rows.length+1; rows.push([String(i), '', '', '', '', '=IF(COUNTA(D'+r+':E'+r+')>1,D'+r+'*E'+r+',"")', '', '', '=IF(COUNTA(F'+r+')>0,F'+r+'-G'+r+'-H'+r+',"")']); }
+  const last = rows.length;
+  rows.push(['', 'TOTAL', '', '', '', '=SUM(F'+first+':F'+last+')', '=SUM(G'+first+':G'+last+')', '=SUM(H'+first+':H'+last+')', '=SUM(I'+first+':I'+last+')']);
+  return {title:'Payroll sheet', grid:_btPadGrid(rows)};
+}
+
+// ── the list the menu is made from ──
+const BT_TEMPLATES = [
+  {key:'invoice',    type:'docx', grp:'Business documents', t:'Invoice',                  h:'Bill a customer',                 pre:'INV', ic:'file',  mk:_btInvoice},
+  {key:'quotation',  type:'docx', grp:'Business documents', t:'Quotation',                h:'Give a customer a price',         pre:'QUO', ic:'file',  mk:_btQuotation},
+  {key:'delivery',   type:'docx', grp:'Business documents', t:'Delivery note',            h:'Goods handed over, with signatures', pre:'DN', ic:'file', mk:_btDelivery},
+  {key:'purchase',   type:'docx', grp:'Business documents', t:'Purchase order',           h:'Order goods from a supplier',     pre:'PO',  ic:'file',  mk:_btPurchase},
+  {key:'letter',     type:'docx', grp:'Letters',            t:'Business letter',          h:'A plain letter to fill in',       pre:'',    ic:'file',  mk:_btLetter},
+  {key:'reminder',   type:'docx', grp:'Letters',            t:'Payment reminder',         h:'Ask for an unpaid invoice',       pre:'',    ic:'file',  mk:_btReminder},
+  {key:'employment', type:'docx', grp:'Letters',            t:'Employment confirmation',  h:'Confirms a person works for you', pre:'',    ic:'file',  mk:_btEmployment},
+  {key:'pricelist',  type:'xlsx', grp:'Spreadsheets',       t:'Price list',               h:'Items, units and prices',         pre:'',    ic:'table', mk:_btPriceList},
+  {key:'stockcount', type:'xlsx', grp:'Spreadsheets',       t:'Stock count sheet',        h:'Counted against system, with the difference', pre:'', ic:'table', mk:_btStockCount},
+  {key:'payroll',    type:'xlsx', grp:'Spreadsheets',       t:'Payroll sheet',            h:'Gross, deductions and net pay, with totals',  pre:'', ic:'table', mk:_btPayroll}
+];
+function _btTplFrom(o){   // a template mark read back from a draft on this phone: only a known template with a well-formed number is accepted
+  if(!o || typeof o !== 'object') return null;
+  const t = BT_TEMPLATES.find(x=>x.key === o.key && x.pre);
+  return (t && _btNum(o.no, t.pre) > 0) ? {key:t.key, pre:t.pre, no:String(o.no)} : null;
+}
+
+function _btGate(){   // the same three checks as New Word document / New spreadsheet
+  if(!_beRoleOk()){ alert('⛔ Your login cannot use Books.'); return false; }
+  if(!hasFeature('books_edit')){ showUpgradePrompt('books_edit'); return false; }
+  if(isReadOnly()){ alert('🔒 Account is in read-only mode.'); return false; }
+  return true;
+}
+function openBookTemplates(){
+  if(!_btGate()) return;
+  const groups = ['Business documents', 'Letters', 'Spreadsheets'].map(g=>({label:g, rows:BT_TEMPLATES.filter(t=>t.grp === g).map(t=>({
+    ic:t.ic, t:t.t, h:t.h+(t.pre ? ' \u00b7 next '+_btNextNo(t.pre) : ''), fn:()=>newBookFromTemplate(t.key)
+  }))}));
+  _amShow('New from template', groups, 'bkl-tpl-btn');
+}
+function newBookFromTemplate(key){
+  if(!_btGate()) return;
+  const t = BT_TEMPLATES.find(x=>x.key === key); if(!t) return;
+  const no = t.pre ? _btNextNo(t.pre) : '';
+  const m = t.mk(no);
+  _beBookId = null; _beType = t.type; _beLocked = false; _beLockWhy = ''; _beBaseUpdated = 0;
+  _beTpl = {key:t.key, pre:t.pre, no:no};
+  _beGrid = t.type === 'xlsx' ? m.grid : [];
+  _openEditorScreen(m.title, t.type, m.html || '');
+  _beOfferDraft();   // an older unsaved new document of this kind is still offered, as for + Word and + Sheet
+}
+
+// The first Save of a document that came from a numbered template. If the number it expects was used in the meantime (another phone synced), the next free one is written
+// into the title and the text, and the person is told; nothing else in the document is touched.
+function _btSettleNo(){
+  const tp = _beTpl; if(!tp || !tp.no || !tp.pre || !_btNoTaken(tp.no)) return;
+  const old = tp.no, fresh = _btNextNo(tp.pre);
+  const tt = document.getElementById('be-title'); if(tt) tt.value = tt.value.split(old).join(fresh);
+  const ed = document.getElementById('be-word-editor');
+  if(ed){ const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT); let n; while((n = w.nextNode())) if(n.nodeValue.indexOf(old) >= 0) n.nodeValue = n.nodeValue.split(old).join(fresh); }
+  tp.no = fresh;
+  showToast('ℹ️ '+old+' was already used on another phone, so this document is now '+fresh+'.', 7000);
+}
+
+// ── v0.3.197: the four limits v0.3.196 left ──────────────────────────────────────────────────────────────────────────────
+// 1. TWO OFFLINE PHONES, SAME NUMBER. Two phones that cannot see each other cannot be stopped from saving the same next number, so the fix is to find it and make it one tap to put right.
+//    After a sync, a numbered document whose number is also on an EARLIER live document (earlier = created first; same moment: the smaller id) is marked DUPLICATE NO. in the list, with a line
+//    above the list, and its row menu has New number: it takes the next free number and the old number is swapped for it in the name and the text. The earlier document keeps its number, so both phones
+//    reach the same answer with no talking. The change is audited, and it is NOT bound by the edit window (filing rule): the collision is not the owner's doing and may only show up after the window.
+// 2. DELETING FREES A NUMBER. Deleting a numbered document no longer removes its row: the row stays as a small hidden stub (gone:true, id, type, docNo, owner, who and when) that every list ignores
+//    (_beCanSee) but the numbering still counts, so a deleted number is never handed out again. A document without a number is removed as before.
+// 3. A COPY KEEPS THE OLD NUMBER. Make a copy / Duplicate of a numbered document is a new document, so it takes the next number of that series at once and the old number is swapped for it in the name
+//    and the text. (A copy SENT to another login is the same document shown to someone else: it keeps the text and carries no docNo, so it is never a duplicate.)
+// 4. TYPED AMOUNTS. "Σ Totals" in the Word toolbar works out a table with the columns Qty, Unit price and Amount (the invoice, quotation and purchase order templates, or one made by hand):
+//    Amount = Qty x Unit price on every line that has both (a line with only an Amount keeps the one typed), then Subtotal, VAT and Total in the totals table below it. VAT: write the rate in its label
+//    ("VAT 16%") and it is worked out; with no rate in the label, the VAT typed in its cell is added. A comma is a thousands separator; K, ZMW and spaces are ignored. It only writes text into those cells.
+function _btPre(no){ const m = /^([A-Z]{2,4})-\d{4,9}$/.exec(String(no==null?'':no)); return m ? m[1] : ''; }
+function _btSwapNo(s, old, fresh){ return String(s==null?'':s).split(old).join(fresh); }
+function _btCmp(a, b){ const x = _beBaseTs(a), y = _beBaseTs(b); if(x !== y) return x - y; const p = String(a.id), q = String(b.id); return p < q ? -1 : (p > q ? 1 : 0); }
+function _btDupIds(){   // the ids of live documents whose number is also on an earlier live document
+  const by = {}, out = new Set();
+  (Array.isArray(DATA.books) ? DATA.books : []).forEach(b=>{ if(b && b.gone !== true && _btPre(b.docNo)) (by[b.docNo] || (by[b.docNo] = [])).push(b); });
+  Object.keys(by).forEach(k=>{ const a = by[k]; if(a.length > 1){ a.sort(_btCmp); a.slice(1).forEach(b=>out.add(b.id)); } });
+  return out;
+}
+function bookRenumberOpen(id){
+  if(!_bklCanOrganise()) return;
+  const b = (DATA.books||[]).find(x=>x.id === id);
+  if(!b || !_beCanSee(b)){ showToast('⚠️ Document not found.'); return; }
+  if(!_btDupIds().has(id)){ showToast('This number is not used twice any more.'); return; }
+  const fresh = _btNextNo(_btPre(b.docNo));
+  openModal(`<div class="mtitle">New number</div>
+    <div style="font-size:19px;color:var(--muted);line-height:1.7;text-align:center;padding:6px 0"><b>${esc(b.docNo)}</b> is also on a document made earlier. This document becomes <b>${esc(fresh)}</b>.<br><span style="font-size:17px">If you already gave it to a customer, tell them the new number.</span></div>
+    <div class="mact"><button type="button" class="btn bo" onclick="closeModal()">Cancel</button><button type="button" class="btn bg" onclick="bookRenumberSave('${id}')">Change to ${esc(fresh)}</button></div>`);
+}
+function bookRenumberSave(id){
+  closeModal();
+  if(!_bklCanOrganise()) return;
+  const b = (DATA.books||[]).find(x=>x.id === id);
+  if(!b || !_beCanSee(b) || !_btDupIds().has(id)) return;   // checked again: something may have synced while the box was open
+  const old = b.docNo, fresh = _btNextNo(_btPre(old)), now = Date.now(), me = (USER||{}).username || '';
+  updateData(d=>({...d, books:(d.books||[]).map(x=>{
+    if(x.id !== id) return x;
+    const n = {...x, docNo:fresh, name:_btSwapNo(x.name, old, fresh), updatedAt:now, updatedBy:me};
+    if(x.type === 'docx'){ n.htmlContent = _btSwapNo(x.htmlContent, old, fresh); if(typeof x.textContent === 'string') n.textContent = _btSwapNo(x.textContent, old, fresh); }
+    return n;
+  })}));
+  logAuditEvent('EDIT', 'Books', 'Renumbered "'+_beNm(b.name)+'": '+old+' to '+fresh+' · ID:'+id);
+  showToast('✏️ This document is now '+fresh+'.');
+}
+
+// ── Σ Totals ──
+function _btParse(t){   // "1,250.50", "K 1250", "ZMW 40" -> a number; nothing readable -> null
+  let s = String(t==null?'':t).replace(/\u00a0/g, ' ').trim(); if(!s) return null;
+  s = s.replace(/[^\d.,\-]/g, '').replace(/,/g, ''); if(!/\d/.test(s)) return null;
+  const n = Number(s); return isFinite(n) ? n : null;
+}
+function _btFmt(n){ return (Math.round(n*100)/100).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function _btCalc(root){   // -> {found, changed, msg}; writes only into the Amount cells and the Subtotal / VAT / Total cells
+  const txt = c=>String(c && c.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  const tables = Array.from(root.querySelectorAll('table'));
+  let items = null, qi = -1, pi = -1, ai = -1;
+  for(const t of tables){
+    const hr = t.querySelector('tr'); if(!hr) continue;
+    const h = Array.from(hr.children).map(c=>txt(c).toLowerCase());
+    const q = h.findIndex(x=>/^(qty|quantity)\b/.test(x)), p = h.findIndex(x=>/^(unit price|price|rate)\b/.test(x)), a = h.findIndex(x=>/^amount\b/.test(x));
+    if(q >= 0 && p >= 0 && a >= 0){ items = t; qi = q; pi = p; ai = a; break; }
+  }
+  if(!items) return {found:false, changed:0, msg:'No item table found. This works on a table with the columns Qty, Unit price and Amount, like the invoice, quotation and purchase order templates.'};
+  let changed = 0, sub = 0, any = false;
+  Array.from(items.querySelectorAll('tr')).slice(1).forEach(tr=>{
+    const c = tr.children; if(c.length <= Math.max(qi, pi, ai)) return;
+    const q = _btParse(txt(c[qi])), p = _btParse(txt(c[pi]));
+    if(q !== null && p !== null){ const v = _btFmt(q*p); if(txt(c[ai]) !== v){ c[ai].textContent = v; changed++; } }
+    const a = _btParse(txt(c[ai])); if(a !== null){ sub += a; any = true; }
+  });
+  if(!any) return {found:true, changed:0, msg:'Type a quantity and a unit price on at least one line first.'};
+  sub = Math.round(sub*100)/100;
+  let tot = null;
+  for(const t of tables){
+    if(t === items || !(items.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    if(Array.from(t.querySelectorAll('tr')).some(r=>/^subtotal\b/i.test(txt(r.children[0])))){ tot = t; break; }
+  }
+  if(!tot) return {found:true, changed:changed, msg:'Amounts worked out. There is no Subtotal / Total table below to fill.'};
+  let subCell = null, vatCell = null, totCell = null, rate = null;
+  Array.from(tot.querySelectorAll('tr')).forEach(r=>{
+    if(r.children.length < 2) return;
+    const l = txt(r.children[0]).toLowerCase(), v = r.children[1];
+    if(/^subtotal\b/.test(l)) subCell = v;
+    else if(/^vat\b/.test(l)){ vatCell = v; const m = /(\d+(?:\.\d+)?)\s*%/.exec(l); rate = m ? Number(m[1]) : null; }
+    else if(/^total\b/.test(l)) totCell = v;
+  });
+  const put = (cell, val)=>{ if(!cell) return; const s = _btFmt(val); if(txt(cell) !== s){ cell.textContent = s; changed++; } };
+  let vat = 0;
+  put(subCell, sub);
+  if(vatCell){
+    if(rate !== null){ vat = Math.round(sub*rate)/100; put(vatCell, vat); }   // sub x rate / 100, in whole cents
+    else { const v = _btParse(txt(vatCell)); vat = v === null ? 0 : v; }
+  }
+  put(totCell, Math.round((sub + vat)*100)/100);
+  const hint = (vatCell && rate === null && !txt(vatCell)) ? ' To have VAT worked out, write the rate in its label, like "VAT 16%".' : '';
+  return {found:true, changed:changed, msg:'Amounts and totals worked out.'+hint};
+}
+function beCalcTotals(){
+  if(_beType !== 'docx' || _beLocked) return;
+  const ed = document.getElementById('be-word-editor'); if(!ed) return;
+  const r = _btCalc(ed);
+  if(r.changed) _beMarkDirty();
+  showToast(r.msg, 5500);
+}
+
 // ── OPEN EDITOR (new) ─────────────────────────────────────
 function newBookEditor(type) {
   if(!_beRoleOk()){ alert('⛔ Your login cannot use Books.'); return; }   // v0.3.191
   if(!hasFeature('books_edit')){ showUpgradePrompt('books_edit'); return; }
   if(isReadOnly()){alert('🔒 Account is in read-only mode.');return;}
   _beBookId = null;
+  _beTpl    = null;   // v0.3.196
   _beType   = type;
   _beLocked = false; _beLockWhy = '';
   _beBaseUpdated = 0;
@@ -29917,6 +30255,7 @@ function openBookEditor(id) {
   if(!book){alert('Document not found.');return;}
   if(!_beCanSee(book)){ alert('⛔ This document belongs to another account.'); return; }   // v0.3.191: not this login's document
   _beBookId = id;
+  _beTpl = null;   // v0.3.196
   _bklNoteOpen(id);   // v0.3.194: feeds the Recent strip
   _beType   = book.type;
   _beLockWhy = _beWhyLocked(book); _beLocked = !!_beLockWhy;   // v0.3.191: past the edit window it opens for reading only
@@ -29969,6 +30308,7 @@ function _openEditorScreen(name, type, htmlContent='') {
       <button class="be-tb-btn" onclick="beCmd('insertOrderedList')" title="Numbered">1. List</button>
       <div class="be-tb-sep"></div>
       <button class="be-tb-btn" onclick="beInsertTable()" title="Insert Table" style="color:var(--blue);border-color:var(--blue)">⊞ Table</button>
+      <button class="be-tb-btn" onclick="beCalcTotals()" title="Work out the amounts and totals of an invoice, quotation or purchase order table" aria-label="Work out amounts and totals">Σ Totals</button>
       <div class="be-tb-sep"></div>
       <select class="be-tb-btn" style="font-size:17px;padding:3px 6px;" onchange="beCmd('fontSize',this.value);this.value=''">
         <option value="">Size</option>
@@ -30045,7 +30385,7 @@ function _openEditorScreen(name, type, htmlContent='') {
   _beSetState();
   _beSizeInit();   // v0.3.190: the size under the title
   // Focus title if new (not while a question is showing over the editor)
-  if(!_beBookId && titleEl) setTimeout(()=>{ if(!_beDlgOpen()) titleEl.focus(); },100);
+  if(!_beBookId && !_beTpl && titleEl) setTimeout(()=>{ if(!_beDlgOpen()) titleEl.focus(); },100);   // v0.3.196: not over a template: its title is filled in, and the keyboard would hide the page
 }
 
 // ── WORD DOC — LIVE PAGE COUNT ─────────────────────────────
@@ -30111,7 +30451,7 @@ function beInsertTable() {
   if(!cols || cols < 1 || isNaN(cols)) { alert('Enter a valid number of columns (1 or more).'); return; }
 
   const thCells = Array.from({length:cols}, (_,i)=>
-    `<th style="border:1px solid #999;padding:5px 8px;background:#e8e8e8;font-weight:bold;min-width:60px">Col ${i+1}</th>`
+    `<th style="border:1px solid #999;padding:5px 8px;background:#e8e8e8;color:#111;font-weight:bold;min-width:60px">Col ${i+1}</th>`
   ).join('');
   const tdCells = Array.from({length:cols}, ()=>
     `<td style="border:1px solid #999;padding:5px 8px;min-width:60px">&nbsp;</td>`
@@ -30476,6 +30816,7 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
   if(_beBookId && !_prev){ showToast('⚠️ This document is no longer in Books (it may have been deleted on another phone). Your work is still on screen: select it and copy it before you leave.', 9000); return false; }
   const _why = _prev ? _beWhyLocked(_prev) : '';
   if(_why){ showToast('🔒 '+_why, 9000); return false; }
+  if(!_prev && _beTpl && _beTpl.no) _btSettleNo();   // v0.3.196: the number this new document expects may have been used on another phone meanwhile
   const titleEl = document.getElementById('be-title');
   const name = (titleEl?.value||'').trim() || 'Untitled';
   const now  = Date.now();
@@ -30515,6 +30856,7 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
   } else {
     book.createdBy = me;
     book.owner     = me;
+    if(_beTpl && _beTpl.no) book.docNo = _beTpl.no;   // v0.3.196: the number is taken now, by the first Save
   }
 
   // v0.3.190: size gate. Over the limit, a document can be saved only if it is no bigger than the copy already saved (so an old, oversize one can be cleaned up).
@@ -30548,7 +30890,9 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
     book.createdAt = now;
     _beBookId = book.id;
     updateData(d=>({...d, books:[...(d.books||[]),book]}));
-    logAuditEvent('CREATE','Books','Created '+(book.type==='xlsx'?'spreadsheet':'Word document')+' "'+_beNm(book.name)+'" · ID:'+book.id);
+    const _tpl = _beTpl ? BT_TEMPLATES.find(x=>x.key===_beTpl.key) : null;   // v0.3.196
+    logAuditEvent('CREATE','Books','Created '+(book.type==='xlsx'?'spreadsheet':'Word document')+' "'+_beNm(book.name)+'"'+(_tpl?' from template "'+_tpl.t+'"':'')+(book.docNo?' · No:'+book.docNo:'')+' · ID:'+book.id);
+    _beTpl = null;
   }
   // v0.3.188: saved, so what is on screen is the new baseline and the draft on this phone is no longer needed
   clearTimeout(_beDraftTimer);
@@ -30670,6 +31014,7 @@ function _beDraftWrite(){
   if(isReadOnly()) return;   // nothing can be saved on a read-only account, so no draft is kept either
   if(_beSnapshot()===_beBaseline){ _beDirty=false; _beSetState(); _beDraftClear(); return; }
   const d = {v:1, at:Date.now(), type:_beType, id:_beBookId||'', base:_beBaseUpdated, name:document.getElementById('be-title')?.value||''};
+  if(_beTpl && _beTpl.no && !_beBookId) d.tpl = {key:_beTpl.key, no:_beTpl.no};   // v0.3.196: a draft of a numbered template keeps the number it expected
   if(_beType==='docx'){ const ed=document.getElementById('be-word-editor'); d.html = ed ? ed.innerHTML : ''; }
   else d.grid = _beGrid;
   try{ localStorage.setItem(_beDraftKey(), JSON.stringify(d)); }
@@ -30688,7 +31033,7 @@ function _beDraftLoad(){   // -> {at,base,name,html|grid} or null
   try{
     const d = JSON.parse(localStorage.getItem(_beDraftKey())||'null');
     if(!d || typeof d!=='object' || d.type!==_beType) return null;
-    const out = {at:Number(d.at)||0, base:Number(d.base)||0, name:String(d.name==null?'':d.name)};
+    const out = {at:Number(d.at)||0, base:Number(d.base)||0, name:String(d.name==null?'':d.name), tpl:_btTplFrom(d.tpl)};
     if(_beType==='docx'){ if(typeof d.html!=='string') return null; out.html = d.html; }
     else { if(!Array.isArray(d.grid)) return null; out.grid = _beNormGrid(d.grid); }
     return out;
@@ -30709,6 +31054,7 @@ function _beOfferDraft(){
   ], 0);   // Back answers Restore: it never loses anything
 }
 function _beRestoreDraft(d){
+  _beTpl = _beBookId ? null : d.tpl;   // v0.3.196: the restored text is the draft's, so the number to track is the draft's (none for a plain draft)
   const t = document.getElementById('be-title'); if(t) t.value = d.name;
   if(_beType==='docx'){
     const ed = document.getElementById('be-word-editor'); if(ed) ed.innerHTML = _beCleanHtml(d.html);   // v0.3.189: a draft is cleaned like a saved document
@@ -30768,6 +31114,7 @@ function closeBookEditor(force) {
 }
 function _beReallyClose() {
   clearTimeout(_beDraftTimer); clearTimeout(_beSizeTimer);
+  _beTpl = null;   // v0.3.196
   _beDlgClose();
   _beDirty = false;
   document.getElementById('book-editor-screen').style.display='none';
@@ -33285,6 +33632,7 @@ const CHAPTERS=[
   NOTE('lock','Some reports and exports are not on every account. The ⬇️ PDF button on a tab exports what you see. [[i:export]]',{f:'export_csv'}),
   H('Books'),
   P('The **Books** tab is for your own documents. Tap **📄 Word** for a document or **📊 Sheet** for a spreadsheet. In the editor use **💾 Save**, **⬇ Download** or **🖨 Print PDF**. The top bar says **Saved** or **Unsaved**. Going back with unsaved changes asks whether to save, and a copy of your work is also kept on this phone as you type. Text pasted from Word or a web page is cleaned: bold, lists, tables, links and colours stay, and the rest is removed. Each document shows its size. A picture pasted into a Word document is made smaller first. From 1 MB a document is marked large, and a document cannot grow past 2 MB, because big documents are slow to send on a weak signal. Documents belong to the login that made them (Admin, Manager and Cashier each have their own) and other logins do not see them. **📤 Send** gives another login a copy through the normal secure (HTTPS) connection the app already uses; you keep yours. **↗ Share** uses the share sheet of the phone, as a file or as text, and **🖨 Print PDF** prints. A document can be changed or deleted only by its owner and only inside the edit window set in Settings; after that it is **Locked**, and **⧉ Make a copy** lets you carry on in a new one. A Cashier opens **📚 My documents** from the home card.'),
+  P('**From template** (top of Books) starts a new document from a ready-made one: invoice, quotation, delivery note, purchase order, a business letter, a payment reminder, an employment confirmation letter, and the spreadsheets price list, stock count sheet and payroll sheet. The invoice, quotation, delivery note and purchase order get a number (INV-0001, QUO-0001, DN-0001, PO-0001). The number is used when you first **Save**, so going back without saving uses none, and a number stays used even if you delete the document. **Duplicate** gives the copy the next number. If two phones saved the same number at the same time, the later document is marked **DUPLICATE NO.** and its ⋮ menu has **New number**. Your company name, address and phone are not typed into a template: the letterhead prints them. In a Word document type the quantities and unit prices, then tap **Σ Totals**: it works out each amount, the subtotal and the total. Write the rate in the VAT label (for example VAT 16%) to have VAT worked out too. The spreadsheet templates work out the difference, gross pay, net pay and totals for you.'),
   GO('saleshist','books')
 ]},
 {id:'contacts',part:2,icon:'👥',title:'Contacts, credit and suppliers',sum:'Customers, who owes what, supplier records',r:'am',blocks:[

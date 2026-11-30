@@ -25,7 +25,61 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.195 (2026-11-29) — Books step 7: company letterhead, page setup (A4 / A5, portrait / landscape), page numbers and a footer on every Books output (index.html, sw.js)
+// Current version: v0.3.197 (2026-11-30) — Books step 8 follow-up: the four limits v0.3.196 listed, and the table heading colour (index.html, sw.js)
+//   - 1. TWO PHONES, SAME NUMBER (offline). Cannot be prevented (two phones that cannot see each other), so it is found and made one tap to put right. After a sync, a numbered document whose number is also on an EARLIER
+//     live document (created first; same moment: the smaller id) is marked DUPLICATE NO. in the list (words, not only colour) with a line above the list (singular / plural), and its row menu has NEW NUMBER: a box names the old and
+//     the new number and reminds that a customer may already hold the old one; Change takes the next free number and swaps the old one in the name, the text and the plain text; it sets updatedAt / updatedBy and writes an audit line
+//     ("Renumbered ...: INV-0005 to INV-0007"). The earlier document keeps its number, so both phones reach the same answer with no talking. Flagging looks at ALL documents (every phone holds them all) while the list and the line
+//     show only this login's own. Same gates as filing (login, books_edit, not read-only), NOT the edit window (the collision is not the owner's doing and may show up after the window). Checked again when Change is tapped.
+//   - 2. DELETING FREED A NUMBER. Deleting a NUMBERED document now leaves a small hidden stub in DATA.books (gone:true, id, type, name "Deleted INV-0002", docNo, owner, createdAt, updatedAt, deletedBy, deletedAt; no content,
+//     under 400 bytes). _beCanSee is false for a stub (so every list, the dashboard card, Recent and the assistant ignore it, even for the Admin when the owner is gone), and the numbering counts it, so the number is never handed out
+//     again; a stub is never reported as a duplicate. The audit line says "No:INV-0002 stays used" and its record carries docNo. A document WITHOUT a number is removed completely, as before. A stub is also an ordinary row that the
+//     sync merges field by field, which is steadier than a removed row.
+//   - 3. COPY KEPT THE OLD NUMBER. Make a copy (editor) and Duplicate (list) of a numbered document take the next number of that series at once and swap the old number for it in the name, the text and the plain text; the audit
+//     line and the toast say which. A copy of an unnumbered document, or of one whose docNo is not of the form AB-0001, is unchanged. A copy SENT to another login is the same document shown to someone else: it keeps the text and has no docNo.
+//   - 4. TYPED AMOUNTS. New button Σ TOTALS in the Word toolbar (aria-label "Work out amounts and totals"): finds a table with the columns Qty (or Quantity), Unit price (or Price, Rate) and Amount, sets Amount = Qty x Unit price on every
+//     line that has both (a line with only an Amount keeps what was typed), then fills Subtotal, VAT and Total in the first table below it that has a Subtotal row. VAT: write the rate in its label ("VAT 16%": worked out in whole
+//     cents; 0% gives 0.00); with no rate in the label the VAT typed in its cell is added and left alone. A comma is read as a thousands separator; K, ZMW and spaces are ignored; results are written like 1,250.00. It only writes text
+//     into those cells, marks the document Unsaved only when something changed, says what it did (or why not: no item table, nothing typed yet, no totals table, how to switch VAT on), and does nothing on a locked document or a sheet.
+//     Pressing it again changes nothing. The invoice, quotation and purchase order templates work with it as they are; a delivery note has no amounts.
+//   - ALSO: the editor's Table button (beInsertTable) gave its headings a grey background but no text colour, so the print rule (thead th: white text) could print them white on grey; they now carry color:#111 like the templates.
+//   - ROLL-OUT: a phone still on v0.3.196 does not know a stub: it would list a deleted numbered document as "Deleted INV-0002" (empty) until it updates. It cannot open anything useful from it. Update the phones together.
+//   - STILL TRUE: two offline phones can still SAVE the same number (nothing can stop that); the fix is that it is found and renumbered afterwards. The totals are typed text in a Word table, not live formulas: press Σ Totals after a change.
+//   - TESTS: test_books8.js now has 252 checks (was 190): the old ones, one changed (a copy now takes the next number), and new sections 14 to 17: stubs (what they hold, that no list shows them, number never reused, audit record, a
+//     number that a stub took meanwhile, stub vs live is no duplicate, an unnumbered document removed completely); copies (list, editor, unnumbered, malformed number, sent copy); duplicate numbers (who is flagged, tie on time, the
+//     chip, the line, the menu, the box, renumbering a locked document, createdAt not moved, a second tap, another login, read-only, plan, the other phone's view, no line when nothing is duplicated); Σ Totals (parser, formatter,
+//     amounts, a typed amount, float noise, VAT by rate / by hand / 0%, a changed quantity, pressing twice, the three templates, delivery note, plain document, a hand-made table, a locked document, a sheet, saving, the Table heading colour).
+//   - NOT CHECKED: opened on a phone; the sync of a stub between two real phones (the merge code is untouched and a stub is an ordinary row). test_books1-4.js were not available here and were not re-run: the Word toolbar has one more
+//     button, in case one of them counts its buttons.
+//   - Ships on top of v0.3.196 (index.html + sw.js); test_books8.js is not part of the app and is not precached.
+//
+// Previous version: v0.3.196 (2026-11-30) — Books step 8: ready-made templates and automatic numbers (index.html, sw.js)
+//   - WHY: every document started from a blank page, so an invoice, a quotation or a delivery note was laid out by hand each time and numbered by hand (or not at all).
+//   - WHAT: a "From template" button in the Books header (and in the empty list) opens a menu of ten templates, grouped: BUSINESS DOCUMENTS (Invoice, Quotation, Delivery note, Purchase order), LETTERS (Business letter,
+//     Payment reminder, Employment confirmation) and SPREADSHEETS (Price list, Stock count sheet, Payroll sheet). Each row has a hint; the numbered ones also say the next number. Choosing one opens the editor on a NEW, UNSAVED
+//     document filled from the template. The Word templates are tables of ordinary Word HTML (heading, number and date, a Bill to / Supplier / Deliver to box, numbered item rows, totals, signature boxes). The currency code in
+//     Settings (e.g. ZMW) is written into the Unit price / Amount headings when it is a plain code. The spreadsheets use only formulas the sheet already has: Stock count (Difference appears once a count is typed; a zero count
+//     counts), Payroll (Gross = days or units x rate, Net = gross - advances - other deductions, a TOTAL row), Price list (30 numbered rows).
+//   - NUMBERS: invoice INV-0001, quotation QUO-0001, delivery note DN-0001, purchase order PO-0001: prefix, dash, four or more digits, one series per prefix for the whole depot. NO STORED COUNTER and nothing new in the synced
+//     data: the next number is one more than the highest docNo of that prefix on any document in DATA.books (all logins' documents are there). docNo is a new field on the document record, written by the FIRST Save only.
+//     Backing out of a template uses no number, writes no audit line and asks no question (the template is the editor's baseline). If the number the editor expected was used meanwhile (another phone synced), Save uses the
+//     next free one, rewrites it in the title and the text (only that number) and says so in a toast. A draft kept on the phone remembers the number it expected (draft field tpl), so restoring it keeps the same rule.
+//   - RULES: same gate as + Word / + Sheet (a login that can use Books, books_edit on the plan, not read-only). The audit line for a document from a template reads: Created Word document "Invoice INV-0001.docx" from template
+//     "Invoice" . No:INV-0001 . ID:... The list search also finds a document by its number. The title is not focused over a template (the keyboard would hide the page). Help > Money > Books has a paragraph on templates.
+//   - NOT IN THE TEMPLATES ON PURPOSE: the company name, address and phone (the step 7 letterhead prints them on every page) and customer details (merge fields are step 9). Only the date, the number and the currency code are filled in.
+//   - NOT SOLVED: (1) two phones that are BOTH OFFLINE can each save the same next number; the text is then the same on two documents after they sync (nothing is overwritten). (2) Deleting the highest-numbered document frees
+//     its number again (delete is limited to the owner inside the edit window). (3) Make a copy / Duplicate of a numbered document copies the text but not docNo, so the copy shows the old number until it is changed by hand.
+//     (4) The amounts in a Word template are typed in: a Word table has no formulas.
+//   - FOUND, NOT FIXED: a table inserted with the editor's Table button has an inline grey heading background but the print rule thead th sets white text, so its headings may print white on grey. The templates set their
+//     own heading colour and are not affected.
+//   - TESTS: test_books8.js (190 checks; the real Books section, editor markup and CSS cut out of index.html and run in headless Chromium through 'playwright', as test_books1-4.js): the list and groups; numbering (own series, other
+//     logins counted, past 9999, strict format); the menu and its hints; every one of the 10 templates opens as a new unsaved document, the cleaner removes nothing from it, and backing out stores and logs nothing; the content of
+//     each Word template; the currency in the headings; first Save (docNo, name, owner, audit line, saving again, editing keeps it, a copy has none); a number used meanwhile; drafts (restore keeps the number, a plain draft drops it,
+//     Delete it keeps the template); the stock count and payroll formulas through the real engine and the drawn sheet; the header button and empty state; read-only, plan, Staff, Admin, Manager and Cashier; plain + Word / + Sheet unchanged.
+//   - NOT CHECKED: opened on a phone, and a real printed PDF with the letterhead (the invoice and purchase order were rendered with the print stylesheet in Chromium and look right). The sandbox clock is not the shop's, so the date shown was only checked against the same helper.
+//   - Ships on top of v0.3.195 (index.html + sw.js); test_books8.js is not part of the app and is not precached.
+//
+// Previous version: v0.3.195 (2026-11-29) — Books step 7: company letterhead, page setup (A4 / A5, portrait / landscape), page numbers and a footer on every Books output (index.html, sw.js)
 //   - WHY: a Word document printed to PDF was only its body; a sheet printed with a bare title; the shared HTML copy had no company at all. Reports already had the branded header; documents did not.
 //   - WHAT: Settings > Company Information gets an optional Address and Phone (depotInfo.address / .phone, one line of plain text each, audited). The LETTERHEAD is the reports' own _getBrandedHeader(title, {letter:true}):
 //     logo (or initials), company name, location on the left, address and phone on the right, no product name; reports call it as before and are unchanged.
@@ -3224,7 +3278,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.195';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.197';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
