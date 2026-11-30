@@ -7009,7 +7009,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.202';
+const SW_VERSION  = 'v0.3.203';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -19306,7 +19306,7 @@ function _psHtml(staffList){
     :`<tr><th>Role / Sub role</th><th class="iv-r">Staff</th><th class="iv-r iv-grn">Total Earned</th><th class="iv-r iv-blu">Total Paid</th><th class="iv-r iv-amb">Unpaid Balance</th></tr>`;
   return `<div class="card iv-p0">
       <div class="ctitle iv-ct">Payment Summary by Role</div>
-      <div style="padding:0 14px 8px"><div style="display:flex;gap:6px;flex-wrap:wrap">${btn('all','All time')}${btn('range',dbIc('calendar')+' Range')}${btn('paydate',dbIc('calendar')+' Pay date')}</div>${sels}<div class="iv-mute iv-cap" style="margin-top:6px">${note}</div></div>
+      <div style="padding:0 14px 8px"><div style="display:flex;gap:6px;flex-wrap:wrap">${btn('all','All time')}${btn('range',dbIc('calendar')+' Range')}${btn('paydate',dbIc('calendar')+' Pay date')}</div>${sels}${_pdtEntry(m,c)}<div class="iv-mute iv-cap" style="margin-top:6px">${note}</div></div>
       <div class="tw"><table>
         <thead>${thead}</thead>
         <tbody>${body||`<tr><td colspan="${pdm?3:5}" class="iv-mute" style="text-align:center;padding:14px">Nothing in this selection.</td></tr>`}${total}</tbody>
@@ -21595,12 +21595,13 @@ function _pxAll(sid,on){   // v0.3.184: only the payments listed on screen (a Ra
   _pxBar();
 }
 function _pxClear(){_pxSel.clear();_pxSelOn=false;_pxApplySel();}   // v0.3.142: also leaves selecting
-function openBulkEditPayments(){
+function openBulkEditPayments(ids){   // v0.3.203: the Pay day tool passes the payments of the ticked days; with no list it uses the ticked rows, as before
   if(!requireAdmin('edit payment records'))return;
   if(isReadOnly()){_sfxErr('This account is in read-only mode. Contact your administrator.');return;}
-  if(!_pxSel.size){_sfxErr('Tick at least one paid row first.');return;}
+  const pick=Array.isArray(ids)?ids.map(String):[..._pxSel];
+  if(!pick.length){_sfxErr('Tick at least one paid row first.');return;}
   requireAdminPassword('edit these payment records',()=>{
-    _px={ids:[..._pxSel],date:'',nMode:'keep',notes:'',aMode:'keep',aVal:'',taskKey:'',ov:{},off:{}};
+    _px={ids:pick,date:'',nMode:'keep',notes:'',aMode:'keep',aVal:'',taskKey:'',ov:{},off:{}};
     openModal(_pxFormHtml());
   });
 }
@@ -21736,6 +21737,127 @@ function _pxCommit(){
     ${P.skipped.length?`<div class="u-mt-8 u-fs-cap u-c-amber"><strong>Skipped (${P.skipped.length}):</strong>${P.skipped.map(x=>`<div>${esc(x.s?x.s.name:'?')} · ${esc(fmtDate(x.rec.date||''))} — ${esc(x.skip)}</div>`).join('')}</div>`:''}
     <div class="mact"><button class="btn bg" onclick="closeModal()">Done</button></div></div>`);
   _pxBar();
+}
+
+// ── PAY DAY EDIT / DELETE (v0.3.203) ─────────────────────────────────────────────────────────────────────────────────────
+// A "pay day" is the date a payment was made on (staffPayments[].date). Tick one or more pay days (optionally one person) and edit
+// or delete exactly the payments made on those days. Opened from the Payment Summary card (it starts with the card's Pay date, or
+// every pay day inside its Range). Same rules as a single payment: Admin only, inside the staff edit window, admin password.
+//   Edit   -> hands the payments to Bulk Edit Payments (preview, skip list, one audit entry each, nothing changes until Save All).
+//   Delete -> its own preview, then the admin password, then one update and one audit entry per payment (the record is kept in the
+//             audit "before"). Payments created from a locked payroll run are never deleted here: the run records who was paid, so
+//             they stay (Edit still changes their date and notes). Payments outside the edit window are listed and skipped.
+let _pdt={days:new Set(),sid:''};
+function _pdtLocked(p){return !isWithin24h(p,true);}
+function _pdtPays(){return (DATA.staffPayments||[]).filter(p=>p&&_pdt.days.has(String(p.date))&&(!_pdt.sid||String(p.staffId)===_pdt.sid));}
+function _pdtDays(){
+  const m={};
+  (DATA.staffPayments||[]).forEach(p=>{
+    if(!p||!p.date||(_pdt.sid&&String(p.staffId)!==_pdt.sid))return;
+    const o=m[p.date]||(m[p.date]={date:p.date,n:0,total:0,lock:0});
+    o.n++;o.total=_payR2(o.total+Number(p.amount||0));if(_pdtLocked(p))o.lock++;
+  });
+  return Object.values(m).sort((a,b)=>b.date.localeCompare(a.date));
+}
+function _pdtEntry(m,c){   // the button on the Payment Summary card (Admin only)
+  if(!USER||USER.role!=='admin'||!(DATA.staffPayments||[]).length)return '';
+  const pre=m==='paydate'?(c.pd||''):(m==='range'&&(c.from||c.to))?(c.from||'')+'..'+(c.to||''):'';
+  return `<div style="margin-top:8px"><button type="button" class="btn bo bsm" onclick="openPayDayTools('${esc(pre)}')">${dbIc('edit')} Pay day edit / delete</button></div>`;
+}
+function openPayDayTools(pre){
+  if(!requireAdmin('edit or delete payments'))return;
+  if(isReadOnly()){_sfxErr('This account is in read-only mode. Contact your administrator.');return;}
+  _pdt={days:new Set(),sid:''};
+  const days=_pdtDays().map(d=>d.date);
+  if(typeof pre==='string'&&pre){
+    const r=pre.split('..');
+    if(r.length===2)days.forEach(d=>{if((!r[0]||d>=r[0])&&(!r[1]||d<=r[1]))_pdt.days.add(d);});
+    else if(days.includes(pre))_pdt.days.add(pre);
+  }
+  openModal(_pdtHtml());
+}
+function _pdtSumHtml(){
+  const ps=_pdtPays();
+  if(!ps.length)return `<div class="u-fs-cap u-c-muted">Tick a pay day to see its payments.</div>`;
+  const tot=_payR2(ps.reduce((a,p)=>a+Number(p.amount||0),0)),closed=ps.filter(_pdtLocked).length,runs=ps.filter(p=>!_pdtLocked(p)&&p.runId).length;
+  return `<div style="border:1px solid var(--border);border-radius:10px;padding:8px 12px"><div style="font-size:15px"><strong>${_pdt.days.size}</strong> day${_pdt.days.size===1?'':'s'} · <strong>${ps.length}</strong> payment${ps.length===1?'':'s'} · <strong>${zm(tot)}</strong></div>`
+    +(closed?`<div class="u-fs-cap u-c-amber">${closed} outside the ${_editWindowLabel(true)} edit window: cannot be edited or deleted.</div>`:'')
+    +(runs?`<div class="u-fs-cap u-c-muted">${runs} from a payroll run: Edit can change their date and notes, but they are not deleted here.</div>`:'')+`</div>`;
+}
+function _pdtHtml(){
+  const days=_pdtDays(),shown=days.slice(0,60);
+  const staff=(DATA.staff||[]).filter(s=>(DATA.staffPayments||[]).some(p=>p&&String(p.staffId)===String(s.id))).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  const so=staff.map(s=>`<option value="${esc(String(s.id))}"${_pdt.sid===String(s.id)?' selected':''}>${esc(s.name)}</option>`).join('');
+  const rows=shown.map(d=>`<label style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border);cursor:pointer"><input type="checkbox" ${_pdt.days.has(d.date)?'checked':''} onchange="_pdtTog('${esc(d.date)}',this.checked)" style="width:20px;height:20px"/><span style="flex:1;min-width:0"><strong>${esc(fmtDate(d.date))}</strong><br><span style="color:var(--muted);font-size:13px">${d.n} payment${d.n===1?'':'s'}${d.lock?` · ${d.lock} locked`:''}</span></span><span class="iv-blu iv-w7">${zm(d.total)}</span></label>`).join('');
+  return `<div class="sfx"><div class="sfx-h"><div class="mtitle">${dbIc('edit')} Pay day edit / delete</div>${_sfxX()}</div>
+    <div class="u-fs-cap u-c-muted" style="margin-bottom:8px">Tick one or more pay days (the date a payment was made on). Edit or delete exactly the payments made on those days.</div>
+    <div class="fw"><div class="fl">Person</div><select class="fi" onchange="_pdtSid(this.value)"><option value="">Everyone</option>${so}</select></div>
+    <div style="display:flex;gap:8px;margin:4px 0 6px"><button type="button" class="btn bo bsm" onclick="_pdtAll(true)">Select all</button><button type="button" class="btn bo bsm" onclick="_pdtAll(false)">Clear</button></div>
+    <div style="max-height:40vh;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:0 12px">${rows||'<div class="empty">No payments recorded yet.</div>'}</div>
+    ${days.length>shown.length?`<div class="u-fs-cap u-c-muted" style="margin-top:4px">Showing the latest ${shown.length} pay days.</div>`:''}
+    <div id="pdt-sum" style="margin-top:10px">${_pdtSumHtml()}</div>
+    <div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="_pdtEdit()">Edit payments</button><button class="btn br" onclick="_pdtDelete()">Delete payments</button></div></div>`;
+}
+function _pdtSum(){const e=document.getElementById('pdt-sum');if(e)e.innerHTML=_pdtSumHtml();}
+function _pdtTog(d,on){d=String(d);if(on)_pdt.days.add(d);else _pdt.days.delete(d);_pdtSum();}
+function _pdtAll(on){_pdt.days=on?new Set(_pdtDays().slice(0,60).map(d=>d.date)):new Set();openModal(_pdtHtml());}
+function _pdtSid(v){
+  _pdt.sid=String(v||'');
+  const have=new Set(_pdtDays().map(d=>d.date));
+  _pdt.days=new Set([..._pdt.days].filter(d=>have.has(d)));   // keep only the ticked days this person was paid on
+  openModal(_pdtHtml());
+}
+function _pdtEdit(){
+  const ps=_pdtPays();
+  if(!ps.length){_sfxErr('Tick at least one pay day that has payments.');return;}
+  if(!ps.some(p=>!_pdtLocked(p))){_sfxErr('All of these payments are outside the '+_editWindowLabel(true)+' edit window and can no longer be edited.');return;}
+  openBulkEditPayments(ps.map(p=>String(p.id)));
+}
+function _pdtDelPlan(){
+  const ok=[],skip=[];
+  _pdtPays().forEach(p=>{
+    if(_pdtLocked(p))skip.push({p,why:'Outside the '+_editWindowLabel(true)+' edit window'});
+    else if(p.runId)skip.push({p,why:'From payroll run'+(p.runNumber?' #'+p.runNumber:'')+' (locked)'});
+    else ok.push(p);
+  });
+  return {ok,skip};
+}
+function _pdtNm(p){const s=(DATA.staff||[]).find(x=>String(x.id)===String(p.staffId));return s?s.name:'Unknown';}
+function _pdtDelete(){
+  if(!requireAdmin('delete payment records'))return;
+  if(isReadOnly()){_sfxErr('This account is in read-only mode. Contact your administrator.');return;}
+  if(!_pdtPays().length){_sfxErr('Tick at least one pay day that has payments.');return;}
+  const P=_pdtDelPlan();
+  if(!P.ok.length){_sfxErr('None of these payments can be deleted here: '+P.skip.length+' outside the edit window or from a payroll run.');return;}
+  const tot=_payR2(P.ok.reduce((a,p)=>a+Number(p.amount||0),0)),n=P.ok.length;
+  const list=P.ok.map(p=>`<div style="display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--border);font-size:14px"><div style="flex:1;min-width:0"><strong>${esc(_pdtNm(p))}</strong> · ${esc(fmtDate(p.date))}${p.notes?`<br><span style="color:var(--muted)">${esc(p.notes)}</span>`:''}</div><div class="iv-blu iv-w7">${zm(p.amount)}</div></div>`).join('');
+  const sk=P.skip.length?`<div class="u-fs-cap u-c-amber" style="margin-top:10px"><strong>Not deleted (${P.skip.length}):</strong>${P.skip.map(x=>`<div>${esc(_pdtNm(x.p))} · ${esc(fmtDate(x.p.date))} · ${zm(x.p.amount)}: ${esc(x.why)}</div>`).join('')}</div>`:'';
+  openModal(`<div class="sfx"><div class="sfx-h"><div class="mtitle">${dbIc('trash')} Delete ${n} Payment${n===1?'':'s'}</div>${_sfxX()}</div>
+    <div class="warn">This permanently removes ${n===1?'this payment record':'these payment records'} (${zm(tot)}). The unpaid balance of each person goes back up by what was deleted. You will be asked for your admin password next, and every deletion is written to the audit log.</div>
+    <div style="max-height:38vh;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:0 12px;margin-top:8px">${list}</div>${sk}
+    <div class="mact"><button class="btn bo" onclick="openModal(_pdtHtml())">Back</button><button class="btn br" onclick="_pdtDelAsk()">Delete ${n}</button></div></div>`);
+}
+function _pdtDelAsk(){requireAdminPassword('delete these payment records',_pdtDelCommit);}
+function _pdtDelCommit(){
+  if(!requireAdmin('delete payment records'))return;
+  if(isReadOnly()){_sfxErr('This account is in read-only mode. Contact your administrator.');return;}
+  const P=_pdtDelPlan();   // worked out again: the edit window may have closed while the password was being typed
+  if(!P.ok.length){openModal(`<div class="sfx"><div class="sfx-h"><div class="mtitle">Nothing deleted</div>${_sfxX()}</div><div class="u-fs-body">None of these payments could be deleted any more: they are outside the edit window or came from a payroll run.</div><div class="mact"><button class="btn bg" onclick="closeModal()">Done</button></div></div>`);return;}
+  const ts=new Date().toISOString(),au=USER||{},tot=_payR2(P.ok.reduce((a,p)=>a+Number(p.amount||0),0));
+  const audits=P.ok.map(p=>({id:uid(),ts,date:today(),time:nowTime(),user:au.username||'—',role:au.role||'—',action:'DELETE',entity:'Staff Payment',
+    detail:`ID:${p.id} · Amount:${p.amount} · Staff:${p.staffId} · Date:${p.date} · Pay day delete`,before:JSON.stringify(p)}));
+  const ids=new Set(P.ok.map(p=>String(p.id)));
+  STAB='payments';
+  updateData(d=>{
+    const log=[...(d.auditLog||[]),...audits];
+    return {...d,staffPayments:(d.staffPayments||[]).filter(p=>!ids.has(String(p.id))),auditLog:log.length>2000?log.slice(log.length-2000):log};
+  });
+  ids.forEach(id=>_pxSel.delete(id));
+  const n=P.ok.length;
+  openModal(`<div class="sfx"><div class="sfx-h"><div class="mtitle">${dbIc('check')} ${n} Payment${n===1?'':'s'} Deleted</div>${_sfxX()}</div>
+    <div class="u-fs-body u-mb-8">${zm(tot)} removed. The people's unpaid balances were updated.</div>
+    ${P.skip.length?`<div class="u-mt-8 u-fs-cap u-c-amber"><strong>Not deleted (${P.skip.length}):</strong>${P.skip.map(x=>`<div>${esc(_pdtNm(x.p))} · ${esc(fmtDate(x.p.date))}: ${esc(x.why)}</div>`).join('')}</div>`:''}
+    <div class="mact"><button class="btn bg" onclick="closeModal()">Done</button></div></div>`);
 }
 
 // ── EDIT PAYMENT: task rows (reuses the Bulk Pay tick-list look & maths) ─────

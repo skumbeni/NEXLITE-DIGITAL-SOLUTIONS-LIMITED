@@ -25,7 +25,18 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.202 (2026-11-30) — Depot Assistant works offline: it answers questions and takes commands from this phone's data (index.html, sw.js)
+// Current version: v0.3.203 (2026-11-30) — Pay day edit / delete: change or remove the payments made on the selected day(s) (index.html, sw.js)
+//   - WHAT: the Payment Summary card (Staff > Payments) has a new "Pay day edit / delete" button for the Admin. It opens a list of pay days (the date a payment was made on) with
+//     the number of payments and the total for each. Tick one or more days (it starts from the card's Pay date, or every pay day inside its Range), optionally pick one person,
+//     then Edit payments or Delete payments.
+//   - EDIT: hands the payments of the ticked days to the existing Bulk Edit Payments (new date, notes, amount, task; preview, skip list, one audit entry each, nothing changes until Save All).
+//   - DELETE: shows the payments to be removed with their total, then asks for the admin password, then removes them in one update with one audit entry each (the whole record is kept in the audit).
+//   - RULES (same as a single payment): Admin only; read-only accounts blocked; only payments inside the staff edit window are touched, the rest are listed and skipped; payments created from
+//     a locked payroll run are never deleted here (the run records who was paid; Edit can still change their date and notes).
+//   - NOT CHANGED: the single Edit / Delete on each payment row, payroll runs, the Payment Summary figures, and every other file.
+//   - Ships on top of v0.3.202 (index.html + sw.js).
+//
+// Previous version: v0.3.202 (2026-11-30) — Depot Assistant works offline: it answers questions and takes commands from this phone's data (index.html, sw.js)
 //   - WHY: with no signal the Assistant only showed "needs an internet connection" and dropped the question, because the AI runs on a server. Depots work offline all day.
 //   - WHAT: when the phone is offline, the daily AI limit is reached, or the AI service can't be reached or errors, a built-in offline Assistant answers from this phone's saved data: low stock,
 //     stock on hand / received / issued, a summary of today (or any period), who is clocked in, absences, earnings (one person or a ranking), loans (Admin), transport, Role History vs stock
@@ -3336,7 +3347,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.202';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.203';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
