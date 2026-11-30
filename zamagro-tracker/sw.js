@@ -5,7 +5,7 @@
 
 // Bump this on every deploy so returning users pick up the new index.html
 // instead of being stuck on a stale cached copy.
-const CACHE_VERSION = 'zamagro-shell-v54';
+const CACHE_VERSION = 'zamagro-shell-v55';
 
 const APP_SHELL = [
   './',
