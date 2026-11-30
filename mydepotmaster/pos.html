@@ -387,6 +387,15 @@ button.warnb:disabled{opacity:.45;cursor:not-allowed}
 /* v0.3.150: Full screen button in the header (icon only, like the ? button) */
 #b-fs{display:inline-flex;align-items:center;justify-content:center;min-width:38px;padding-left:10px;padding-right:10px}
 #b-fs svg{display:block;width:18px;height:18px}
+.doc-row{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--border);padding:12px 0 2px;color:inherit;font:inherit;cursor:pointer;min-height:48px}
+.doc-new{margin-left:8px;padding:1px 8px;border-radius:10px;background:var(--green);color:#0b1b12;font-size:calc(11px*var(--ts,1));font-weight:800}
+.doc-t{margin:2px 0 0;font-size:calc(18px*var(--ts,1));overflow-wrap:anywhere}
+.doc-page{background:#fff;color:#111;border-radius:8px;padding:14px;font-family:"Times New Roman",serif;font-size:calc(15px*var(--ts,1));line-height:1.6;overflow-x:auto;overflow-wrap:anywhere}
+.doc-page table{border-collapse:collapse;max-width:100%}.doc-page td,.doc-page th{border:1px solid #bbb;padding:3px 6px}.doc-page img{max-width:100%;height:auto}
+.doc-sheet{overflow:auto;max-height:65vh;border:1px solid var(--border);border-radius:8px}
+.doc-sheet table{border-collapse:collapse;font-size:calc(13px*var(--ts,1))}
+.doc-sheet th{position:sticky;top:0;background:var(--bg);color:var(--muted);font-weight:600;padding:4px 8px;border:1px solid var(--border)}
+.doc-sheet td{border:1px solid var(--border);padding:4px 8px;white-space:nowrap}.doc-sheet td.n{text-align:right}
 </style>
 <script>
 /* Theme first, before anything paints: mdm_pos_theme = dark (default, as before) | light | auto (follows the phone). Only the till reads this key. */
@@ -400,7 +409,7 @@ document.documentElement.setAttribute('data-theme',l?'light':'dark');var m=docum
   <div><b>🧾 Till <span id="tillcode"></span></b><small id="depot"></small></div>
   <div class="hr">
     <div class="pills"><span class="pill" id="p-shift"></span><span class="pill" id="p-net"></span><span class="pill" id="p-cloud"></span><span class="pill" id="p-till"></span><span class="pill" id="p-sales"></span><span class="pill" id="p-user"></span></div>
-    <div class="hb"><button class="sm" id="b-help" type="button" aria-label="How to use the Till" title="How to use the Till">?</button><button class="sm" id="b-fs" type="button" aria-label="Full screen" title="Full screen" hidden></button><button class="sm" id="b-ask" type="button" aria-label="Shop Assistant" title="Ask the Shop Assistant">Assistant</button><button class="sm" id="b-print" type="button">Printer</button><button class="sm" id="b-ret" type="button">Returns</button><button class="sm" id="b-shift" type="button">Shift</button><button class="sm" id="b-lock" type="button" hidden>🔒 Lock</button><button class="sm" id="b-set" type="button">Settings</button><button class="sm" id="b-mine" type="button" hidden>My sales</button><button class="sm" id="b-recv" type="button" hidden>Receive</button><button class="sm" id="b-app" type="button">Main app</button><button class="sm" id="b-out" type="button">Log out</button></div>
+    <div class="hb"><button class="sm" id="b-help" type="button" aria-label="How to use the Till" title="How to use the Till">?</button><button class="sm" id="b-fs" type="button" aria-label="Full screen" title="Full screen" hidden></button><button class="sm" id="b-ask" type="button" aria-label="Shop Assistant" title="Ask the Shop Assistant">Assistant</button><button class="sm" id="b-print" type="button">Printer</button><button class="sm" id="b-ret" type="button">Returns</button><button class="sm" id="b-shift" type="button">Shift</button><button class="sm" id="b-lock" type="button" hidden>🔒 Lock</button><button class="sm" id="b-set" type="button">Settings</button><button class="sm" id="b-mine" type="button" hidden>My sales</button><button class="sm" id="b-prof" type="button" hidden>Profile</button><button class="sm" id="b-docs" type="button" hidden>Documents</button><button class="sm" id="b-recv" type="button" hidden>Receive</button><button class="sm" id="b-app" type="button">Main app</button><button class="sm" id="b-out" type="button">Log out</button></div>
   </div>
 </header>
 <main id="main"></main>
@@ -604,7 +613,7 @@ function _bkTill(){
   const L=[[PINOVL,closePin],[CAMOVL,stopCam],[SCNOVL,closeScn],[PAYOVL,cancelPay],[ROVL,hideReceipt],[RPOVL,hideReport],[RTOVL,closeReturns],
     [SHOVL,closeShiftSheet],[MOVL,closeMine],[HOVL,closeHeld],[DOVL,closeDisc],[LOVL,closeLevel],[PRNOVL,()=>{PRNOVL.remove();PRNOVL=null;}],
     [CLOUDOVL,closeCloud],[HELPOVL,closeHelp],[ASKOVL,closeAsk],
-    [SETOVL,()=>{if(SETVIEW!=='main'){SETVIEW='main';SETSTAY=false;renderSettings();}else closeSettings();}],[RCVOVL,closeReceive]];
+    [SETOVL,()=>{if(SETVIEW!=='main'){SETVIEW='main';SETSTAY=false;renderSettings();}else closeSettings();}],[RCVOVL,closeReceive],[DOCOVL,()=>{if(DOCVIEW){DOCVIEW=null;renderDocs();}else closeDocs();}]];
   let hit=null;
   for(const o of L){
     if(!o[0]||!o[0].isConnected)continue;
@@ -1494,6 +1503,374 @@ function goReceiveApp(mode){
   try{sessionStorage.setItem('mdm_till_sr',mode==='save'?'save':'draft');sessionStorage.setItem(SESSION_KEY,JSON.stringify({u:String(USER.username).toLowerCase(),t:Date.now()}));}catch{}
   touchActive(true);
   toApp();
+}
+// v0.3.205: Profile / Books from the till. index.html sees mdm_till_go, opens the person's own staff profile or the Books tab, syncs as it always does on load, and shows a Back to till button.
+function goMain(where){
+  parkOnExit();
+  try{sessionStorage.setItem('mdm_till_go',where);sessionStorage.setItem(SESSION_KEY,JSON.stringify({u:String(USER.username).toLowerCase(),t:Date.now(),...(HANDOFF_ROLE?{r:HANDOFF_ROLE}:{})}));}catch{}
+  touchActive(true);
+  toApp();
+}
+// ── DOCUMENTS ON THE TILL (v0.3.206) ───────────────────────────────────────────────────────────────────────────
+// Read-only: the documents of this login (its own and the copies sent to it) as they are on THIS phone. The till never writes DATA, so nothing is changed here; making, editing and sending stay in Books (main app).
+// The till cannot download new documents (the main app does that), so a document sent a minute ago shows once the main app has synced; the Books button below syncs when it opens.
+// "NEW" here is kept on this phone only (mdm_tillseen_*); the NEW chip in Books clears when the document is opened there.
+// A document is HTML written by another login, so it goes through the same allow-list cleaner as Books (copied from index.html, links shown as plain text) before it is put on the page.
+const _BE_XHTML = 'http://www.w3.org/1999/xhtml';
+// removed WITH everything inside them
+const _BE_DROP = new Set(['script','style','title','head','xml','template','noscript','noembed','noframes','iframe','frame','frameset','object','embed','applet',
+  'svg','math','link','meta','base','canvas','audio','video','source','track','input','select','textarea','option','datalist','dialog']);
+// kept (after their attributes are cleaned); any other tag is unwrapped: its text and children stay, the tag goes
+const _BE_KEEP = new Set(['b','strong','i','em','u','s','strike','del','sub','sup','small','mark','br','hr','p','div','span','font','h1','h2','h3','h4','h5','h6',
+  'ul','ol','li','blockquote','pre','code','table','caption','colgroup','col','thead','tbody','tfoot','tr','th','td','img']);
+const _BE_VOID = new Set(['br','hr','col','img']);
+// block-level tags that are not kept as they are become a plain <div> (so the line break stays); <center> also keeps its centring
+const _BE_TO_DIV = new Set(['section','article','header','footer','main','nav','aside','figure','figcaption','address','center','form','fieldset','dl','dt','dd','details','summary']);
+const _BE_ATTR = {   // attributes allowed per tag (style is handled apart; class, id, name and every on... attribute are never kept)
+  a:['href','title'], img:['src','alt','width','height'], td:['colspan','rowspan','align','width','height','valign'], th:['colspan','rowspan','align','width','height','valign'],
+  table:['border','cellpadding','cellspacing','width','align'], col:['span','width'], colgroup:['span','width'], font:['size','color'],
+  ol:['type','start'], li:['value'], p:['align'], div:['align'], h1:['align'], h2:['align'], h3:['align'], h4:['align'], h5:['align'], h6:['align'], tr:['align','valign']
+};
+const _BE_COLOR = /^(?:#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*(?:[,/]\s*[\d.]+%?\s*)?\)|[a-z]{3,20})$/i;
+const _BE_LEN1 = '(?:0|(?:\\d{1,4}(?:\\.\\d+)?|\\.\\d+)(?:px|pt|em|rem|%|cm|mm|in|ex))';
+const _BE_LEN_RE = new RegExp('^(?:auto|'+_BE_LEN1+')$', 'i');
+const _BE_LEN4_RE = new RegExp('^(?:auto|'+_BE_LEN1+')(?:\\s+(?:auto|'+_BE_LEN1+')){0,3}$', 'i');
+const _BE_INDENT_RE = new RegExp('^-?'+_BE_LEN1+'$', 'i');
+const _BE_BORDER_RE = /^(?:\s*(?:#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*[, ]\s*[\d.]+%?\s*(?:[,/]\s*[\d.]+%?\s*)?\)|\d{1,2}(?:\.\d+)?(?:px|pt)?|[a-z]{3,20}))+$/i;
+const _BE_STYLE = {   // the only style properties that survive, each with the only values it may hold; everything else (mso-*, position, display, z-index, float, url(...)) is dropped
+  'color':v=>_BE_COLOR.test(v), 'background-color':v=>_BE_COLOR.test(v), 'background':v=>_BE_COLOR.test(v),
+  'font-weight':v=>/^(?:normal|bold|bolder|lighter|[1-9]00)$/i.test(v), 'font-style':v=>/^(?:normal|italic|oblique)$/i.test(v),
+  'font-size':v=>/^(?:\d{1,3}(?:\.\d+)?(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large|larger|smaller)$/i.test(v),
+  'font-family':v=>/^[a-z0-9 ,'"_-]{1,200}$/i.test(v),
+  'text-align':v=>/^(?:left|right|center|justify|start|end)$/i.test(v),
+  'text-decoration':v=>/^(?:none|(?:underline|line-through|overline)(?:\s+(?:underline|line-through|overline))*)$/i.test(v),
+  'text-indent':v=>_BE_INDENT_RE.test(v), 'line-height':v=>/^(?:normal|\d{1,3}(?:\.\d+)?(?:px|pt|em|%)?)$/i.test(v),
+  'vertical-align':v=>/^(?:baseline|top|middle|bottom|sub|super|text-top|text-bottom)$/i.test(v),
+  'white-space':v=>/^(?:normal|nowrap|pre|pre-wrap|pre-line)$/i.test(v),
+  'list-style-type':v=>/^(?:disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none)$/i.test(v),
+  'border-collapse':v=>/^(?:collapse|separate)$/i.test(v),
+  'border':v=>_BE_BORDER_RE.test(v), 'border-top':v=>_BE_BORDER_RE.test(v), 'border-bottom':v=>_BE_BORDER_RE.test(v), 'border-left':v=>_BE_BORDER_RE.test(v), 'border-right':v=>_BE_BORDER_RE.test(v),
+  'margin':v=>_BE_LEN4_RE.test(v), 'margin-top':v=>_BE_LEN_RE.test(v), 'margin-bottom':v=>_BE_LEN_RE.test(v), 'margin-left':v=>_BE_LEN_RE.test(v), 'margin-right':v=>_BE_LEN_RE.test(v),
+  'padding':v=>_BE_LEN4_RE.test(v), 'padding-top':v=>_BE_LEN_RE.test(v), 'padding-bottom':v=>_BE_LEN_RE.test(v), 'padding-left':v=>_BE_LEN_RE.test(v), 'padding-right':v=>_BE_LEN_RE.test(v),
+  'width':v=>_BE_LEN_RE.test(v), 'height':v=>_BE_LEN_RE.test(v), 'min-width':v=>_BE_LEN_RE.test(v), 'max-width':v=>_BE_LEN_RE.test(v), 'min-height':v=>_BE_LEN_RE.test(v),
+  'page-break-before':v=>/^(?:auto|always|avoid)$/i.test(v), 'page-break-after':v=>/^(?:auto|always|avoid)$/i.test(v), 'page-break-inside':v=>/^(?:auto|avoid)$/i.test(v)
+};
+function _beCleanStyle(css){
+  css = String(css).replace(/\/\*[\s\S]*?\*\//g, '');
+  if(/[\\<>{}@]|url\s*\(|expression|javascript|behaviou?r|binding/i.test(css)) css = css.split(';').filter(d=>!/[\\<>{}@]|url\s*\(|expression|javascript|behaviou?r|binding/i.test(d)).join(';');
+  const out = [];
+  css.split(';').forEach(d=>{
+    const i = d.indexOf(':'); if(i < 1) return;
+    const p = d.slice(0,i).trim().toLowerCase();
+    const v = d.slice(i+1).replace(/\s*!important\s*$/i,'').trim();
+    if(v && Object.prototype.hasOwnProperty.call(_BE_STYLE,p) && _BE_STYLE[p](v)) out.push(p+':'+v);
+  });
+  return out.join(';');
+}
+function _beSafeUrl(u){   // only http, https, mailto and tel links; control and invisible characters are removed first so "java\nscript:" cannot hide
+  u = String(u).replace(/[\u0000-\u0020\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u2060\ufeff]/g, '');
+  return (u.length <= 2000 && /^(?:https?:|mailto:|tel:)/i.test(u)) ? u : null;
+}
+function _beSafeImgSrc(u){   // only a picture that is inside the document itself (png, jpeg, gif, webp); never a web address, never svg
+  u = String(u).replace(/\s+/g, '');
+  return /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/i.test(u) ? u : null;
+}
+function _beScrubAttrs(n, t){
+  const keep = [];
+  Array.from(n.attributes).forEach(a=>{
+    const k = a.name.toLowerCase(), v = a.value;
+    n.removeAttributeNode(a);
+    if(k === 'style'){ const s = _beCleanStyle(v); if(s) keep.push(['style', s]); return; }
+    if(!(_BE_ATTR[t] && _BE_ATTR[t].indexOf(k) >= 0)) return;
+    let ok = null;
+    if(k === 'href') ok = _beSafeUrl(v);
+    else if(k === 'src') ok = _beSafeImgSrc(v);
+    else if(k === 'color') ok = _BE_COLOR.test(v.trim()) ? v.trim() : null;
+    else if(k === 'align') ok = /^(?:left|right|center|justify)$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
+    else if(k === 'valign') ok = /^(?:top|middle|bottom|baseline)$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
+    else if(k === 'type') ok = /^[1aAiI]$/.test(v.trim()) ? v.trim() : null;
+    else if(k === 'alt' || k === 'title') ok = v.slice(0,300);
+    else if(k === 'width' || k === 'height') ok = /^\d{1,4}(?:\.\d+)?%?$/.test(v.trim()) ? v.trim() : null;
+    else ok = /^\d{1,4}$/.test(v.trim()) ? v.trim() : null;   // colspan, rowspan, span, size, start, value, border, cellpadding, cellspacing
+    if(ok !== null) keep.push([k, ok]);
+  });
+  keep.forEach(p=>n.setAttribute(p[0], p[1]));
+  if(t === 'a' && n.getAttribute('href')){ n.setAttribute('target','_blank'); n.setAttribute('rel','noopener noreferrer'); }
+}
+function _beUnwrap(parent, n){   // the children take the tag's place; returns the first of them (or null when there were none)
+  const first = n.firstChild;
+  while(n.firstChild) parent.insertBefore(n.firstChild, n);
+  parent.removeChild(n);
+  return first;
+}
+function _beWalk(parent, depth){
+  if(depth > 150){ parent.textContent = parent.textContent; return; }   // absurdly deep: keep the text only
+  for(let n = parent.firstChild; n; ){
+    const next = n.nextSibling;
+    if(n.nodeType === 3){ n = next; continue; }
+    if(n.nodeType !== 1){ parent.removeChild(n); n = next; continue; }   // comments (Word's <!--[if ...]-->), processing instructions
+    let t = String(n.localName||'').toLowerCase();
+    if(n.namespaceURI !== _BE_XHTML || _BE_DROP.has(t)){ parent.removeChild(n); n = next; continue; }
+    let keep = _BE_KEEP.has(t);
+    if(_BE_TO_DIV.has(t)){
+      const dv = n.ownerDocument.createElement('div');
+      if(t === 'center') dv.setAttribute('style','text-align:center');
+      while(n.firstChild) dv.appendChild(n.firstChild);
+      parent.replaceChild(dv, n); n = dv; t = 'div'; keep = true;
+    }
+    if(keep){
+      _beScrubAttrs(n, t);
+      if((t === 'span' || t === 'font') && !n.attributes.length) keep = false;                       // Word and web pages: spans that carry nothing
+      else if(t === 'a' && !n.getAttribute('href')) keep = false;                                    // a link that is not a safe link is just its text
+      else if((t === 'b' || t === 'strong') && /font-weight:\s*(?:normal|400|lighter)/i.test(n.getAttribute('style')||'')) keep = false;   // Google Docs wraps a whole paste in <b style="font-weight:normal">
+      else if(t === 'img' && !n.getAttribute('src')){ parent.removeChild(n); n = next; continue; }  // no picture inside the document: remove it
+    }
+    if(!keep){ const first = _beUnwrap(parent, n); n = first || next; continue; }                   // the children are cleaned next, from the first one
+    if(!_BE_VOID.has(t)) _beWalk(n, depth+1);
+    n = next;
+  }
+}
+function _beCleanPass(html){
+  const doc = new DOMParser().parseFromString(String(html), 'text/html');
+  _beWalk(doc.body, 0);
+  return doc.body.innerHTML;
+}
+function _beCleanHtml(html){
+  if(html == null || html === '') return '';
+  html = String(html);
+  try{
+    // two passes: what the first pass writes is parsed and cleaned once more, so nothing that only appears when clean HTML is read back can get through
+    return _beCleanPass(_beCleanPass(html));
+  }catch(e){
+    // no parser, or a document too odd to walk: fail closed with the plain text only
+    return html.replace(/<[^>]*>?/g, ' ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;').replace(/`/g,'&#x60;').replace(/\s+/g,' ').trim();
+  }
+}
+function docClean(html){
+  if(html==null||html==='')return '';
+  html=String(html);
+  try{return _beCleanPass(_beCleanPass(html));}
+  catch(e){return html.replace(/<[^>]*>?/g,' ').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#x27;').replace(/`/g,'&#x60;').replace(/\s+/g,' ').trim();}
+}
+function _beTrimGrid(g){
+  const rows=(Array.isArray(g)?g:[]).map(r=>Array.isArray(r)?r.map(c=>c==null?'':String(c)):[]);
+  let last=-1,wide=0;
+  rows.forEach((r,i)=>r.forEach((c,j)=>{if(c!==''){last=i;if(j+1>wide)wide=j+1;}}));
+  return rows.slice(0,last+1).map(r=>{const o=r.slice(0,wide);while(o.length<wide)o.push('');return o;});
+}
+// Safe spreadsheet values for the read-only reader: no eval, no Function. Same formulas as the Books sheet: + - * / ^ % ( ), comparisons, SUM AVERAGE AVG MIN MAX COUNT COUNTA ROUND ABS IF, A1 cells and A1:B5 ranges.
+// Anything it cannot work out is shown as the formula text itself (#NAME?) or as #ERR / #CIRC / #DIV/0!, never run.
+function docColIdx(s){let n=0;s=String(s).toUpperCase();for(let i=0;i<s.length;i++)n=n*26+(s.charCodeAt(i)-64);return n-1;}
+function docColName(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;}
+function docSheetValues(grid){
+  const cache=new Map(),busy=new Set(),ERR={code:'#ERR'};
+  const isErr=v=>typeof v==='string'&&/^#(?:ERR|CIRC|DIV\/0!|NAME\?)$/.test(v);
+  const TOK=/\d+\.?\d*|\.\d+|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|<>|<=|>=|[-+*\/^%(),:<>=]/g;
+  function cell(r,c){
+    if(r<0||c<0)return '';
+    const key=r+','+c;
+    if(cache.has(key))return cache.get(key);
+    const raw=(grid[r]||[])[c];
+    let v;
+    if(raw==null||raw==='')v='';
+    else if(String(raw).charAt(0)!=='=')v=!isNaN(Number(raw))?Number(raw):String(raw);
+    else{
+      if(busy.has(key))return '#CIRC';
+      busy.add(key);
+      try{v=calc(String(raw).slice(1));}catch(e){v=(e&&e.code)||'#ERR';}
+      busy.delete(key);
+    }
+    cache.set(key,v);return v;
+  }
+  const scalar=v=>{if(isErr(v))throw{code:v};return v;};
+  const n=v=>{if(typeof v==='number')return v;if(v===''||v==null)return 0;if(isErr(v))throw{code:v};const x=Number(v);if(isNaN(x))throw ERR;return x;};
+  function cmpv(a,b,o){
+    let x=a,y=b;
+    if(typeof x==='number'||typeof y==='number'){x=(x===''?0:x);y=(y===''?0:y);if(isNaN(Number(x))||isNaN(Number(y)))throw ERR;x=Number(x);y=Number(y);}
+    else{x=String(x).toLowerCase();y=String(y).toLowerCase();}
+    return (o==='='?x===y:o==='<>'?x!==y:o==='<'?x<y:o==='>'?x>y:o==='<='?x<=y:x>=y)?1:0;
+  }
+  function calc(expr){
+    const s=String(expr);
+    if(s.replace(TOK,'').replace(/\s+/g,'').length)throw ERR;
+    const T=s.match(TOK)||[];let i=0;
+    const peek=()=>T[i],next=()=>T[i++];
+    const REF=/^[A-Za-z]+\d+$/;
+    function range(a,b){
+      const A=/^([A-Za-z]+)(\d+)$/.exec(a),B=/^([A-Za-z]+)(\d+)$/.exec(b);
+      const c1=docColIdx(A[1]),r1=+A[2]-1,c2=docColIdx(B[1]),r2=+B[2]-1;
+      if((Math.abs(r2-r1)+1)*(Math.abs(c2-c1)+1)>10000)throw ERR;
+      const out=[];
+      for(let r=Math.min(r1,r2);r<=Math.max(r1,r2);r++)for(let c=Math.min(c1,c2);c<=Math.max(c1,c2);c++){const v=cell(r,c);if(isErr(v))throw{code:v};out.push(v);}
+      return out;
+    }
+    function arg(){
+      if(REF.test(T[i]||'')&&T[i+1]===':'&&REF.test(T[i+2]||'')){const a=T[i],b=T[i+2];i+=3;return {range:range(a,b)};}
+      return {v:cmp()};
+    }
+    function fn(name,args){
+      const nums=[],all=[];
+      const gather=()=>args.forEach(a=>{if(a.range)a.range.forEach(v=>{all.push(v);if(typeof v==='number')nums.push(v);});else{all.push(a.v);nums.push(n(a.v));}});
+      switch(name){
+        case 'SUM':gather();return nums.reduce((p,q)=>p+q,0);
+        case 'AVERAGE':case 'AVG':gather();return nums.length?nums.reduce((p,q)=>p+q,0)/nums.length:0;
+        case 'MIN':gather();return nums.length?Math.min.apply(null,nums):0;
+        case 'MAX':gather();return nums.length?Math.max.apply(null,nums):0;
+        case 'COUNT':gather();return nums.length;
+        case 'COUNTA':gather();return all.filter(v=>v!==''&&v!=null).length;
+        case 'ROUND':{if(args.length<1||args[0].range)throw ERR;const d=args[1]&&!args[1].range?Math.trunc(n(args[1].v)):0;const k=Math.pow(10,d);return Math.round(n(args[0].v)*k)/k;}
+        case 'ABS':if(args.length!==1||args[0].range)throw ERR;return Math.abs(n(args[0].v));
+        case 'IF':{
+          if(args.length<2||args.length>3||args.some(a=>a.range))throw ERR;
+          const c=args[0].v,t=(typeof c==='number')?c!==0:String(c).toUpperCase()==='TRUE';
+          return t?args[1].v:(args[2]?args[2].v:0);
+        }
+        default:throw{code:'#NAME?'};
+      }
+    }
+    function prim(){
+      const t=next();
+      if(t===undefined)throw ERR;
+      if(t==='('){const v=cmp();if(next()!==')')throw ERR;return v;}
+      if(t.charAt(0)==='"')return t.slice(1,-1);
+      if(/^[\d.]/.test(t))return Number(t);
+      if(/^[A-Za-z_]/.test(t)){
+        if(peek()==='('){
+          next();const args=[];
+          if(peek()!==')'){for(;;){args.push(arg());if(peek()===','){next();continue;}break;}}
+          if(next()!==')')throw ERR;
+          return fn(t.toUpperCase(),args);
+        }
+        const u=t.toUpperCase();
+        if(u==='TRUE')return 1;if(u==='FALSE')return 0;
+        const m=/^([A-Z]+)(\d+)$/.exec(u);if(!m)throw ERR;
+        return scalar(cell(+m[2]-1,docColIdx(m[1])));
+      }
+      throw ERR;
+    }
+    function post(){let a=prim();while(peek()==='%'){next();a=n(a)/100;}return a;}
+    function un(){if(peek()==='-'){next();return -n(un());}if(peek()==='+'){next();return n(un());}return post();}
+    function pow(){let a=un();if(peek()==='^'){next();const b=pow();a=Math.pow(n(a),n(b));}return a;}
+    function mul(){let a=pow();while(peek()==='*'||peek()==='/'){const o=next(),b=pow();if(o==='*')a=n(a)*n(b);else{const d=n(b);if(d===0)throw{code:'#DIV/0!'};a=n(a)/d;}}return a;}
+    function add(){let a=mul();while(peek()==='+'||peek()==='-'){const o=next(),b=mul();a=o==='+'?n(a)+n(b):n(a)-n(b);}return a;}
+    function cmp(){let a=add();while(['=','<>','<','>','<=','>='].indexOf(peek())>-1){const o=next(),b=add();a=cmpv(a,b,o);}return a;}
+    const v=cmp();
+    if(i<T.length)throw ERR;
+    if(typeof v==='number'&&!isFinite(v))throw ERR;
+    return v;
+  }
+  return {value:cell,raw:(r,c)=>(grid[r]||[])[c]};
+}
+function docShow(v){
+  if(v===''||v==null)return '';
+  if(typeof v==='number')return parseFloat(v.toPrecision(8)).toString();
+  return String(v);
+}
+let DOCOVL=null,DOCBOX=null,DOCVIEW=null,DOCLIST=[];
+function docOwner(b){return String(b&&(b.owner||b.createdBy)||'').toLowerCase();}
+function docName(b){return String(b&&b.name!=null?b.name:'').replace(/[\r\n]+/g,' ').trim().slice(0,100)||'Untitled';}
+function docMine(d){   // the Books rule: your own documents; the Admin also sees those whose owner is gone
+  const me=String(USER&&USER.username||'').toLowerCase(),users=(d&&Array.isArray(d.users))?d.users:[],adm=_roleKey(USER&&USER.role)==='admin';
+  return (d&&Array.isArray(d.books)?d.books:[]).filter(b=>{
+    if(!b||b.gone===true||!b.id)return false;
+    const o=docOwner(b);
+    if(o&&o===me)return true;
+    return adm&&(!o||!users.some(u=>String(u&&u.username||'').toLowerCase()===o));
+  }).sort((x,y)=>(Number(y.sentAt||y.updatedAt||y.createdAt)||0)-(Number(x.sentAt||x.updatedAt||x.createdAt)||0));
+}
+function docSeenKey(){return 'mdm_tillseen_'+((DATA&&DATA.installId)||'')+'_'+String(USER&&USER.username||'').toLowerCase();}
+function docSeenSet(){try{const a=JSON.parse(localStorage.getItem(docSeenKey())||'[]');return new Set(Array.isArray(a)?a.filter(x=>typeof x==='string'):[]);}catch{return new Set();}}
+function docMarkSeen(id){try{const s=docSeenSet();s.add(String(id));localStorage.setItem(docSeenKey(),JSON.stringify([...s].slice(-300)));}catch{}}
+function docIsNew(b,seen){return !!(b&&b.sentBy&&!b.seenAt&&!seen.has(String(b.id)));}
+function docWhen(ts){const t=Number(ts);return t?new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'';}
+function docFrom(b){const w=docWhen(b.sentBy?b.sentAt:b.createdAt);return b.sentBy?'From '+String(b.sentBy).slice(0,80)+(w?' \u00B7 '+w:''):'Made'+(w?' '+w:'');}
+async function paintDocsBadge(){
+  try{
+    const b=$('b-docs');if(!b||!USER)return;
+    const d=await loadData();if(!d)return;
+    const seen=docSeenSet(),n=docMine(d).filter(x=>docIsNew(x,seen)).length;
+    b.textContent=n?'Documents ('+n+' new)':'Documents';
+    b.setAttribute('aria-label',n?'Documents, '+n+' new':'Documents');
+  }catch{}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&USER&&$('b-docs')&&!$('b-docs').hidden)paintDocsBadge();});
+setInterval(()=>{if(!document.hidden&&USER&&$('b-docs')&&!$('b-docs').hidden)paintDocsBadge();},300000);
+function openDocs(){
+  if(DOCOVL||MOVL||PAYOVL||HOVL||PINOVL||SHOVL)return;
+  const ovl=el('div','povl','',{role:'dialog','aria-modal':'true','aria-label':'Documents'});
+  DOCBOX=el('div','pay');ovl.append(DOCBOX);
+  ovl.addEventListener('click',e=>{if(e.target===ovl)closeDocs();});
+  document.body.append(ovl);DOCOVL=ovl;DOCVIEW=null;DOCLIST=[];
+  renderDocs();
+  loadData().then(d=>{DOCLIST=docMine(d||DATA);if(DOCOVL){renderDocs();}paintDocsBadge();}).catch(()=>{});
+}
+function closeDocs(){
+  if(!DOCOVL)return;
+  DOCOVL.remove();DOCOVL=DOCBOX=DOCVIEW=null;DOCLIST=[];
+  paintDocsBadge();
+  if(!COARSE)focusSearch();
+}
+function docToBooks(){closeDocs();exitGuard(()=>goMain('books'));}
+function renderDocs(){
+  if(!DOCBOX)return;
+  DOCBOX.textContent='';
+  const head=el('div','pay-h'),cx=el('button','sm','Close',{type:'button'});cx.onclick=closeDocs;
+  if(DOCVIEW){
+    const b=DOCLIST.find(x=>String(x.id)===String(DOCVIEW));
+    const back=el('button','sm','\u2190 Documents',{type:'button'});back.onclick=()=>{DOCVIEW=null;renderDocs();};
+    head.append(back,cx);
+    const body=el('div','pay-body held-body');
+    DOCBOX.append(head,body);
+    if(!b){body.append(el('div','h-empty','This document is no longer on this phone.'));return;}
+    body.append(el('h2','doc-t',docName(b)));
+    body.append(el('div','h-sub',docFrom(b)+' \u00B7 read only'));
+    if(b.type==='xlsx')body.append(docSheetEl(b));
+    else{
+      const page=el('div','doc-page'),h=docClean(b.htmlContent||'');
+      if(h.replace(/<[^>]*>/g,'').trim()||/<img\b/i.test(h))page.innerHTML=h;else page.textContent='This document is empty.';
+      body.append(page);
+    }
+    const bk=el('button','sm','Open Books in main app',{type:'button'});bk.style.marginTop='14px';bk.onclick=docToBooks;
+    body.append(bk);
+    return;
+  }
+  head.append(el('h2','','Documents'),cx);
+  const body=el('div','pay-body held-body');
+  DOCBOX.append(head,body);
+  const seen=docSeenSet();
+  body.append(el('div','h-sub','Read only \u00B7 as on this phone'+(USER?' \u00B7 '+USER.username:'')));
+  if(!DOCLIST.length)body.append(el('div','h-empty','No documents on this phone yet. A document sent to you appears here after the main app has synced.'));
+  DOCLIST.forEach(b=>{
+    const row=el('button','doc-row','',{type:'button'});
+    const top=el('div','h-top'),nm=el('b','',docName(b));top.append(nm);
+    if(docIsNew(b,seen))top.append(el('span','doc-new','NEW'));
+    row.append(top,el('div','h-sub',(b.type==='xlsx'?'Sheet':'Word')+' \u00B7 '+docFrom(b)));
+    row.onclick=()=>{DOCVIEW=String(b.id);docMarkSeen(b.id);paintDocsBadge();renderDocs();};
+    body.append(row);
+  });
+  const bk=el('button','sm','Open Books in main app',{type:'button'});bk.style.marginTop='14px';bk.onclick=docToBooks;
+  body.append(bk);
+}
+function docSheetEl(b){
+  const g=_beTrimGrid(b.gridData),wrap=el('div','doc-sheet');
+  if(!g.length){wrap.append(el('div','h-empty','This sheet is empty.'));return wrap;}
+  const S=docSheetValues(g),R=Math.min(g.length,500),C=Math.min(g[0].length,60);
+  const t=el('table'),hr=el('tr');
+  hr.append(el('th','',''));
+  for(let c=0;c<C;c++)hr.append(el('th','',docColName(c)));
+  t.append(hr);
+  for(let r=0;r<R;r++){
+    const tr=el('tr');tr.append(el('th','',String(r+1)));
+    for(let c=0;c<C;c++){
+      const v=S.value(r,c);
+      const td=el('td',typeof v==='number'?'n':'',v==='#NAME?'?String(S.raw(r,c)):docShow(v));
+      tr.append(td);
+    }
+    t.append(tr);
+  }
+  wrap.append(t);
+  if(g.length>R||g[0].length>C)wrap.append(el('div','h-sub','Showing the first '+R+' rows and '+C+' columns. Open Books in the main app for the rest.'));
+  return wrap;
 }
 function goChangePassword(){
   closeSettings();parkOnExit();
@@ -4645,6 +5022,9 @@ async function boot(){
   addEventListener('storage',e=>{if(e.key==='mdm_session_event'&&e.newValue&&e.newValue.startsWith('logout:')){parkOnExit();try{sessionStorage.removeItem(SESSION_KEY);}catch{}toApp();}});
   $('b-app').onclick=()=>exitGuard(toApp);$('b-out').onclick=()=>exitGuard(logout);$('b-recv').onclick=openReceive;if(canReceive())$('b-recv').hidden=false;   // the two exits the cashier chooses; idle logout calls logout() directly
   $('b-mine').hidden=false;$('b-mine').onclick=openMine;   // My sales: every role sees its own sales today (mineToday filters on USER.username)
+  // v0.3.205: Profile is a page of the main app (the till never writes or syncs DATA), so it hands over to it and comes back. Same leave-the-till rule as Main app (manager PIN when the shift needs it).
+  $('b-prof').hidden=false;$('b-prof').onclick=()=>exitGuard(()=>goMain('profile'));
+  if(_roleKey(USER.role)!=='staff'){$('b-docs').hidden=false;$('b-docs').onclick=openDocs;paintDocsBadge();}   // v0.3.206: Documents = a read-only reader inside the till (a Staff login cannot use Books)
   if(isCashier())$('b-app').hidden=true;   // no main app behind a cashier login
   await loadSold();                                    // stock = received - issued - sold: the ledger must be read BEFORE the catalog is built
   await loadShift();

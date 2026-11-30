@@ -25,7 +25,22 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.204 (2026-11-30) — Books step 9: live data and merge fields, a new Insert button in the Word editor (index.html, sw.js)
+// Current version: v0.3.206 (2026-11-30) — Till: read-only Documents screen (pos.html, index.html, sw.js)
+//   - WHY: reading a document sent to a cashier meant leaving the till for Books. A cashier has no main app, so the till now shows documents itself.
+//   - WHAT: the Books button of v0.3.205 is now Documents (Admin, Manager, Cashier; "N new" for copies sent to this login and not opened). It opens a read-only list of this login's own documents and the copies sent to it, as on this phone, and a reader:
+//     Word documents (cleaned with the same allow-list as Books, links shown as plain text) and sheets (formulas worked out by a small safe evaluator, no eval: + - * / ^ %, comparisons, SUM AVERAGE MIN MAX COUNT COUNTA ROUND ABS IF; checked against the Books engine, see NOT CHECKED).
+//     "Open Books in main app" (making, editing, sending) is a button in the list and the reader. Profile still opens in the main app. NEW is kept on this phone only (mdm_tillseen_*); the till still writes nothing to DATA.
+//   - NOT CHECKED: opened on a phone or the Android 6 terminal; the reader screen was not looked at. The evaluator matched the Books engine on 15 sample formulas; it differs on purpose for % (works here), division by zero (#DIV/0!), a cell that refers to itself (#CIRC) and an unknown function (the formula text).
+//   - Ships on top of v0.3.205 (pos.html + index.html + sw.js).
+//
+// Previous version: v0.3.205 (2026-11-30) — Till: Profile and Books buttons, a Back to till button on the main-app side (pos.html, index.html, sw.js)
+//   - WHY: the till had no way to a login's staff profile, to Books, or to a document sent to it (a cashier's till has no Main app button at all).
+//   - WHAT: pos.html header gets Profile (every role) and Books (Admin, Manager, Cashier; shows "N new" for documents sent to this login and not opened, counted from this phone's copy of the data).
+//     Both leave the till the way Main app does (exitGuard, manager PIN when the shift needs it) and set mdm_till_go. index.html (_tillHandoffOnce > _tillGoStart) opens the Books tab or the login's own staff profile and keeps a Back to till button on screen.
+//   - NOT CHECKED: opened on a phone or the Android 6 terminal. The "N new" count only moves when the main app last synced (the till does not download documents); Books syncs when it opens.
+//   - Ships on top of v0.3.204 (pos.html + index.html + sw.js).
+//
+// Previous version: v0.3.204 (2026-11-30) — Books step 9: live data and merge fields, a new Insert button in the Word editor (index.html, sw.js)
 //   - WHY: a document could only hold what was typed. The company name, a customer's details, the stock, the sales and the staff all had to be retyped, and the step 8 templates left their customer box empty on purpose
 //     ("merge fields are step 9").
 //   - WHAT: a new button ⊕ INSERT in the Word toolbar (aria-label "Insert from the app") opens a menu; what is chosen goes in at the cursor.
@@ -3388,7 +3403,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.204';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.206';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
