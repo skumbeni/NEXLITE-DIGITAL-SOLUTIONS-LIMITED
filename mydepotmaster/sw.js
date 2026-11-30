@@ -25,7 +25,18 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.200 (2026-11-30) — The phone's Back button, rebuilt: it closes one thing at a time and the app can really be left (index.html, pos.html, sw.js)
+// Current version: v0.3.201 (2026-11-30) — Depot Assistant can now answer "Role History shows more than stock received" (index.html, sw.js)
+//   - WHY: asked why Role History showed 26,011 when maize received was 25,544, the Assistant said the staff logs were not in the data. "role" and "history" were not staff keywords,
+//     and the stock keywords receiv / issu / commodit / financ never matched received / issued / commodity / finance (a word boundary after a stem), so only the stock topic was sent.
+//   - WHAT: role, roles, work log(s), logged, tagged, stacker, stacking and crew now pull in the staff topic; the stock stems match whole words. A question that says it does not match,
+//     has a gap, or asks for the extra / additional / missing entries now gets both staff and stock. For an Admin the staff topic also carries roleWorkTotals (Role History's sums per role
+//     and task, split by stock tag, with late / pooled gap-fix logs, and the pending, rejected and open logs it leaves out) and stockVsLogged (the Stock check: stock bags against bags
+//     logged, per task and item, and the months with a gap). The system prompt tells the Assistant how to use them.
+//   - ALSO: commodityTotals now counts approved records only and includes legacy maize records, as the Maize and Stock screens do.
+//   - NOT CHANGED: what any role can see (Manager and Staff logins get no new data), Role History, the Stock check, sync, pos.html and every other file.
+//   - Ships on top of v0.3.200 (index.html + sw.js).
+//
+// Previous version: v0.3.200 (2026-11-30) — The phone's Back button, rebuilt: it closes one thing at a time and the app can really be left (index.html, pos.html, sw.js)
 //   - WHY: Back was unreliable. The first press did nothing (the hidden book editor was taken for an open one); every screen and pop-up added a history entry, so the list grew without limit and
 //     "Press back again to exit" never left the app; the book editor was checked before the pop-ups drawn over it; a locked page (Company Setup) could be closed with Back; any tab other than
 //     the Dashboard went straight to the Log out question; and the till (pos.html) had no Back handling at all, so Back dropped out of it mid-sale and around the manager-PIN rule.
@@ -3313,7 +3324,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.200';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.201';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

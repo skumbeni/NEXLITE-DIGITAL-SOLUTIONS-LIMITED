@@ -7009,7 +7009,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.200';
+const SW_VERSION  = 'v0.3.201';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -34422,14 +34422,15 @@ function _computeStaffTotals(logs, staffSafe){
 // (already date-filtered) commodityReceived/commodityIssued slices. Same
 // purpose as _computeStaffTotals: a real pre-summed number for "which
 // commodity sold the most" / "compare maize to X" type questions.
-function _computeCommodityTotals(receivedObj, issuedObj, commodities){
+function _computeCommodityTotals(receivedObj, issuedObj, commodities, legacyMaizeRec, legacyMaizeIss){
   const nameById = {};
   (commodities||[]).forEach(c=>{ nameById[String(c.id)] = c.name || ('Commodity #'+c.id); });
   const ids = new Set([...Object.keys(receivedObj||{}), ...Object.keys(issuedObj||{})]);
   const out = [];
   ids.forEach(cid=>{
-    const rec = (receivedObj||{})[cid]||[];
-    const iss = (issuedObj||{})[cid]||[];
+    // v0.3.201: approved records only, plus any legacy maize records, exactly as the Maize / Stock screens count them
+    const rec = approvedArr([...((receivedObj||{})[cid]||[]), ...(cid==='maize' ? (legacyMaizeRec||[]) : [])]);
+    const iss = approvedArr([...((issuedObj||{})[cid]||[]), ...(cid==='maize' ? (legacyMaizeIss||[]) : [])]);
     const received = rec.reduce((a,r)=>a+Number(r.received||0),0);
     const issued = iss.reduce((a,r)=>a+Number(r.issued||0),0);
     const revenue = iss.reduce((a,r)=>a+Number(r.issued||0)*Number(r.salePrice||0),0);
@@ -34453,9 +34454,56 @@ function _copilotLoans(staffId){
   });
 }
 const _copilotRep=r=>({loanId:r.loanId,staffId:r.staffId,date:r.date,amount:r.amount,source:r.source,runNumber:r.runNumber||null});
+// v0.3.201: Work-log totals the way Role History counts them (approved, finished work only), plus what it leaves out, so
+// "why does Role History show X when stock received is Y" is answered from real sums. Built from every staff log in the window
+// (not the 1000-row capped copy sent as raw rows), so the totals match the screen. Admin only, like Role History itself.
+function _computeRoleWorkTotals(cutoff){
+  const r2=n=>+Number(n).toFixed(2), out={};
+  const add=(o,q)=>{o.entries++;o.qty=r2(o.qty+q);};
+  (DATA.staffLogs||[]).forEach(l=>{
+    if(!l||(l.entryType&&l.entryType!=='work'))return;
+    if(cutoff&&l.date&&l.date<cutoff)return;
+    const role=l.role||'(no role)',task=l.task||'(no task)',key=role+'|'+task;
+    const o=out[key]||(out[key]={role,task,unit:((typeof taskObjFor==='function'&&taskObjFor(role,task))||{}).rateUnit||'bag',
+      counted:{entries:0,qty:0},countedByStockTag:{},gapFixLogsInCounted:{entries:0,qty:0},
+      notCounted:{pending:{entries:0,qty:0},rejected:{entries:0,qty:0},stillOpenShift:{entries:0,qty:0}}});
+    const q=Number(l.qty!=null?l.qty:l.bags||0);
+    if(!isApproved(l)){ add(isRejected(l)?o.notCounted.rejected:o.notCounted.pending,q); return; }
+    if(l.status==='open'){ add(o.notCounted.stillOpenShift,q); return; }
+    add(o.counted,q);
+    const tag=l.stockRef?stockTargetLabel(l.stockRef):'Not tagged';
+    o.countedByStockTag[tag]=r2((o.countedByStockTag[tag]||0)+q);
+    if(l.gapAction) add(o.gapFixLogsInCounted,q);
+  });
+  const rows=Object.values(out).sort((a,b)=>a.role.localeCompare(b.role)||a.task.localeCompare(b.task)).slice(0,80);
+  const byUnit={};
+  rows.forEach(x=>{byUnit[x.unit]=r2((byUnit[x.unit]||0)+x.counted.qty);});
+  return {
+    note:'counted = what Role History adds up (approved, finished work logs). notCounted entries are real logs that Role History leaves out. gapFixLogsInCounted are late/pooled logs added from the Stock check; they ARE counted.',
+    countedTotalByUnit:byUnit,
+    byRoleAndTask:rows
+  };
+}
+// v0.3.201: the Payroll Prep "Stock check" (stock bags vs bags logged on the task), summed per task and item, plus the months that don't match.
+function _copilotStockVsLogged(cutoff){
+  try{
+    const r2=n=>+Number(n).toFixed(2), res=_stockCheck(cutoff||'1970-01-01',today());
+    const items={},gaps=[];
+    (res.groups||[]).forEach(g=>g.months.forEach(m=>m.rows.forEach(r=>{
+      const k=g.name+'|'+g.dir+'|'+(r.untagged?'__untagged__':r.key);
+      const o=items[k]||(items[k]={task:g.name,direction:g.dir,item:r.untagged?'Not tagged to any stock':r.label,stock:r.untagged?null:0,logged:0});
+      if(!r.untagged)o.stock=r2(o.stock+r.stock);
+      o.logged=r2(o.logged+r.logged);
+      if(!r.untagged&&Math.abs(r.gap)>=0.5)gaps.push({task:g.name,direction:g.dir,month:m.m,item:r.label,stock:r.stock,logged:r.logged,gap:r.gap});
+    })));
+    const byItem=Object.values(items).map(o=>({...o,gap:o.stock===null?null:r2(o.stock-o.logged)}));
+    gaps.sort((a,b)=>b.month.localeCompare(a.month));
+    return {note:'gap = stock bags minus bags logged on the task. Positive: stock with no work logged. Negative: more bags logged than the stock supports.',byTaskAndItem:byItem.slice(0,60),monthsWithGap:gaps.slice(0,36)};
+  }catch(e){ return {error:'stock check unavailable'}; }
+}
 const COPILOT_TOPICS = {
   staff: {
-    keywords: /\b(staff|employee|worker|salary|wage|wages|pay|paid|earning|earn|clock|attendance|leave|warning|warn|contract|hours|shift|stitch|stitching|loader|loading|task|tasks|loan|loans|advance|advances|instalment|instalments|installment|installments|owe|owes|owed|borrow|borrowed|repay|repaid|repayment)\b/,
+    keywords: /\b(staff|employee|worker|salary|wage|wages|pay|paid|earning|earn|clock|attendance|leave|warning|warn|contract|hours|shift|stitch|stitching|loader|loading|stacker|stacking|task|tasks|role|roles|work ?logs?|logged|tagged|crew|loan|loans|advance|advances|instalment|instalments|installment|installments|owe|owes|owed|borrow|borrowed|repay|repaid|repayment)\b/,
     build: (ctx) => ({
       staff: ctx.staffSafe,
       staffRoles: DATA.staffRoles||[],
@@ -34473,11 +34521,13 @@ const COPILOT_TOPICS = {
       attendance: ctx.cap(DATA.attendance||DATA.clockLogs),
       deductionReasons: DATA.deductionReasons||[],
       // Advances & loans are an Admin-only screen in the app, so only an Admin account is given them here
-      ...(isAdmin()?{staffLoans:_copilotLoans(),loanRepayments:ctx.cap(DATA.loanRepayments).map(_copilotRep)}:{})
+      ...(isAdmin()?{staffLoans:_copilotLoans(),loanRepayments:ctx.cap(DATA.loanRepayments).map(_copilotRep)}:{}),
+      // v0.3.201: Role History is Admin-only, so its sums and the stock check are too
+      ...(isAdmin()?{roleWorkTotals:_computeRoleWorkTotals(ctx.cutoff),stockVsLogged:_copilotStockVsLogged(ctx.cutoff)}:{})
     })
   },
   stock: {
-    keywords: /\b(stock|maize|commodit|inventory|bag|bags|receiv|issu|sold|sale|sales|price|reorder)\b/,
+    keywords: /\b(stock|maize|commodit\w*|inventory|bag|bags|receiv\w*|issu\w*|batch\w*|sold|sale|sales|price|reorder)\b/,
     build: (ctx) => ({
       lowStockItems: ctx.lowStock,
       commodities: DATA.commodities||[],
@@ -34487,7 +34537,7 @@ const COPILOT_TOPICS = {
       // over the same range as the raw records above — same reasoning as
       // staffTotals: comparisons across commodities should read off a real
       // sum, not one assembled turn-by-turn from raw batch records.
-      commodityTotals: _computeCommodityTotals(ctx.capObj(DATA.commodityReceived||{}), ctx.capObj(DATA.commodityIssued||{}), DATA.commodities||[]),
+      commodityTotals: _computeCommodityTotals(ctx.capObj(DATA.commodityReceived||{}), ctx.capObj(DATA.commodityIssued||{}), DATA.commodities||[], ctx.cap(DATA.maizeReceived), ctx.cap(DATA.maizeIssued)),
       commodityStockCounts: DATA.commodityStockCounts||{},
       maizeReceived: ctx.cap(DATA.maizeReceived),
       maizeIssued: ctx.cap(DATA.maizeIssued),
@@ -34504,7 +34554,7 @@ const COPILOT_TOPICS = {
     build: (ctx) => ({ transportLog: ctx.cap(DATA.transportLog) })
   },
   finance: {
-    keywords: /\b(cash|close[- ]?out|closeout|budget|expense|revenue|profit|financ)\b/,
+    keywords: /\b(cash|close[- ]?out|closeout|budget|expense|revenue|profit|financ\w*)\b/,
     build: (ctx) => ({ dailyCloseOuts: ctx.cap(DATA.dailyCloseOuts), budgets: DATA.budgets||{} })
   },
   books: {
@@ -34535,11 +34585,16 @@ const COPILOT_TOPICS = {
 // so a comparison is never silently missing one side's numbers.
 const COMPARISON_SIGNAL = /\bcompar(e|ing|ison)\b|\bvs\.?\b|\bversus\b|\bdifference between\b|\bwhich (staff|commodity|item|month|week)\b|\b(best|worst|top|highest|lowest|most|least)\b|\bbetter than\b|\bworse than\b|\brank(ed|ing)?\b/;
 
+// v0.3.201: "X doesn't match Y" / "where are the extra entries" questions compare two screens, so both staff and stock are sent.
+const TIEOUT_SIGNAL = /\breconcil\w*|\bmismatch\w*|\bdiscrepan\w*|\b(doesn.?t|don.?t|not) (match|add up|tally|agree)|\bout of sync\b|\bgap\b|\b(additional|extra|missing) entr/;
 function _inferTopics(question){
   if(!question) return null;
   const q = question.toLowerCase();
   if(COMPARISON_SIGNAL.test(q)) return null; // comparison question — send everything, don't gate by topic
   const matched = Object.keys(COPILOT_TOPICS).filter(k => COPILOT_TOPICS[k].keywords.test(q));
+  if(matched.length && TIEOUT_SIGNAL.test(q) && (matched.includes('staff') || matched.includes('stock'))){
+    ['staff','stock'].forEach(k=>{ if(!matched.includes(k)) matched.push(k); });
+  }
   return matched.length ? matched : null;
 }
 
@@ -34630,7 +34685,7 @@ function buildCopilotContext(daysBack, full, fromDate, question){
   // Admin/Manager, who already see all of this in the manual UI.
   const staffSafe = (DATA.staff||[]).map(({password, ...rest})=>rest);
 
-  const helpers = { cap, capObj, lowStock, staffSafe };
+  const helpers = { cap, capObj, lowStock, staffSafe, cutoff };
   let topicData = {};
   if(topics === null){
     // No keyword matched (or none was given, e.g. reconciliation) — include
@@ -34823,7 +34878,12 @@ function _copilotSystemPrompt(mode){
     'stock, transport, finance, books, contacts, audit) were sent for this '+
     'question, or "all" if everything was sent. If a follow-up needs a topic '+
     'not in dataScope, say so plainly and ask the user to ask about that '+
-    'topic directly, rather than guessing.\n\n'+
+    'topic directly, rather than guessing. When "roleWorkTotals" and "stockVsLogged" are present, use them to explain why a Role History or '+
+    'work-log total differs from a stock total: roleWorkTotals gives, per role and task, the counted entries and quantity (split by stock tag, '+
+    'with late/pooled gap-fix logs shown) and the logs NOT counted (pending, rejected, still-open shifts); stockVsLogged gives stock bags against '+
+    'logged bags per task and item, and the months that do not match. Name the exact numbers behind the difference (untagged logs, logs tagged to '+
+    'another item, gap-fix logs, the same bags logged under more than one task or role, different date ranges) and never say the data is missing '+
+    'when these are present.\n\n'+
     'For any question comparing two or more things — staff members, '+
     'commodities, time periods, roles, etc. — first look for a pre-summed '+
     '"staffTotals" or "commodityTotals" array in the data: each entry is '+
