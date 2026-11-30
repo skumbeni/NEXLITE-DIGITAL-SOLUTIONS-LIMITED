@@ -967,6 +967,12 @@ body.light .clockout-btn{border-color:var(--amber);color:var(--amber);}
 .sfx .sp-rbh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:2px;}
 .sfx .sp-rbs{font-size:var(--db-cap);color:var(--muted);}
 .sfx .sp-more{width:100%;margin:8px 0 4px;}
+/* v0.3.208: Sales in the staff profile (rows reuse .sp-row / .sp-rt / .sp-r1 / .sp-r2 / .sp-r3) */
+.sfx .sp-sa{flex:none;font-size:var(--db-body);font-weight:700;color:var(--white);white-space:nowrap;}
+.sfx .sp-r2.sp-it{color:var(--white);}
+.sfx .sp-mr{margin-top:2px;}
+.sfx .sp-mr summary{cursor:pointer;color:var(--muted);font-size:var(--db-cap);padding:2px 0;}
+.sfx .sp-mr[open] summary{margin-bottom:2px;}
 .sfx .sp-pin{display:flex;align-items:flex-start;gap:10px;margin:14px 0 0;padding:2px;font-size:var(--db-cap);line-height:1.4;color:var(--muted);}
 .sfx .sp-pin input{flex:none;width:20px;height:20px;margin:1px 0 0;}
 .sfx .sp-pin label{cursor:pointer;}
@@ -7009,7 +7015,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.207';
+const SW_VERSION  = 'v0.3.208';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -10009,7 +10015,8 @@ function _tillGoStart(g){
   }
   const sid=USER.linkedStaffId, s=(sid!=null&&sid!=='') ? (DATA.staff||[]).find(x=>String(x.id)===String(sid)) : null;
   if(!s){ alert('This login is not linked to a staff profile yet. Ask your Admin to link it.'); return; }
-  openStaffDetail(s.id);
+  // v0.3.208: the profile lists this person's sales, so read the sales on this phone first (a sale made a moment ago is then in the list); a failed read still opens the profile
+  Promise.resolve().then(()=>salesReload()).catch(()=>{}).then(()=>openStaffDetail(s.id));
 }
 function _tillHandoffOnce(){
   if(window._tillCpDone||!USER) return;
@@ -20106,6 +20113,63 @@ function _spFold(st,fid,title,body,def,o){
   const open=st?(st.open||[]).includes(fid):!!def;
   return `<details class="mfold" id="${fid}"${open?' open':''}><summary${o.sid?` id="${o.sid}"`:''}>${title}</summary>${o.raw?body:`<div class="sfx-fb">${body}</div>`}</details>`;
 }
+// ── SALES IN THE STAFF PROFILE (v0.3.208) ───────────────────────────────────────────────────────────────────────
+// What a person sold at the till, with the NAMES of the items, newest first. Read-only: nothing is written, nothing is stored.
+// WHICH SALES: those stamped with this profile (cashierStaffId, login-link step 7) PLUS those rung up under the login that is linked to the profile now (sale.cashier is the login name;
+//   a sale from before step 7 has no profile id, and a day older than the ledger's hot days is a digest that knows only the cashier's login name). Read from _SALE_LIST, so the last
+//   hot days come as real sales and older days as ONE row for the day (still naming that day's items), exactly as in Sales History. The plan's history limit applies (_historyClamp).
+// WHO SEES IT: Admin and Manager on any profile; a Staff or Cashier login on its own profile only. A person with no sales gets the section only on their own profile.
+// Voids and refunds are not taken off: "Total sold" is what was rung up, as in the till's My sales.
+const SP_SALES_FIRST=5, SP_SALES_STEP=20, SP_ITEMS_SHOWN=4;
+var _spSalesCur=null;   // {id, rows, shown}: the list the open profile shows, for its Show more button
+function _spSalesCanSee(s){
+  if(!USER||!s) return false;
+  if(isStaffRole()||isCashierRole()) return String(s.id)===String(USER.linkedStaffId||'');
+  return true;
+}
+function _spSalesOf(s){
+  const sid=String(s.id),lu=staffLoginOf(s.id),un=lu?String(lu.username||'').toLowerCase():'';
+  const mine=(_SALE_LIST||[]).filter(x=>x&&(String(x.cashierStaffId||'')===sid||(un&&String(x.cashier||'').toLowerCase()===un)));
+  return _historyClamp(mine,'date').sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0)||String(b.id).localeCompare(String(a.id)));
+}
+function _spSaleRow(x){
+  const lines=Array.isArray(x.lines)?x.lines:[],names=lines.map(l=>_slipLbl(l.qty,l.unit,l.name));   // _slipLbl escapes the name
+  const cut=names.length>SP_ITEMS_SHOWN+1?SP_ITEMS_SHOWN:names.length,first=names.slice(0,cut),rest=names.slice(cut);
+  const items=names.length?`<div class="sp-r2 sp-it">${first.join(', ')}${rest.length?`<details class="sp-mr"><summary>+${rest.length} more</summary>${rest.join(', ')}</details>`:''}</div>`:'';
+  let sub;
+  if(x._digest){const n=Math.floor(Number(x.n))||1;sub=`Day total \u00B7 ${n} sale${n===1?'':'s'}`;}
+  else{
+    const st=x.creditStatus==='credit'?'On credit':(x.creditStatus==='partial'?'Part paid':'Paid');
+    sub=[st,lines.length+(lines.length===1?' item':' items'),x.customerName?esc(x.customerName):''].filter(Boolean).join(' \u00B7 ');
+  }
+  const when=x._digest?'All day':esc(x.time||'')+(x.receiptNo?' \u00B7 '+esc(x.receiptNo):'');
+  return `<div class="sp-row"><div class="sp-rt"><div class="sp-r1"><b>${fmtDate(x.date)}</b> <span>${when}</span></div>${items}<div class="sp-r3">${sub}</div></div><div class="sp-sa">${zm(x.total)}</div></div>`;
+}
+function _spSalesFold(st,s){
+  _spSalesCur=null;
+  if(!_spSalesCanSee(s)) return '';
+  const own=!!USER&&String(s.id)===String(USER.linkedStaffId||''),rows=_spSalesOf(s);
+  if(!rows.length&&!own) return '';
+  const sum=a=>({n:Sales.saleCount(a),c:a.reduce((t,x)=>t+Math.round((Number(x.total)||0)*100),0)});
+  const td=today(),dy=sum(rows.filter(x=>x.date===td)),all=sum(rows);
+  const line=(l,o)=>`<div class="sp-kv"><span>${l}</span><span>${o.n} sale${o.n===1?'':'s'} \u00B7 ${zm(o.c/100)}</span></div>`;
+  const first=rows.slice(0,SP_SALES_FIRST);
+  _spSalesCur={id:String(s.id),rows,shown:first.length};
+  const body=rows.length
+    ?line('Today',dy)+line('All sales',all)
+      +`<div id="sp-sales-list">${first.map(_spSaleRow).join('')}</div>`
+      +(rows.length>first.length?`<button type="button" id="sp-sales-more" class="btn bo bsm sp-more" onclick="spSalesMore('${s.id}')">\u25BE Show more</button>`:'')
+    :`<div class="sp-r2">No sales yet. Sales you ring up at the till appear here, with the items sold.</div>`;
+  return _spFold(st,'sp-f-sales','Sales',body,true);
+}
+function spSalesMore(id){
+  const c=_spSalesCur,box=document.getElementById('sp-sales-list'),btn=document.getElementById('sp-sales-more');
+  if(!c||String(c.id)!==String(id)||!box) return;
+  const next=c.rows.slice(c.shown,c.shown+SP_SALES_STEP);
+  box.insertAdjacentHTML('beforeend',next.map(_spSaleRow).join(''));
+  c.shown+=next.length;
+  if(btn&&c.shown>=c.rows.length) btn.remove();
+}
 function openStaffDetail(id,st){
   const s=DATA.staff.find(x=>String(x.id)===String(id));
   if(!s)return;
@@ -20174,6 +20238,7 @@ function openStaffDetail(id,st){
     </div>`;
   const sess=sLogs.length&&!_np?_spFold(st,'sp-f-sess','Recent sessions',`<div id="staff-sess-recent">${_staffSessionsHtml(sLogs.slice(0,5),_payMap,multi)}</div><div id="staff-sess-full" style="display:none"></div>${sLogs.length>5?`<button type="button" id="staff-sess-btn" class="btn bo bsm sp-more" data-n="${sLogs.length}" onclick="toggleStaffAllSessions('${s.id}')">\u25BE View all ${sLogs.length} sessions</button>`:''}`,true,{sid:'staff-sess-title'}):'';
   const more=_spFold(st,'sp-f-more','More figures',dl([['Total qty',_stfQtyHtml(_bal)],['Gross earned',zm(gross)],['Deductions',zm(ded)]]),false,{raw:1});
+  const salesF=_spSalesFold(st,s);   // v0.3.208: what this person sold, with the item names ('' when this viewer may not see it)
   const actBtn=ad?`<button type="button" class="btn bg" id="sp-act-btn" aria-haspopup="dialog" aria-expanded="false" onclick="openStaffActions('${s.id}')">Actions</button>`:'';
   openModal(`<div class="sfx sp" role="dialog" aria-modal="true" aria-labelledby="sp-name">
     <div class="sfx-h sfx-hp">
@@ -20188,6 +20253,7 @@ function openStaffDetail(id,st){
     ${note}
     ${fig}
     ${sess}
+    ${salesF}
     ${workBody&&!_np?_spFold(st,'sp-f-work',multi?'Work by role':'Work by task',workBody,false):''}
     ${_np?'':more}
     ${histRows?_spFold(st,'sp-f-hist','Status history',histRows,false):''}

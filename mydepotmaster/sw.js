@@ -25,7 +25,24 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.207 (2026-12-01) — Till: My sales covers any span of days; the shift upload message says which records are refused (pos.html, sales.js, shifts.js, index.html, sw.js)
+// Current version: v0.3.208 (2026-12-01) — Sales name their items in My sales, and the staff profile has a Sales section (pos.html, index.html, sw.js)
+//   - WHY: a sale in My sales said only "3 items": the cashier had to open a shift's X report to see WHAT was sold, and then only added up over the whole shift. The staff profile showed work and pay but nothing of what a person sells.
+//   - WHAT (My sales, pos.html): under the time, receipt number and amount of every sale, the names of the items sold, worded as the receipt words them (for example "2 pcs x Bread, 1 kg x Sugar"). Up to 5 are shown in full; a bigger sale shows the first 4 and a
+//     "+N more" button that opens the rest ("Show less" shuts them). A sale opened stays open while paging with Show more. The Paid / Part paid / On credit line, the item count and the customer stay as they were. Names are set as text, never as HTML.
+//     The two help texts that said the rows "show the number of items, not their names" now say what the rows show.
+//   - WHAT (profile, index.html): a Sales section in the staff profile pop-up (open by default, after Recent sessions): Today and All sales (count and total sold), then the 5 newest sales (date, time, receipt number, amount, item names, Paid / Part paid / On credit, customer)
+//     with Show more (20 at a time). Which sales are a person's: the ones stamped with that profile (cashierStaffId) PLUS the ones rung up under the login linked to it now (older sales carry no profile id; sale.cashier is the login name). A day older than the ledger's
+//     hot days is one row for the day ("All day"), as in Sales History, but still names the items of that day. The plan's history limit applies, as in Sales History. WHO SEES IT: Admin and Manager on any profile; a Staff or Cashier login on its own profile only
+//     (a Staff login looking at someone beneath it does not see their sales). A person with no sales sees the section only on their own profile, saying there are none yet.
+//   - WHAT (till > Profile): the main app now reads the sales on this phone before the profile opens, so a sale made a moment ago is not missing from the list (_tillGoStart).
+//   - NOT CHANGED: what a sale records, sales.js, shifts.js, returns.js, gate.js, database_rules.json (no new field). Nothing is written by either screen. Voids and refunds are not in the profile's totals ("Total sold" is what was rung up, as in My sales).
+//   - NOT CHECKED: opened on a phone or the Android 6 terminal. The staff profile pop-up as a whole and the till > Profile hand-off were NOT run in the real app (syntax-checked only): only the new Sales section and the My sales rows were run.
+//     Checked in headless Chromium, with the real code cut out of pos.html / index.html and the real sales.js, against a stand-in page: My sales rows (1, 5, 6 and 12 items, fractions, no unit, no lines, a hostile item name, open / close and staying open after a redraw, day headings);
+//     the profile's choice of sales (by profile id, by login name in any case, both counted once, neither, a day digest, newest first), Today / All sales figures, a hostile item or customer name, the +N more list, Show more paging (5, 25, 45, all),
+//     the plan history limit, open / remembered fold state, and who sees the section (Admin, Manager, Cashier and Staff on their own profile; a Staff login on someone else; a login linked to nobody; nobody with no sales).
+//   - Ships on top of v0.3.207 (pos.html + index.html + sw.js).
+//
+// Previous version: v0.3.207 (2026-12-01) — Till: My sales covers any span of days; the shift upload message says which records are refused (pos.html, sales.js, shifts.js, index.html, sw.js)
 //   - WHY (My sales): it listed today only. A cashier, who has no main app, could not look back at yesterday or last week.
 //   - WHAT (My sales): it still opens on today. Quick buttons (Today, Yesterday, 7 days, 30 days, This month, All) and From / To dates pick any span. The totals cover the whole span (sales, total sold, collected by method, still owed, voids and refunds);
 //     the list is newest first with a heading per day (count and total), 100 rows at a time with Show more. The span is read from the phone's own store with the new LEDGER.each (sales.js), so every sale is listed as rung up, even on days older than the ledger's hot days
@@ -3414,7 +3431,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.207';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.208';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
