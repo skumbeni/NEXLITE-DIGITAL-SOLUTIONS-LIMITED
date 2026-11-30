@@ -25,7 +25,27 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.197 (2026-11-30) — Books step 8 follow-up: the four limits v0.3.196 listed, and the table heading colour (index.html, sw.js)
+// Current version: v0.3.199 (2026-11-30) — Pop-ups open as full pages: a top bar with a Back arrow and the title, content below (index.html, sw.js)
+//   - WHY: forms, lists and detail screens opened as small pop-ups over a dark backdrop, which are cramped on a phone and awkward to scroll.
+//   - WHAT: openModal() is the one function every pop-up goes through, so it now opens a full page: #modal-ovl gets the class "page", a top bar (#mpg-bar) shows a Back arrow (closeModal) and the title (the content's first .mtitle,
+//     hidden in the body), and the content scrolls below it; on a wide screen the content is centred in a 960 px column. The phone's Back button already closed the pop-up and still does. A locked page (uncloseable: Company Setup,
+//     Pick Multiple Items) has no Back arrow. A new page starts at the top. The Staff pop-up close button (X) is hidden on a page because the Back arrow replaces it.
+//   - STAYS A SMALL DIALOG (new openDialog(), same box as before): short confirmations, warnings and prompts (Confirm Admin Password, Log Out, Confirm Sale, Confirm Issue, Confirm Status Change and its reason, the account suspend /
+//     delete steps, Delete / Rename / Renumber document, Unlink login, sign-in role prompt, contract reason, Limit reached, Upgrade prompt, Setup Incomplete, Not Authorized, Reconnect, Verify email, Site created, Application
+//     Submitted, Received (till), Shifts still open, date-range picker, the Play contact box, the blocked-start box), the row action sheet (the ... menus) and the Depot Assistant chat.
+//   - SWITCH: var _MODAL_AS_PAGE = true in index.html. Set it to false and every pop-up looks as it did in v0.3.198.
+//   - NOT CHANGED: what any form saves, checks or asks; closeModal(); the Back-button handling; the scanner cameras and the book editor (already full screen); the landing page.
+//   - Ships on top of v0.3.198 (index.html + sw.js).
+//
+// Previous version: v0.3.198 (2026-11-30) — Install app button on the landing page, for phone and PC (index.html, sw.js)
+//   - WHY: the only way to install the app was Settings > Install on This Phone, which needs a sign-in first and is phone-worded. A visitor on the landing page had no way to put it on a phone or PC.
+//   - WHAT: an "Install app" button in the hero (full width on a phone), in the top bar (PC width only) and in a new section "Install it like an app" with steps for phone (Android Chrome, iPhone Safari) and PC (Chrome / Edge, Safari on a Mac).
+//     Where the browser allows it the button opens the browser's own install box (the beforeinstallprompt event, now also caught early in the head so it is not missed). Where it does not (iPhone Safari, Safari on a Mac,
+//     Firefox, or after the box was dismissed) it opens a small box with the steps for that browser. Hidden once the app is installed (standalone), inside the Play / Median app, and in Play mode.
+//   - NOT CHANGED: Settings > Install App (same code, now also refreshes the landing buttons), manifest.json, the icons, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, any record or field.
+//   - Ships on top of v0.3.197 (index.html + sw.js).
+//
+// Previous version: v0.3.197 (2026-11-30) — Books step 8 follow-up: the four limits v0.3.196 listed, and the table heading colour (index.html, sw.js)
 //   - 1. TWO PHONES, SAME NUMBER (offline). Cannot be prevented (two phones that cannot see each other), so it is found and made one tap to put right. After a sync, a numbered document whose number is also on an EARLIER
 //     live document (created first; same moment: the smaller id) is marked DUPLICATE NO. in the list (words, not only colour) with a line above the list (singular / plural), and its row menu has NEW NUMBER: a box names the old and
 //     the new number and reminds that a customer may already hold the old one; Change takes the next free number and swaps the old one in the name, the text and the plain text; it sets updatedAt / updatedBy and writes an audit line
@@ -3278,7 +3298,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.197';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.199';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
