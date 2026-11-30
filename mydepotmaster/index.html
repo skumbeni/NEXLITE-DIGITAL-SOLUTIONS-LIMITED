@@ -7009,7 +7009,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.199';
+const SW_VERSION  = 'v0.3.200';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -9935,7 +9935,7 @@ function openTill(){
   if(!USER)return;
   if(isReadOnly()){alert('The Till is unavailable while this account is read-only.');return;}
   try{sessionStorage.setItem(_POS_SESSION_KEY,_posSessionJson());}catch{}
-  location.href='pos.html';
+  _bkGo('pos.html');
 }
 function _posReturnUser(){
   try{const p=JSON.parse(sessionStorage.getItem(_POS_SESSION_KEY)||'null');
@@ -9960,7 +9960,7 @@ function cashierOpenTill(){
   if(why){ alert(why); return; }
   try{sessionStorage.setItem(_POS_SESSION_KEY,_posSessionJson());}catch{}
   try{sessionStorage.setItem(_CASHIER_LAUNCH_KEY,String(Date.now()));}catch{}
-  location.replace('pos.html');            // replace, not assign: the Back button must not return to this page and bounce forward again
+  _bkGo('pos.html');                       // replaces this page (never leaves it behind): the Back button must not return to it and bounce forward again
 }
 // Runs once per page load, from render(). Waits (up to 6 s) for this sign-in's licence check, so the decision uses the live status,
 // then opens the till. If the till came back here less than 15 s ago (it refused to open) it does not bounce again: the card stays.
@@ -9985,7 +9985,7 @@ function _cashierAutoTill(){
 // new one, the password is saved exactly as changePw() saves it (mdm2 hash, authMigrated:false), the sync is run, and the person goes back to the till.
 function _tillBack(){
   try{sessionStorage.setItem(_POS_SESSION_KEY,_posSessionJson());}catch{}
-  location.replace('pos.html');
+  _bkGo('pos.html');
 }
 function _tillHandoffOnce(){
   if(window._tillCpDone||!USER) return;
@@ -25924,7 +25924,7 @@ function _renderSettingsCategoryPage(role, catId){
   const full = role==='admin' ? _renderAdminSettings() : _renderStaffSettings();
   const body = _filterSettingsHtmlByCategory(full, cat);
   return `
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer;user-select:none" onclick="history.back()">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer;user-select:none" onclick="backToSettingsMenu()">
       <span style="font-size:22px">←</span>
       <span style="font-family:var(--fh);font-weight:700;font-size:20px">${cat.icon} ${cat.label}</span>
     </div>
@@ -28827,175 +28827,119 @@ function attachTabListeners(){
   });
 }
 
-// ── ANDROID/BROWSER BACK BUTTON HANDLER ─────────────────────────────────────
-// Intercepts popstate so the back button navigates within the app instead of
-// closing it. On landing (the root screen) a double-tap-to-exit guard fires:
-// first back shows a toast; second back within 2 s exits.
-//
-// Navigation stack: book-editor(5) → modal(4) → main(3) → login(2) → landing(1)
-// Level 0 is the seed entry — we always re-push level 1 when on landing so
-// popping never reaches the browser's own history.
+// ── ANDROID/BROWSER BACK BUTTON HANDLER (v0.3.200) ───────────────────────────
+// One "guard" history entry sits above the page's own entry:  [ base | guard ].
+// The phone's Back pops the guard (popstate); the guard is pushed straight back and the press is answered by
+// closing exactly ONE thing, top-most first (the same order as the z-index stack):
+//   install help / signup notice > User Guide (tip, then contents, then closed) > first-run checklist >
+//   pop-up page, dialog or action sheet (a locked page ignores Back) > global search > menu > book editor >
+//   Settings sub-page > any other tab goes to the Dashboard > login / recovery / signup / pricing go to the landing page.
+// Nothing is pushed per screen or pop-up. (The old way grew the history without limit, so "press back again to exit"
+// could never leave the app, and the first press was swallowed because the hidden book editor looked open.)
+// At the root (Dashboard, landing) the first press shows "Press back again to exit" and leaves the base entry exposed
+// for 2 s, so a second press leaves for real (the installed app closes) and no press is lost. After 2 s, or on the
+// next tap, the guard comes back.
+// The guard is placed on the first tap or key press, not at load: Chrome skips history entries that a page adds
+// before any user interaction.
+// Leaving for another page of the app (the till) goes through _bkGo(): it pops the guard first, so the history stays
+// one entry deep and leaving the app from the next page still works.
+// _BACK_ASKS_LOGOUT: set to true and Back on the Dashboard opens the Log out question (the behaviour before v0.3.200).
+var _BACK_ASKS_LOGOUT = false;
+var _bk = { seeded: false, exitOpen: false, exitTimer: null, leave: null };
 
-function _pushNav(level, label) {
-  history.pushState({ mdm: level, label }, '', location.href);
+// Kept so older call sites keep working; nothing is pushed per screen any more.
+function _pushNav() {}
+function _currentNavLevel() { return 0; }
+
+function _bkVis(el) {
+  try { return !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0; }
+  catch (e) { return false; }
+}
+function _bkPushGuard() {
+  try { history.pushState({ mdmGuard: 1 }, '', location.href); } catch (e) {}
+}
+function _bkSeed() {
+  if (_bk.seeded) return;
+  _bk.seeded = true;
+  ['pointerup', 'click', 'keydown'].forEach(function (t) { removeEventListener(t, _bkSeed, true); });
+  try {
+    var s = history.state;
+    if (s && s.mdmGuard) return;            // a reload keeps its guard
+    history.replaceState({ mdmBase: 1 }, '', location.href);
+    history.pushState({ mdmGuard: 1 }, '', location.href);
+  } catch (e) {}
+}
+['pointerup', 'click', 'keydown'].forEach(function (t) { addEventListener(t, _bkSeed, true); });
+
+// Go to another page of the app without leaving history entries behind: pop the guard, then replace.
+function _bkGo(url) {
+  var s = history.state;
+  if (!(s && s.mdmGuard)) { location.replace(url); return; }
+  _bk.leave = function () { _bk.leave = null; location.replace(url); };
+  try { history.back(); } catch (e) { _bk.leave(); return; }
+  setTimeout(function () { if (_bk.leave) _bk.leave(); }, 400);   // safety net if no popstate arrives
 }
 
-function _currentNavLevel() {
-  return (history.state && typeof history.state.mdm === 'number') ? history.state.mdm : 0;
+// Closes the top-most thing. Returns true if the press was dealt with, false at the root (nothing left to close).
+function _bkCloseTop() {
+  var el;
+  el = document.getElementById('lp-ins-ok');
+  if (_bkVis(el)) { el.click(); return true; }                                   // landing: install help box
+  el = document.getElementById('signup-warning-overlay');
+  if (el) { el.remove(); return true; }                                          // landing: "Before you continue"
+  if (typeof ugBackPressed === 'function' && ugBackPressed()) return true;       // User Guide
+  if (_bkVis(document.getElementById('first-run-overlay'))) { dismissFirstRun(); return true; }
+  if (_bkVis(document.getElementById('modal-ovl'))) {                            // pop-up page / dialog / action sheet
+    if (_amOpen && document.querySelector('#modal-body .am-sheet')) closeActionMenu();
+    else if (!_sfxLocked) closeModal();                                          // a locked page (Company Setup...) stays
+    return true;
+  }
+  if (_bkVis(document.getElementById('gsearch-overlay'))) { closeGlobalSearch(); return true; }
+  el = document.getElementById('hdr-menu');
+  if (el && el.classList.contains('open')) { closeHdrMenu(); return true; }
+  if (_bkVis(document.getElementById('book-editor-screen'))) { closeBookEditor(); return true; }   // asks first if unsaved
+
+  if (_bkVis(document.getElementById('blocked-screen'))) return false;
+  if (_bkVis(document.getElementById('main-hdr'))) {
+    if (TAB === 'settings' && SETTINGS_VIEW !== 'menu') { backToSettingsMenu(); return true; }
+    if (TAB !== 'dashboard') { showTab('dashboard'); return true; }
+    return false;
+  }
+  if (_bkVis(document.getElementById('login-screen'))) { showLanding(); return true; }
+  if (_bkVis(document.getElementById('recovery-screen'))) { hideRecovery(); return true; }
+  if (_bkVis(document.getElementById('signup-screen'))) {
+    if (_signupStep === 2) signupGoBack(); else showLanding();
+    return true;
+  }
+  if (_bkVis(document.getElementById('pricing-screen'))) { showLanding(); return true; }
+  return false;
 }
 
-// Seed the history stack with level 0 + level 1 so there is always an entry
-// above the browser's own history that we can pop to without exiting.
-(function _seedHistory() {
-  history.replaceState({ mdm: 0, label: 'base' }, '', location.href);
-  history.pushState({ mdm: 1, label: 'landing' }, '', location.href);
-})();
-
-let _backToExitTimer = null; // double-tap-to-exit state
-
-window.addEventListener('popstate', function(e) {
-  // Always re-push at least level 1 so we never fall below our own stack
-  // (prevents the browser from popping into its own history and exiting).
-  _pushNav(1, 'landing');
-
-  // User Guide is open: Back closes its tip sheet, then returns to its contents, then closes it
-  if (typeof ugBackPressed === 'function' && ugBackPressed()) {
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Header hamburger menu is open — close it (highest priority)
-  const hdrMenu = document.getElementById('hdr-menu');
-  if (hdrMenu && hdrMenu.classList.contains('open')) {
-    closeHdrMenu();
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Global search overlay is open — close it (highest priority)
-  const gsearch = document.getElementById('gsearch-overlay');
-  if (gsearch && gsearch.style.display === 'flex') {
-    closeGlobalSearch();
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Book editor is open — close it
-  const bookEditor = document.getElementById('book-editor-screen');
-  if (bookEditor && bookEditor.style.display !== 'none') {
-    closeBookEditor();
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Modal is open — close it
-  const modal = document.getElementById('modal-ovl');
-  if (modal && modal.style.display !== 'none') {
-    closeModal();
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Signup "permanent details" disclaimer overlay is open — close it
-  const swOverlay = document.getElementById('signup-warning-overlay');
-  if (swOverlay) {
-    swOverlay.remove();
-    _pushNav(1, 'landing');
-    return;
-  }
-
-  // Settings sub-page is open — go back to the category menu instead of
-  // treating this as a plain "main UI" back press (which prompts logout).
-  if (TAB === 'settings' && SETTINGS_VIEW !== 'menu') {
-    backToSettingsMenu();
-    _pushNav(3, 'main');
-    return;
-  }
-
-  // Main UI is visible — show logout confirmation
-  const mainHdr = document.getElementById('main-hdr');
-  if (mainHdr && mainHdr.style.display !== 'none') {
-    doLogout();
-    return;
-  }
-
-  // Login screen — go back to landing
-  const loginScr = document.getElementById('login-screen');
-  if (loginScr && loginScr.style.display !== 'none') {
-    showLanding();
-    return;
-  }
-
-  // Recovery screen — go back to login
-  const recScr = document.getElementById('recovery-screen');
-  if (recScr && recScr.style.display !== 'none') {
-    hideRecovery();
-    return;
-  }
-
-  // Signup screen — go back to landing
-  const signupScr = document.getElementById('signup-screen');
-  if (signupScr && signupScr.style.display !== 'none') {
-    showLanding();
-    return;
-  }
-
-  // Landing screen — double-tap to exit guard
-  if (_backToExitTimer) {
-    // Second back within 2 s — actually exit
-    clearTimeout(_backToExitTimer);
-    _backToExitTimer = null;
-    history.go(-2); // go back past our seeded entries to truly exit
-    return;
-  }
-  _backToExitTimer = setTimeout(() => { _backToExitTimer = null; }, 2000);
-  showToast('Press back again to exit');
-});
-
-// Patch screen-transition functions to push history states
-const _origShowLanding = showLanding;
-showLanding = function() {
-  _origShowLanding.apply(this, arguments);
-  _pushNav(1, 'landing');
-};
-
-const _origShowLoginScreen = showLoginScreen;
-showLoginScreen = function() {
-  _origShowLoginScreen.apply(this, arguments);
-  _pushNav(2, 'login');
-};
-
-const _origShowMainUI = showMainUI;
-showMainUI = function() {
-  _origShowMainUI.apply(this, arguments);
-  _pushNav(3, 'main');
-};
-
-const _origOpenModal = openModal;
-openModal = function() {
-  _origOpenModal.apply(this, arguments);
-  _pushNav(4, 'modal');
-};
-
-// Book editor: patch openBookEditor to push state
-const _origOpenBookEditor = typeof openBookEditor === 'function' ? openBookEditor : null;
-if (_origOpenBookEditor) {
-  openBookEditor = function() {
-    _origOpenBookEditor.apply(this, arguments);
-    _pushNav(5, 'book-editor');
+function _bkOpenExitWindow() {
+  _bk.exitOpen = true;
+  try { showToast('Press back again to exit', 2000); } catch (e) {}
+  var rearm = function () {
+    if (!_bk.exitOpen) return;
+    _bk.exitOpen = false;
+    clearTimeout(_bk.exitTimer); _bk.exitTimer = null;
+    ['pointerup', 'click', 'keydown'].forEach(function (t) { removeEventListener(t, rearm, true); });
+    _bkPushGuard();
   };
+  _bk.exitTimer = setTimeout(rearm, 2000);
+  ['pointerup', 'click', 'keydown'].forEach(function (t) { addEventListener(t, rearm, true); });
 }
-// Also hook the New Doc button path via the book editor display directly
-const _beObserver = new MutationObserver(function(mutations) {
-  mutations.forEach(function(m) {
-    if (m.attributeName === 'style') {
-      const el = document.getElementById('book-editor-screen');
-      if (el && el.style.display !== 'none' && _currentNavLevel() < 5) {
-        _pushNav(5, 'book-editor');
-      }
-    }
-  });
+
+window.addEventListener('popstate', function (e) {
+  if (_bk.leave) { var f = _bk.leave; _bk.leave = null; f(); return; }   // _bkGo(): leaving for another page
+  var s = e.state;
+  if (!(s && s.mdmBase)) return;            // arrived on the guard (Forward) or on an entry that is not ours
+  var handled = true;
+  try { handled = _bkCloseTop(); } catch (err) { console.warn('back handler:', err); }
+  if (handled) { _bkPushGuard(); return; }
+  if (_BACK_ASKS_LOGOUT && _bkVis(document.getElementById('main-hdr'))) { _bkPushGuard(); doLogout(); return; }
+  _bkOpenExitWindow();                      // root: the guard stays off for 2 s so a second press really leaves
 });
+
 // Keep --real-vh in sync with the ACTUAL visible viewport (window.innerHeight / visualViewport),
 // which is more reliable than CSS 100dvh on some Android/Chrome builds — those can leave a large
 // blank strip at the bottom of full-height screens (e.g. the landing/pricing page) when the
@@ -29011,15 +28955,6 @@ const _beObserver = new MutationObserver(function(mutations) {
   if (window.visualViewport) window.visualViewport.addEventListener('resize', update);
 })();
 
-document.addEventListener('DOMContentLoaded', function() {
-  const be = document.getElementById('book-editor-screen');
-  if (be) _beObserver.observe(be, { attributes: true, attributeFilter: ['style'] });
-});
-// The DOM is already parsed (script runs at end of body), so observe immediately
-(function() {
-  const be = document.getElementById('book-editor-screen');
-  if (be) _beObserver.observe(be, { attributes: true, attributeFilter: ['style'] });
-})();
 // ── END BACK BUTTON HANDLER ──────────────────────────────────────────────────
 
 

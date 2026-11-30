@@ -573,7 +573,59 @@ function card(icon,title,msg,buttons){
   buttons.forEach(([label,fn,pri])=>{const b=mk('button',pri?'pri':'',label);b.onclick=fn;r.append(b);});
   c.append(r);m.append(c);
 }
-const toApp=()=>{location.href='index.html';};
+// ── PHONE BACK BUTTON (v0.3.200) ─────────────────────────────────────────────────────────────────────────────────────
+// One "guard" history entry sits above the page's own entry: [ base | guard ]. The phone's Back pops it (popstate), it is pushed
+// straight back, and the press closes ONE thing: the top-most overlay (the one added to the page last: PIN pad, camera, payment,
+// receipt, report, returns, shift sheet, My sales, held sales, discount, price level, printer, cloud, help, ask, Till settings
+// (a sub-view such as Set PIN steps back to the settings list first), Receive stock), then the cart sheet, then the search box.
+// While the till is locked Back does nothing. On the till itself the first press only says what a second press does: a
+// Cashier is told to use Log out (there is no main app behind that login); everyone else goes to the main app on the second
+// press, through exitGuard() so the manager-PIN rule for leaving the till still applies. A sign-in card (the till could not
+// open) goes straight back to the main app.
+// The guard is placed on the first tap or key press, not at load: Chrome skips history entries added before any interaction.
+// Leaving for the main app goes through _bkGo(): it pops the guard first, so no entries pile up between the two pages.
+var _bkT={seeded:false,armed:0,leave:null};
+function _bkPushGuard(){try{history.pushState({mdmGuard:1},'',location.href);}catch(e){}}
+function _bkSeed(){
+  if(_bkT.seeded)return;_bkT.seeded=true;
+  ['pointerup','click','keydown'].forEach(t=>removeEventListener(t,_bkSeed,true));
+  try{const s=history.state;if(s&&s.mdmGuard)return;history.replaceState({mdmBase:1},'',location.href);history.pushState({mdmGuard:1},'',location.href);}catch(e){}
+}
+['pointerup','click','keydown'].forEach(t=>addEventListener(t,_bkSeed,true));
+function _bkGo(url){
+  const s=history.state;
+  if(!(s&&s.mdmGuard)){location.replace(url);return;}
+  _bkT.leave=()=>{_bkT.leave=null;location.replace(url);};
+  try{history.back();}catch(e){_bkT.leave();return;}
+  setTimeout(()=>{if(_bkT.leave)_bkT.leave();},400);   // safety net if no popstate arrives
+}
+function _bkTill(){
+  if(LOCKOVL)return;                                                  // locked: only the PIN pad gets you in
+  const L=[[PINOVL,closePin],[CAMOVL,stopCam],[SCNOVL,closeScn],[PAYOVL,cancelPay],[ROVL,hideReceipt],[RPOVL,hideReport],[RTOVL,closeReturns],
+    [SHOVL,closeShiftSheet],[MOVL,closeMine],[HOVL,closeHeld],[DOVL,closeDisc],[LOVL,closeLevel],[PRNOVL,()=>{PRNOVL.remove();PRNOVL=null;}],
+    [CLOUDOVL,closeCloud],[HELPOVL,closeHelp],[ASKOVL,closeAsk],
+    [SETOVL,()=>{if(SETVIEW!=='main'){SETVIEW='main';SETSTAY=false;renderSettings();}else closeSettings();}],[RCVOVL,closeReceive]];
+  let hit=null;
+  for(const o of L){
+    if(!o[0]||!o[0].isConnected)continue;
+    if(!hit||(hit[0].compareDocumentPosition(o[0])&Node.DOCUMENT_POSITION_FOLLOWING))hit=o;   // later in the page = on top
+  }
+  if(hit){hit[1]();return;}
+  if(SELL&&SELL.classList.contains('open')){closeCart();return;}
+  if(Q&&Q.value){Q.value='';renderGrid();return;}
+  if(!USER||!SELL){toApp();return;}                                   // a sign-in card: its button says "Back to app"
+  if(isCashier()){say('Use Log out to leave the till.','warn',2500);return;}
+  if(_bkT.armed&&Date.now()-_bkT.armed<2000){_bkT.armed=0;exitGuard(toApp);return;}
+  _bkT.armed=Date.now();say('Press back again to go to the main app.','warn',2000);
+}
+addEventListener('popstate',function(e){
+  if(_bkT.leave){const f=_bkT.leave;_bkT.leave=null;f();return;}      // _bkGo(): leaving for the main app
+  const s=e.state;
+  if(!(s&&s.mdmBase))return;                                          // arrived on the guard (Forward) or on an entry that is not ours
+  _bkPushGuard();
+  try{_bkTill();}catch(err){console.warn('back handler:',err);}
+});
+const toApp=()=>_bkGo('index.html');
 const isCashier=()=>!!USER&&String(USER.role)==='cashier';   // till roadmap step 14: no main app behind this login, so hints say "ask your admin"
 async function logout(){
   parkOnExit();

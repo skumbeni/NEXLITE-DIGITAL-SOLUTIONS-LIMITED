@@ -25,7 +25,22 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.199 (2026-11-30) — Pop-ups open as full pages: a top bar with a Back arrow and the title, content below (index.html, sw.js)
+// Current version: v0.3.200 (2026-11-30) — The phone's Back button, rebuilt: it closes one thing at a time and the app can really be left (index.html, pos.html, sw.js)
+//   - WHY: Back was unreliable. The first press did nothing (the hidden book editor was taken for an open one); every screen and pop-up added a history entry, so the list grew without limit and
+//     "Press back again to exit" never left the app; the book editor was checked before the pop-ups drawn over it; a locked page (Company Setup) could be closed with Back; any tab other than
+//     the Dashboard went straight to the Log out question; and the till (pos.html) had no Back handling at all, so Back dropped out of it mid-sale and around the manager-PIN rule.
+//   - WHAT (index.html): one guard entry above the page's own entry. Each Back press closes exactly one thing, top-most first: install help / signup notice, User Guide (tip, contents, closed), first-run checklist,
+//     pop-up page / dialog / action sheet (a locked page ignores Back), global search, menu, book editor (still asks first if unsaved), Settings sub-page, any other tab goes to the Dashboard, login / recovery /
+//     signup (step 2 goes to step 1) / pricing go to the landing page. At the Dashboard or landing the first press shows "Press back again to exit" and a second press within 2 s leaves for real.
+//     Nothing is pushed per screen any more. The Settings sub-page arrow calls backToSettingsMenu() directly. _BACK_ASKS_LOGOUT = true brings back the Log out question on the Dashboard.
+//   - WHAT (pos.html): Back closes the top-most overlay (PIN pad, camera, payment, receipt, reports, returns, shift sheet, My sales, held sales, discount, price level, printer, cloud, help, ask, Till settings,
+//     Receive stock), then the cart sheet, then clears the search box. Locked till: Back does nothing. On the till itself a Cashier is told to use Log out; everyone else goes to the main app on a second press,
+//     through exitGuard() so the manager-PIN rule still applies.
+//   - Both pages leave for the other with _bkGo() (pop the guard, then replace), so no history entries pile up between the till and the main app.
+//   - NOT CHANGED: any form, record, field or sync; closeModal() and the book editor's own unsaved-changes question; sales.js, shifts.js, returns.js, gate.js, database_rules.json.
+//   - Ships on top of v0.3.199 (index.html + pos.html + sw.js).
+//
+// Previous version: v0.3.199 (2026-11-30) — Pop-ups open as full pages: a top bar with a Back arrow and the title, content below (index.html, sw.js)
 //   - WHY: forms, lists and detail screens opened as small pop-ups over a dark backdrop, which are cramped on a phone and awkward to scroll.
 //   - WHAT: openModal() is the one function every pop-up goes through, so it now opens a full page: #modal-ovl gets the class "page", a top bar (#mpg-bar) shows a Back arrow (closeModal) and the title (the content's first .mtitle,
 //     hidden in the body), and the content scrolls below it; on a wide screen the content is centred in a 960 px column. The phone's Back button already closed the pop-up and still does. A locked page (uncloseable: Company Setup,
@@ -3298,7 +3313,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.199';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.200';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
