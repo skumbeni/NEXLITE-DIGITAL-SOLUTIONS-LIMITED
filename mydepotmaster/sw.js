@@ -25,7 +25,37 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.215 (2026-12-01) — On Android every Install button downloads app.apk (index.html, sw.js)
+// Current version: v0.3.216 (2026-12-01) — Books step 10: the full Word toolbar (index.html, sw.js)
+//   - WHY: the Word editor's toolbar had bold / italic / underline, three alignments drawn as ⬛ ≡ ⬜, two lists, a table, a four-step Size list and a Style list. No undo, no font, no colours, no link, no picture, no page break,
+//     nothing to change a table once it was in, no find, and no button had a name a screen reader could read.
+//   - WHAT: the toolbar is now: Undo and Redo; Bold, Italic, Underline; Text colour and Highlight colour (a box of named swatches, plus Automatic / No highlight); four alignments with line icons (left, centre, right, justify); Bullet and
+//     Numbered list; Font (Times New Roman, Arial, Georgia, Verdana, Courier New, Trebuchet MS), Size in points (8 to 48) and Style; Link; Picture or logo; Page break; Table; the Totals and Insert buttons of steps 8 and 9; and Find.
+//     * Every button and list has a text name (aria-label) and a tooltip, the toolbar is a labelled toolbar, and Bold, Italic, Underline, the alignments, the lists and Link say whether they are on (aria-pressed) for the text at the cursor.
+//       The Font and Size lists show the font and size at the cursor. On a phone the toolbar is one row that scrolls sideways (everyday buttons first, the wide lists after); from 900 px wide it wraps.
+//     * UNDO / REDO are the editor's own (up to 60 steps, about 12 MB): the browser's undo cannot follow the table tools, point sizes and the live-data inserts of step 9, which change the page with the DOM. Ctrl+Z, Ctrl+Y,
+//       Ctrl+Shift+Z and the browser's own Undo (beforeinput) all go to it, so there is one history. Typing is one step per pause; a button is one step. A step is put back through _beCleanHtml.
+//     * LINK: a box asking for the address (and the words to show when nothing is selected). A web address gets https://, an email address mailto:, a phone number tel:. Only http, https, mailto and tel are accepted (_beSafeUrl);
+//       anything else is refused in the box. Inside a link the same button edits it, with a Remove link button.
+//     * PICTURE OR LOGO: one menu. A picture from the phone goes through the existing step 3 code (shrunk, size-checked, kept inside the document). The company logo (Settings > Company Information) is inserted the same way.
+//     * PAGE BREAK: an empty block after the block the cursor is in, drawn as a dashed line labelled Page break; when printed or saved as PDF it starts a new sheet and the line itself does not print. Not inside a table (said, not done).
+//     * TABLE button = a menu: Insert a table (as before), and with the cursor in a table: add row above / below, delete row, add column left / right, delete column, header row on / off, delete table. The last row, the last column
+//       and Delete table all remove the table and leave a paragraph to type in. A row added below the header is a plain body row.
+//     * FIND: opens under the toolbar (the button, or Ctrl+F on a PC). Case does not matter, a match never runs across two paragraphs, the count is said in words ("2 of 5", "No matches"), Enter / Shift+Enter go on / back, Escape or
+//       Back closes it and leaves the cursor on the last match. The matches are marked with the browser's highlight feature, so the document's HTML is not touched. It works on a locked document too.
+//     * Word PDF: text colour and highlight now print (print-color-adjust), the page-break line does not.
+//   - HOW (index.html): _beWordToolbar() and the new block "WORD COMMANDS AND THE FULL TOOLBAR" replace beCmd / beHeading and the old toolbar markup in _openEditorScreen; _beMarkDirty() also notes the page for undo; the find bar is
+//     one element under #be-toolbar; Insert a table keeps its question boxes but puts the cursor back and is one undo step. Everything the toolbar writes is made to survive _beCleanHtml: a font is a font-family style (the cleaner drops
+//     <font face>), a size is a pt style (it does not keep xxx-large; the browser's seven sizes are turned into pt), colours are colour styles. The only HTML the new code writes into the page is cleaner output or an empty paragraph.
+//   - NOT CHANGED: the spreadsheet (its toolbar is exactly as it was), saving, the audit log, the size limit, the cleaner itself, the Insert menu, Totals, templates, pos.html, gate.js, sales.js, shifts.js, returns.js,
+//     database_rules.json, anything stored or synced. Documents saved earlier open as before; an older <font size> in one is turned into the same size in points the first time a size is chosen.
+//   - STILL TO DO (Books step 16): Ctrl+S, toasts in place of the question boxes (Insert a table still asks Rows / Columns with prompt(), and alert() is still used elsewhere), and a name on the editor's back arrow.
+//   - NOT CHECKED: on a phone (touch, the on-screen keyboard, the real pop-up pages and Back button for the colour, link, picture and table boxes), in Safari, iPhone or Firefox, or in the installed Android app. Checked in a real desktop
+//     Chromium with test_books10.js (121 checks, using the real code cut out of index.html and the real keyboard: names on every control, every command surviving the cleaner and being stable under it, links including javascript: and
+//     data: refused, page breaks and a PDF with three sheets, every table operation, undo / redo / Ctrl+Z / the browser Undo, find, a locked document, the logo, the file chooser). The menus and boxes were drawn with stand-ins for
+//     _amShow and openDialog. test_books10.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.215 (index.html + sw.js; pos.html stays as it was).
+//
+// Previous version: v0.3.215 (2026-12-01) — On Android every Install button downloads app.apk (index.html, sw.js)
 //   - WHY: the Install buttons gave a browser home-screen install. The Android app is the file app.apk in the same folder as the app, and the person wants every Install button to give that one.
 //   - WHAT: on an Android phone the landing page's Install app buttons (hero, top bar, \"Install it like an app\" section) and Settings > Install on This Phone all download app.apk, then a box tells the person
 //     to open the file, allow installs from the browser if Android asks, and tap Install, with a Tap here to download again link. Settings shows the button on Android even when Chrome has offered no install box.
@@ -3503,7 +3533,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.215';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.219';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
