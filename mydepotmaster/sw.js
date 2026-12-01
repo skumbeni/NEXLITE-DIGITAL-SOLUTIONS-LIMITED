@@ -25,22 +25,24 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.208 (2026-12-01) — Sales name their items in My sales, and the staff profile has a Sales section (pos.html, index.html, sw.js)
-//   - WHY: a sale in My sales said only "3 items": the cashier had to open a shift's X report to see WHAT was sold, and then only added up over the whole shift. The staff profile showed work and pay but nothing of what a person sells.
-//   - WHAT (My sales, pos.html): under the time, receipt number and amount of every sale, the names of the items sold, worded as the receipt words them (for example "2 pcs x Bread, 1 kg x Sugar"). Up to 5 are shown in full; a bigger sale shows the first 4 and a
-//     "+N more" button that opens the rest ("Show less" shuts them). A sale opened stays open while paging with Show more. The Paid / Part paid / On credit line, the item count and the customer stay as they were. Names are set as text, never as HTML.
-//     The two help texts that said the rows "show the number of items, not their names" now say what the rows show.
-//   - WHAT (profile, index.html): a Sales section in the staff profile pop-up (open by default, after Recent sessions): Today and All sales (count and total sold), then the 5 newest sales (date, time, receipt number, amount, item names, Paid / Part paid / On credit, customer)
-//     with Show more (20 at a time). Which sales are a person's: the ones stamped with that profile (cashierStaffId) PLUS the ones rung up under the login linked to it now (older sales carry no profile id; sale.cashier is the login name). A day older than the ledger's
-//     hot days is one row for the day ("All day"), as in Sales History, but still names the items of that day. The plan's history limit applies, as in Sales History. WHO SEES IT: Admin and Manager on any profile; a Staff or Cashier login on its own profile only
-//     (a Staff login looking at someone beneath it does not see their sales). A person with no sales sees the section only on their own profile, saying there are none yet.
-//   - WHAT (till > Profile): the main app now reads the sales on this phone before the profile opens, so a sale made a moment ago is not missing from the list (_tillGoStart).
-//   - NOT CHANGED: what a sale records, sales.js, shifts.js, returns.js, gate.js, database_rules.json (no new field). Nothing is written by either screen. Voids and refunds are not in the profile's totals ("Total sold" is what was rung up, as in My sales).
-//   - NOT CHECKED: opened on a phone or the Android 6 terminal. The staff profile pop-up as a whole and the till > Profile hand-off were NOT run in the real app (syntax-checked only): only the new Sales section and the My sales rows were run.
-//     Checked in headless Chromium, with the real code cut out of pos.html / index.html and the real sales.js, against a stand-in page: My sales rows (1, 5, 6 and 12 items, fractions, no unit, no lines, a hostile item name, open / close and staying open after a redraw, day headings);
-//     the profile's choice of sales (by profile id, by login name in any case, both counted once, neither, a day digest, newest first), Today / All sales figures, a hostile item or customer name, the +N more list, Show more paging (5, 25, 45, all),
-//     the plan history limit, open / remembered fold state, and who sees the section (Admin, Manager, Cashier and Staff on their own profile; a Staff login on someone else; a login linked to nobody; nobody with no sales).
-//   - Ships on top of v0.3.207 (pos.html + index.html + sw.js).
+// Current version: v0.3.208 (2026-12-01) — Light and dark themes redone as one colour system, the till on the same palette (index.html, pos.html, sw.js)
+//   - WHY: light mode had real faults: secondary text was too pale (3.5:1 on white), the green buttons (+ Receive, Clock in, + Word, + Add Contact) put near-black text on dark green, the Customer / Supplier badges,
+//     the cloud-sync badge, the account and danger panels, the licence pop-up and the report headers were hard-coded for dark, and the pricing cards' white-tinted border vanished on white. Auto mode also missed some of the light rules.
+//     Dark mode had five smaller faults (blue, purple and red a little dim on the card colours; the ⋯ button). Colours were also written in three duplicated blocks plus about 25 per-screen patches that each used a different palette.
+//   - WHAT: ONE token set at the top of the stylesheet (DESIGN TOKENS, then LIGHT THEME). Accent as text (--green --amber --red --blue --purple), solid fill + the text on it (--*-fill, --on-*), tinted panel + outline (--*-soft, --*-line),
+//     plus --border-strong, --hover, --focus-ring, three shadows and --movl-bg. Every text/background pair is at least 4.5:1 on --bg, --surface and --surface2. Light = cool grey page, white cards, deep slate ink, hairline + soft shadow, solid
+//     fills (no gradients, no glow). Dark keeps the same navy base; its accents are a little brighter. applyTheme() and a small script in <head> now always set <html data-theme> to the EFFECTIVE theme (Auto included) before the first paint,
+//     so Auto behaves exactly like a chosen theme; body.light is kept in step for the older selectors. The 25 per-screen colour patches are gone. The dark-only panels built in JavaScript now use the tokens (the helpers _fillOf / _onOf give any accent its
+//     fill and its text). Also: the Appearance switch row wraps instead of overlapping its label; plain links use the theme blue; the neutral pill buttons (bell, sites) and the red 🗑 buttons got proper backgrounds; the "fx" label in the sheet editor is readable.
+//     pos.html (the till): the same palette and the same rules (its neon green is now the app's green), outlines that show on white, a soft shadow on tiles and cards, theme-aware scrims, and a disabled tile dimmed by colour, not by opacity
+//     (its "No price / Not priced yet" text was 2:1). Only plain CSS custom properties are used in pos.html, so the older terminal WebView needs nothing new.
+//   - New rule for every screen from now on: never write a hex or rgba colour in a rule or an inline style; use the tokens (comment at the top of the stylesheet).
+//   - NOT CHANGED: sales.js, shifts.js, returns.js, gate.js, database_rules.json, anything that is stored or synced. Print and PDF windows (receipts, payslips, statements, ID cards, contracts, Books documents), the camera scanner screens and the
+//     recovery tool keep their own fixed colours on purpose: they are paper or always dark.
+//   - NOT CHECKED: opened on a phone or the Android 6 terminal. Checked in headless Chromium at 412 px, both themes, with sample data: the contrast of every visible text (0 failures on 56 screens of index.html: tabs, every sub-tab, every Settings
+//     page, the main pop-ups and forms, Books editors, the sign-in, recovery, pricing and sign-up screens; 0 on 13 states of the till), and the light and dark screens were looked at. In dark mode the Word editor's text is measured as a failure by
+//     that check (1 of 56 screens) but it is dark text on a white page, as the screenshot shows. Not looked at: the screens that need a live Firebase session, a wide desktop window, text sizes other than the default, the camera screens, and printed output.
+//   - Ships on top of v0.3.207 (index.html + pos.html + sw.js).
 //
 // Previous version: v0.3.207 (2026-12-01) — Till: My sales covers any span of days; the shift upload message says which records are refused (pos.html, sales.js, shifts.js, index.html, sw.js)
 //   - WHY (My sales): it listed today only. A cashier, who has no main app, could not look back at yesterday or last week.
