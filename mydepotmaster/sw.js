@@ -25,7 +25,63 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.208 (2026-12-01) — Light and dark themes redone as one colour system, the till on the same palette (index.html, pos.html, sw.js)
+// Current version: v0.3.212 (2026-12-01) — Back also retraces sub-tabs and Settings pages, and the trail survives a trip to the till (index.html, sw.js)
+//   - WHY: v0.3.211 left two things out. A change of sub-tab inside a tab (Staff > Logs > Payments > Leave) was not a step, so one press jumped past all of them; and the trail was lost when the person went to the till
+//     and came back (or the app reloaded for an update), which always opened the Dashboard.
+//   - WHAT (sub-tabs): every change of view inside a tab is now a step, in the order it was made: the sub-tab of Staff, Contacts, Inventory (General) and Commodities, the commodity picked on Commodities, and the
+//     Settings menu > a Settings page. Back puts back the view and how far down the page the person was. Settings pages are ordinary steps now: Back from a Settings page goes up to the Settings menu, the next
+//     press goes to the step before that. The arrow inside a Settings page undoes the step into the page, so the phone's Back after it does not walk back into the page. A value a draw settles by itself (the first
+//     commodity being picked when none is chosen) is not a step, and two changes made by code in the same breath (open Settings and then a Settings page) count as one.
+//   - WHAT (till and reload): the trail is saved when the page is left (the till through the existing hand-off, or any reload) and read back once when the same person is signed in again. Coming back from the till
+//     (and after an update reload) now returns to the tab and view that was open, trail intact, instead of the Dashboard. Dropped by logout, by a different login, and after 12 hours (the till session length);
+//     a login that may not open the saved tab lands on the Dashboard. A closed app still starts at the Dashboard. _BK_RESUME = false in index.html puts back "coming back always opens the Dashboard".
+//   - HOW: render() notes a change of view before it draws and takes the drawn view as the baseline afterwards (two lines in render()); showTab() still records tab changes. The trail is capped at 100 steps.
+//   - NOT CHANGED: pos.html, sales.js, shifts.js, returns.js, gate.js, database_rules.json, anything stored or synced. Filters (Books search / type / sort, the staff log and role filters, periods and date ranges) are
+//     not views and are not steps. Pop-ups, search, the menu and the book editor still close first, as before.
+//   - NOT CHECKED: on a phone or in the installed Android app, or the real till round trip (pos.html was not changed and not run). Checked by running the real showTab(), backToSettingsMenu() and trail functions
+//     against stubs, with render()'s two hooks checked in the source (33 checks: the order of presses across tabs and sub-tabs, no exit from a non-Dashboard tab, repeat visits, the commodity default, scroll,
+//     the Settings arrow, Staff and Cashier logins, the 100-step cap, and saving / resuming / dropping the trail). test_tabtrail.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.211 (index.html + sw.js; pos.html stays as it was in v0.3.210).
+//
+// Previous version: v0.3.211 (2026-12-01) — The phone's Back button retraces the main tabs one by one (index.html, sw.js)
+//   - WHY: Back on any tab other than the Dashboard jumped straight to the Dashboard, so Dashboard > Inventory > Sales > Staff skipped Sales and Inventory on the way back.
+//   - WHAT: Back now goes to the tab visited just before the one on screen: Staff > Sales > Inventory > Dashboard, one press each. Only on the Dashboard does \"Press back again to exit\" apply; from every
+//     other tab Back never leaves the app (if nothing is recorded behind a tab, for example after a restored session, it goes to the Dashboard). Every tab left is a step, including one visited before
+//     (Inventory > Sales > Inventory > Sales takes four presses); showing the same tab again (a refresh, a sub-tab, a data change) is not a step. Opening the Dashboard clears the trail, since the Dashboard
+//     is home. The trail also holds where the person was inside each tab (its sub-tab, the commodity, the Settings page) and how far down the page, and Back puts both back. Pop-ups, search, the menu, the book
+//     editor and a Settings sub-page still close first, as before; a Settings sub-page steps back to the Settings menu, and the next press goes to the tab before Settings.
+//   - HOW: showTab() records the tab it is leaving (index.html, TAB TRAIL next to the Back-button handler). It is kept in memory, nothing is added to the browser history, it is cleared on logout, and it holds at most 60 steps.
+//     Sub-tabs inside one tab (Staff > Payments > Leave) are not steps of their own.
+//   - NOT CHANGED: pos.html (the till keeps its own Back handling), sales.js, shifts.js, returns.js, gate.js, database_rules.json, anything that is stored or synced. The trail is not kept when the app is closed, or when
+//     the person goes to the till and comes back to the main app (that starts at the Dashboard).
+//   - NOT CHECKED: on a phone or in the installed Android app. Checked by running the real showTab() and the new trail functions against stubs (16 checks: order of presses, no exit from a non-Dashboard tab,
+//     repeat visits, sub-tab / commodity / Settings page / scroll restored, the header-menu way of opening a tab, Staff and Cashier logins, the 60-step cap, logout). test_tabtrail.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.210 (index.html + sw.js; pos.html stays as it was in v0.3.210).
+//
+// Previous version: v0.3.210 (2026-12-01) — Staff profile PDF includes the person's till sales (index.html, sw.js)
+//   - WHY: v0.3.209 put the sales in the on-screen profile but left them out of "Download profile PDF".
+//   - WHAT: the PDF has a "Sales" section after Task Breakdown: the number of sales, total sold, what is still owed on credit, the voids and refunds the person made, then every sale with the items sold
+//     (date and time, receipt number, quantity x name with the line total, total, status and customer). It covers the period picked in the profile's Sales fold (30 days if the fold was never opened),
+//     and the most recent 100 sales when there are more. The section is left out when the profile has no linked login; if reading the sales fails, the rest of the PDF still prints. Same rules as the fold
+//     (Admin only here, as the PDF always was; not in the Play version). The sales are read by the one function the fold now also uses (_spSalesFetch).
+//   - NOT CHANGED: pos.html, sales.js, shifts.js, returns.js, gate.js, database_rules.json, anything that is stored or synced.
+//   - NOT CHECKED: the printed page itself on a phone (the section was checked as built HTML with sample sales: the periods, the escaping, the no-login case).
+//   - Ships on top of v0.3.209 (index.html + sw.js; pos.html stays as it was in v0.3.209).
+//
+// Previous version: v0.3.209 (2026-12-01) — Till: My sales names the items sold; sales also show in the staff profile (pos.html, index.html, sw.js)
+//   - WHY: a row in My sales said only "3 items", so a cashier could not see WHAT was sold without opening the shift's X report. And a person's own sales were nowhere in their profile.
+//   - WHAT (My sales, pos.html): every sale in the list now shows the items sold, one line each: quantity (and unit) x name, with the line total, then the status (Paid, Part paid, On credit) and the customer.
+//     Nothing else in My sales changed (the span picker, the totals, the day headings). The How-to-use text and the Shop Assistant's answer about My sales no longer say that the rows show only a count.
+//   - WHAT (profile, index.html): a "Sales" fold in the staff profile lists the till sales rung up by that person, with the items sold on each sale. Period buttons: Today, 7 days, 30 days (the one it opens on), All.
+//     It shows the number of sales, the total sold, what is still owed on credit, the voids and refunds the person made, and a heading per day. A sale belongs to the profile when it carries the profile's id (cashierStaffId);
+//     a sale without one is matched by the cashier's username against the logins linked to the profile. The sales are read from the phone's own store (_sales().each), so older days are listed receipt by receipt too;
+//     nothing is read until the fold is opened. Shown to an Admin or Manager on any profile and to a login on its OWN profile (a Cashier reaches it from the till's Profile button, where the fold opens by itself); a Staff login
+//     looking at someone beneath it does not see it; not shown in the Play version. A profile with no linked login says so instead of listing nothing.
+//   - NOT CHANGED: sales.js, shifts.js, returns.js, gate.js, database_rules.json, anything that is stored or synced. The "Download profile PDF" does not include the sales.
+//   - NOT CHECKED: on a phone or the Android 6 terminal, or against a live depot. Checked in headless Chromium with sample sales: which sales match a profile, the four periods, the access rules, and the My sales rows.
+//   - Ships on top of v0.3.208 (index.html + pos.html + sw.js).
+//
+// Previous version: v0.3.208 (2026-12-01) — Light and dark themes redone as one colour system, the till on the same palette (index.html, pos.html, sw.js)
 //   - WHY: light mode had real faults: secondary text was too pale (3.5:1 on white), the green buttons (+ Receive, Clock in, + Word, + Add Contact) put near-black text on dark green, the Customer / Supplier badges,
 //     the cloud-sync badge, the account and danger panels, the licence pop-up and the report headers were hard-coded for dark, and the pricing cards' white-tinted border vanished on white. Auto mode also missed some of the light rules.
 //     Dark mode had five smaller faults (blue, purple and red a little dim on the card colours; the ⋯ button). Colours were also written in three duplicated blocks plus about 25 per-screen patches that each used a different palette.
@@ -3433,7 +3489,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.208';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.212';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

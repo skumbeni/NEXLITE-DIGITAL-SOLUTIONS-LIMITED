@@ -1003,6 +1003,18 @@ tr:hover td{background:var(--table-row-hover);}
 .sfx .sp-rbh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:2px;}
 .sfx .sp-rbs{font-size:var(--db-cap);color:var(--muted);}
 .sfx .sp-more{width:100%;margin:8px 0 4px;}
+/* v0.3.209: Sales fold of the staff profile (period buttons, a heading per day, each sale with the items sold) */
+.sfx .sp-sq{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}
+.sfx .sp-sq .btn.on{background:var(--green-fill);color:var(--on-green);border-color:var(--green);}
+.sfx .sp-sh{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin:12px 0 2px;padding:6px 0;border-bottom:2px solid var(--border);font-weight:700;font-size:var(--db-body);}
+.sfx .sp-sh span:last-child{font-weight:600;color:var(--muted);font-size:var(--db-cap);}
+.sfx .sp-sale{padding:8px 0;border-bottom:1px solid var(--border);}
+.sfx .sp-st{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:var(--db-body);}
+.sfx .sp-st>span:first-child{min-width:0;color:var(--muted);overflow-wrap:anywhere;}
+.sfx .sp-st>span:last-child{flex:none;font-weight:700;}
+.sfx .sp-si{margin:4px 0 2px;padding:0;list-style:none;font-size:var(--db-body);}
+.sfx .sp-si li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:2px 0;overflow-wrap:anywhere;}
+.sfx .sp-si li span:last-child{flex:none;color:var(--muted);}
 .sfx .sp-pin{display:flex;align-items:flex-start;gap:10px;margin:14px 0 0;padding:2px;font-size:var(--db-cap);line-height:1.4;color:var(--muted);}
 .sfx .sp-pin input{flex:none;width:20px;height:20px;margin:1px 0 0;}
 .sfx .sp-pin label{cursor:pointer;}
@@ -6994,7 +7006,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.208';
+const SW_VERSION  = 'v0.3.212';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -9891,6 +9903,7 @@ async function doLogin(){
 
 function _doLogoutNow(){
   USER=null; TAB='dashboard';
+  _bkTabReset();   // v0.3.211: the next login starts with an empty tab trail
   _idleClear(); // stop idle timers on explicit logout
   fbAuthSignOutSilently(); // Phase 2: clear the Auth SDK session too — fire-and-forget, non-blocking
   NOTIFS=[]; _refreshNotifBadge(); // clear notifications cache/badge — next account starts fresh
@@ -10400,9 +10413,11 @@ function showTab(tab){
   if(isStaffRole() && STAFF_BLOCKED_TABS.includes(tab)) tab='dashboard';
   if(isCashierRole()) tab=(tab==='books'&&_beRoleOk()&&hasFeature('books_edit'))?'books':'dashboard';   // a cashier has no company tabs at all; v0.3.191: Books (its own documents) opens from the home card
   const tabChanged = TAB!==tab;
+  _bkTabNav(tab);   // v0.3.211: the phone's Back retraces the tabs in the order they were visited (see TAB TRAIL below)
   // Landing on Settings (from another tab) always starts at the category
   // menu, never a sub-page the user happened to be on last time.
-  if(tabChanged && tab==='settings') SETTINGS_VIEW='menu';
+  // (v0.3.211: except when the phone's Back is walking back onto the page the user left.)
+  if(tabChanged && tab==='settings' && !_bkWalking) SETTINGS_VIEW='menu';
   TAB=tab;
   document.querySelectorAll('.nb').forEach(b=>b.classList.toggle('act',b.dataset.tab===tab));
   document.querySelectorAll('.hdr-menu-navbtn[data-tab]').forEach(b=>b.classList.toggle('act',b.dataset.tab===tab));
@@ -10424,6 +10439,7 @@ function render(resetScroll=false){
   if(isCashierRole()&&TAB!=='dashboard'&&!(TAB==='books'&&hasFeature('books_edit'))) TAB='dashboard';   // belt and braces: some paths set TAB and call render() directly (v0.3.191: Books is the one tab a cashier may open)
   DATA=_applySales(DATA);   // till sales overlay (step 9): same object back unless the ledger changed or a path replaced DATA without stamping
   // Fix 1: skip re-render when nothing visible has changed
+  _bkSubNote();   // v0.3.212: a change of sub-tab / view inside a tab is a step for the phone's Back (see TAB TRAIL)
   const cacheKey = _renderCacheKey();
   if(cacheKey === _renderCache.key) return;
   // Preserve the user's scroll position across re-renders that happen
@@ -10447,6 +10463,7 @@ function render(resetScroll=false){
     _renderAttempts = 0;         // reset error counter on clean render
     c.scrollTop = resetScroll ? 0 : prevScrollTop;
     attachTabListeners();
+    _bkSubSync();   // v0.3.212: the view as drawn is the baseline (a draw can settle a value itself)
   } catch(err) {
     _renderAttempts++;
     console.error('render() error on tab', TAB, err);
@@ -20091,6 +20108,117 @@ function _spFold(st,fid,title,body,def,o){
   const open=st?(st.open||[]).includes(fid):!!def;
   return `<details class="mfold" id="${fid}"${open?' open':''}><summary${o.sid?` id="${o.sid}"`:''}>${title}</summary>${o.raw?body:`<div class="sfx-fb">${body}</div>`}</details>`;
 }
+// ── SALES IN THE STAFF PROFILE (v0.3.209) ───────────────────────────────────────────────────────────────────────
+// A "Sales" fold in the profile lists the till sales rung up by this person, with the items sold on every sale. A sale belongs to a profile when it carries that profile's id
+// (cashierStaffId, stamped by the till since login-link step 7); a sale without one (older, or rung up before the login was linked) is matched by the cashier's username against the
+// logins linked to the profile. The sales are read from the phone's own store (_sales().each), so every sale in the period is listed, whatever its age; the days held in memory
+// are the fallback. Nothing here writes anything, and the fold reads nothing until it is opened. Shown to an Admin or Manager (any profile) and to a login on its OWN profile,
+// never to a Staff login looking at someone beneath it, and not in the Play version (no prices there).
+var _SPS={id:'',range:'30',show:50,list:null},_spSalesTok=0;
+const _SPS_RANGES=[['today','Today'],['7','7 days'],['30','30 days'],['all','All']];
+function _spQ(n){return (+Number(n).toFixed(3)).toLocaleString();}
+function _spSalesNames(s){
+  const set=new Set();
+  (DATA.users||[]).forEach(u=>{if(u&&u.username&&String(u.linkedStaffId||'')===String(s.id))set.add(String(u.username).toLowerCase());});
+  if(USER&&USER.username&&String(USER.linkedStaffId||'')===String(s.id))set.add(String(USER.username).toLowerCase());
+  return set;
+}
+function _spSalesMatch(s){          // sale or return record -> is it this person's?
+  const sid=String(s.id),names=_spSalesNames(s);
+  return x=>!!x&&(x.cashierStaffId?String(x.cashierStaffId)===sid:names.has(String(x.cashier||'').toLowerCase()));
+}
+function _spSalesSpan(k){
+  const t=today(),back=n=>{const d=new Date(t+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-n);return d.toISOString().split('T')[0];};
+  return k==='today'?[t,t]:k==='7'?[back(6),t]:k==='30'?[back(29),t]:['',t];
+}
+function _spSalesOk(s){
+  if(window.PLAY_MODE||!hasFeature('pos_till'))return false;
+  return isAdmin()||isManagerRole()||String(USER.linkedStaffId||'')===String(s.id);
+}
+function _spSalesShell(s){
+  if(!_spSalesNames(s).size)return '<div class="sp-r3">No sign-in login is linked to this profile, so no till sales can be counted for this person.</div>';
+  return `<div class="sp-sq" role="group" aria-label="Sales period">${_SPS_RANGES.map(([k,l])=>`<button type="button" class="btn bo bsm" data-k="${k}" onclick="_spSalesPick('${s.id}','${k}')">${l}</button>`).join('')}</div><div id="sp-sales-res" aria-live="polite"><div class="sp-r3">Loading sales\u2026</div></div>`;
+}
+function _spSalesStart(id){          // the fold was opened (or came back open): read the sales once
+  const res=document.getElementById('sp-sales-res');
+  if(!res||res.dataset.started)return;
+  res.dataset.started='1';
+  if(_SPS.id!==String(id))_SPS={id:String(id),range:'30',show:50,list:null};
+  _spSalesLoad(id);
+}
+function _spSalesPick(id,k){_SPS={id:String(id),range:k,show:50,list:null};_spSalesLoad(id);}
+async function _spSalesFetch(s,k){   // the sales (newest first) and the voids/refunds of one profile over a period; shared by the fold and the PDF
+  const [from,to]=_spSalesSpan(k),mine=_spSalesMatch(s),out=[];
+  try{await _sales().each(from,to,x=>{if(mine(x))out.push(x);});}
+  catch(e){
+    console.warn('[MDM] profile sales: could not read the store, using the days held in memory',e);
+    out.length=0;(_SALE_LIST||[]).forEach(x=>{if(mine(x)&&(!from||x.date>=from)&&x.date<=to)out.push(x);});
+  }
+  out.sort((a,b)=>(b.at||0)-(a.at||0)||String(b.id).localeCompare(String(a.id)));
+  let rets=[];
+  try{rets=(_RET_LIST||[]).filter(r=>r&&(!from||r.date>=from)&&r.date<=to&&mine(r));}catch(e){}
+  return {a:out,rets,from,to};
+}
+async function _spSalesLoad(id){
+  const res=document.getElementById('sp-sales-res');
+  if(!res)return;
+  const s=(DATA.staff||[]).find(x=>String(x.id)===String(id));
+  if(!s||!_spSalesOk(s))return;
+  const my=++_spSalesTok,k=_SPS.range;
+  document.querySelectorAll('#modal-body .sp-sq button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  res.innerHTML='<div class="sp-r3">Loading sales\u2026</div>';
+  const R=await _spSalesFetch(s,k);
+  if(my!==_spSalesTok||!document.getElementById('sp-sales-res'))return;   // another pick came first, or the profile was closed
+  _SPS.list=R;_SPS.show=50;
+  _spSalesDraw();
+}
+// The Sales section of "Download profile PDF": the period chosen in the profile's Sales fold (30 days when it was never opened), the same figures, and every sale with the items sold
+// (the most recent 100 sales; a longer list would not be a sane PDF). Returns '' when there is nothing to show; a failure here never stops the rest of the PDF.
+async function _spSalesPdf(s){
+  try{
+    if(!_spSalesOk(s)||!_spSalesNames(s).size)return '';
+    const k=(_SPS.id===String(s.id)&&_SPS.range)||'30',R=await _spSalesFetch(s,k),a=R.a,_n=v=>Number(v)||0;
+    const lab={today:'today','7':'last 7 days','30':'last 30 days',all:'all time'}[k]||'';
+    const cnt=x=>(+x.n>0?Math.floor(+x.n):1);
+    let total=0,credit=0,n=0;a.forEach(x=>{total+=_n(x.total);credit+=_n(x.balance);n+=cnt(x);});
+    let rs={count:0,total:0};try{rs=Shifts.returnsSummary(R.rets);}catch(e){}
+    const sum=`<table><tbody><tr><th>Sales</th><td class="num">${n}</td></tr><tr><th>Total Sold</th><td class="num">${zm(total)}</td></tr>`+
+      (credit>0.004?`<tr><th>Still Owed (credit)</th><td class="num">${zm(credit)}</td></tr>`:'')+
+      (rs.count?`<tr><th>Voids &amp; Refunds (${rs.count})</th><td class="num">\u2212${zm(rs.total)}</td></tr>`:'')+`</tbody></table>`;
+    const CAP=100,note=a.length>CAP?` (most recent ${CAP} of ${a.length})`:'';
+    const rows=a.slice(0,CAP).map(x=>{
+      const st=x.creditStatus==='credit'?'On credit':(x.creditStatus==='partial'?'Part paid':'Paid');
+      const items=(x.lines||[]).map(l=>esc(_spQ(l.qty)+(l.unit?' '+String(l.unit).toLowerCase():'')+' \u00D7 '+(l.name||'Item'))+' \u2014 '+zm(l.total)).join('<br>');
+      return `<tr><td>${esc(fmtDate(x.date))}<br>${esc(x.time||'')}</td><td>${x._digest?'':esc(x.receiptNo||x.id||'')}</td><td>${items||'\u2014'}</td><td class="num">${zm(x.total)}</td><td>${st}${x.customerName?'<br>'+esc(x.customerName):''}</td></tr>`;
+    }).join('');
+    const tbl=a.length?`<table><thead><tr><th>Date</th><th>Receipt</th><th>Items sold</th><th class="num">Total (ZMW)</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>`:'<p>No sales in this period.</p>';
+    return `<div class="pay-section-title">Sales \u2014 ${lab}${note}</div>${sum}${tbl}`;
+  }catch(e){console.warn('[MDM] profile PDF: sales left out',e);return '';}
+}
+function _spSalesDraw(){
+  const res=document.getElementById('sp-sales-res');
+  if(!res||!_SPS.list)return;
+  const {a,rets}=_SPS.list,_n=v=>Number(v)||0,perDay=new Map();
+  let total=0,credit=0;
+  a.forEach(x=>{total+=_n(x.total);credit+=_n(x.balance);const g=perDay.get(x.date)||{n:0,total:0};g.n+=(+x.n>0?Math.floor(+x.n):1);g.total+=_n(x.total);perDay.set(x.date,g);});
+  const kv=(l,v)=>`<div class="sp-kv"><span>${l}</span><span>${v}</span></div>`;
+  let h=kv('Sales',String(a.reduce((n,x)=>n+(+x.n>0?Math.floor(+x.n):1),0)))+kv('Total sold',zm(total));
+  if(credit>0.004)h+=kv('Still owed (credit)',zm(credit));
+  try{const rs=Shifts.returnsSummary(rets);if(rs.count)h+=kv('Voids &amp; refunds ('+rs.count+')','\u2212'+zm(rs.total));}catch(e){}
+  if(!a.length)h+='<div class="sp-r3" style="margin-top:8px">No sales in this period.</div>';
+  let last='';
+  a.slice(0,_SPS.show).forEach(x=>{
+    if(x.date!==last){
+      last=x.date;const g=perDay.get(x.date)||{n:0,total:0};
+      h+=`<div class="sp-sh"><span>${esc(fmtDate(x.date))}</span><span>${g.n} sale${g.n===1?'':'s'} \u00B7 ${zm(g.total)}</span></div>`;
+    }
+    const st=x.creditStatus==='credit'?'On credit':(x.creditStatus==='partial'?'Part paid':'Paid');
+    const items=(x.lines||[]).map(l=>`<li><span>${esc(_spQ(l.qty)+(l.unit?' '+String(l.unit).toLowerCase():'')+' \u00D7 '+(l.name||'Item'))}</span><span>${zm(l.total)}</span></li>`).join('');
+    h+=`<div class="sp-sale"><div class="sp-st"><span>${esc(x.time||'')}${x._digest?'':' \u00B7 '+esc(x.receiptNo||x.id||'')}</span><span>${zm(x.total)}</span></div>${items?`<ul class="sp-si">${items}</ul>`:''}<div class="sp-r3">${st}${x.customerName?' \u00B7 '+esc(x.customerName):''}</div></div>`;
+  });
+  if(a.length>_SPS.show)h+=`<button type="button" class="btn bo bsm sp-more" onclick="_SPS.show+=50;_spSalesDraw()">\u25BE Show more (${a.length-_SPS.show} left)</button>`;
+  res.innerHTML=h;
+}
 function openStaffDetail(id,st){
   const s=DATA.staff.find(x=>String(x.id)===String(id));
   if(!s)return;
@@ -20173,6 +20301,7 @@ function openStaffDetail(id,st){
     ${note}
     ${fig}
     ${sess}
+    ${_spSalesOk(s)?_spFold(st,'sp-f-sales','Sales',_spSalesShell(s),isCashierRole()):''}
     ${workBody&&!_np?_spFold(st,'sp-f-work',multi?'Work by role':'Work by task',workBody,false):''}
     ${_np?'':more}
     ${histRows?_spFold(st,'sp-f-hist','Status history',histRows,false):''}
@@ -20180,6 +20309,10 @@ function openStaffDetail(id,st){
     ${det.length?_spFold(st,'sp-f-det','Details',dl(det),false,{raw:1}):''}
     <div class="sp-pin"><input type="checkbox" id="staff-modal-pin"${STAFF_MODAL_PIN?' checked':''} onchange="toggleStaffModalPin('${s.id}',this.checked)"><label for="staff-modal-pin">Keep this window open (don't close it after actions or when tapping outside)</label></div>
     <div class="mact"><button type="button" class="btn bo" onclick="closeModal()">Close</button>${actBtn}</div></div>`,STAFF_MODAL_PIN);
+  if(_spSalesOk(s)){   // v0.3.209: read the sales when the Sales fold is opened (or is already open because the profile came back from a menu)
+    const sf=document.getElementById('sp-f-sales');
+    if(sf){sf.addEventListener('toggle',()=>{if(sf.open)_spSalesStart(s.id);});if(sf.open)_spSalesStart(s.id);}
+  }
   if(st){
     if(st.all)toggleStaffAllSessions(id);
     (st.roles||[]).forEach(ri=>toggleStaffRoleSessions(id,ri));
@@ -20765,7 +20898,7 @@ function __idPrint(){
 // ══ END FIX 29 ════════════════════════════════════════════
 
 // ══════════════════════════════════════════════════════════
-// STAFF PROFILE SUMMARY PDF — reuses the existing _pdfPrint /
+// STAFF PROFILE SUMMARY PDF (v0.3.210: with the person's till sales) — reuses the existing _pdfPrint /
 // _getBrandedHeader engine (same one used by payslips, audit
 // logs, and book exports). One-tap export of everything shown
 // in the staff detail modal: personal info, earnings/payment
@@ -20775,7 +20908,7 @@ function printStaffProfile(id){
   if(!requireAdmin('download staff profile PDF'))return;
   requireAdminPassword('download staff profile PDF', ()=>_printStaffProfile(id));
 }
-function _printStaffProfile(id){
+async function _printStaffProfile(id){
   const s=DATA.staff.find(x=>String(x.id)===String(id));
   if(!s){_sfxErr('Staff member not found.');return;}
   const di=DATA.depotInfo||{};
@@ -20859,6 +20992,7 @@ function _printStaffProfile(id){
       (rTaskRows.length?_pdfTable(['Task','Quantity','Net Pay (ZMW)'],rTaskRows):'');
   }).join(''):'';
 
+  const salesHtml=await _spSalesPdf(s);   // v0.3.210: the person's till sales, with the items sold ('' when there are none to show)
   const html=`
 ${_getBrandedHeader('Staff Profile — '+s.name)}
 ${infoTable}
@@ -20873,6 +21007,7 @@ ${infoTable}
   </tbody>
 </table>
 ${taskRows.length?`<div class="pay-section-title">Task Breakdown</div>${_pdfTable(isMultiRole?['Role','Task','Quantity','Net Pay (ZMW)']:['Task','Quantity','Net Pay (ZMW)'],taskRows)}`:''}
+${salesHtml}
 ${statusHistHtml?`<div class="pay-section-title">Status History</div>${statusHistHtml}`:''}
 ${sessionRows.length?`<div class="pay-section-title">Recent Sessions${sessionsNote}</div>${_pdfTable(sessionHeaders,sessionRows)}`:''}
 ${roleHistoryHtml?`<div class="pay-section-title" style="margin-top:10px">Work History by Role</div>${roleHistoryHtml}`:''}
@@ -26106,7 +26241,8 @@ function openSettingsCategory(catId){
 }
 function backToSettingsMenu(){
   SETTINGS_VIEW = 'menu';
-  render(true);
+  _bkUndoNext = true;   // v0.3.212: the arrow undoes the step into the page instead of adding a step of its own
+  try { render(true); } finally { _bkUndoNext = false; }
 }
 
 // Trimmed Settings view for non-admin accounts (data-entry, staff).
@@ -28973,7 +29109,8 @@ function attachTabListeners(){
 // closing exactly ONE thing, top-most first (the same order as the z-index stack):
 //   install help / signup notice > User Guide (tip, then contents, then closed) > first-run checklist >
 //   pop-up page, dialog or action sheet (a locked page ignores Back) > global search > menu > book editor >
-//   Settings sub-page > any other tab goes to the Dashboard > login / recovery / signup / pricing go to the landing page.
+//   the step before this one (v0.3.211/212, TAB TRAIL below: the tab visited just before, or the sub-tab / Settings page
+//   before this one; with nothing recorded behind it, the Dashboard) > login / recovery / signup / pricing go to the landing page.
 // Nothing is pushed per screen or pop-up. (The old way grew the history without limit, so "press back again to exit"
 // could never leave the app, and the first press was swallowed because the hidden book editor looked open.)
 // At the root (Dashboard, landing) the first press shows "Press back again to exit" and leaves the base entry exposed
@@ -28990,6 +29127,163 @@ var _bk = { seeded: false, exitOpen: false, exitTimer: null, leave: null };
 // Kept so older call sites keep working; nothing is pushed per screen any more.
 function _pushNav() {}
 function _currentNavLevel() { return 0; }
+
+// ── TAB TRAIL (v0.3.211; sub-tabs and the till round trip added in v0.3.212) ─────────────────────────────────────────
+// Back retraces what the person did in the order they did it. Dashboard > Inventory > Commodities > Staff, then Back goes to
+// Commodities, then Inventory, then the Dashboard, and only ON the Dashboard does "Press back again to exit" apply. From any
+// other tab Back never leaves the app: if nothing is recorded behind a tab, it goes to the Dashboard.
+//   - A step is either a change of tab, or a change of the view INSIDE a tab: a sub-tab (Staff > Logs > Payments), the commodity
+//     picked on Commodities, or a Settings page (Settings menu > Account). Each entry remembers the tab, that tab's own view and
+//     how far down the page the person was, and Back puts all three back.
+//   - Every step is kept, even to a place visited before (Inventory > Commodities > Inventory takes three presses).
+//     Showing the same view again (a refresh, a data change) is not a step. Capped at _BK_TRAIL_MAX; the oldest go first.
+//   - Opening the Dashboard clears the trail: the Dashboard is home.
+//   - Two changes in the same breath (code that opens Settings and then a Settings page) count as one step: the first was
+//     never on screen long enough to go back to (_BK_SUB_SETTLE_MS).
+//   - The in-page arrow of a Settings page (backToSettingsMenu) UNDOES the step instead of adding one (_bkUndoNext).
+//   - The trail lives in memory and nothing is added to the browser history. It is also written to sessionStorage when the page
+//     is left (for the till through _bkGo(), or any reload) and read back once when the app signs the same person in again, so a
+//     trip to the till and back, or an update reload, returns to the tab that was open with the trail intact. It is cleared by
+//     logout, by a different login, and after Gate.POS_SESSION_MS (12 h). _BK_RESUME = false puts the old behaviour back
+//     (coming back always opens the Dashboard). A closed app starts at the Dashboard: sessionStorage does not outlive it.
+//   - showTab() is the only place a tab is entered, and render() the only place a view is drawn, so those two record.
+//   - Why _bkCur and not TAB: some callers set TAB (and the sub-tab) just BEFORE calling showTab, so at that moment TAB already
+//     names the tab being opened. _bkCur is the tab showTab last put on screen. For the same reason the view a tab was left in
+//     is the one last DRAWN (_bkSubVars), not whatever the variables hold now; and it is read again AFTER a draw, because a
+//     draw may settle a value itself (Commodities picks the first commodity when none is chosen).
+var _bkTabs = [];
+var _bkCur = 'dashboard';
+var _bkWalking = false;        // true while Back itself changes the screen, so walking back is not recorded as a new step
+var _bkUndoNext = false;       // true while an in-page "back" arrow redraws: the change undoes the last step instead of adding one
+var _BK_TRAIL_MAX = 100;
+var _BK_SUB_SETTLE_MS = 150;
+var _bkSubTab = '', _bkSubVars = null, _bkSubSig = 'null', _bkSubAt = 0;
+var _BK_RESUME = true;
+var _BK_TRAIL_KEY = 'mdm_tab_trail';
+var _BK_TABS_OK = ['dashboard', 'general', 'maize', 'staff', 'books', 'contacts', 'settings'];
+
+function _bkTabVars(tab) {     // the view that belongs to each tab
+  if (tab === 'general')  return { GTAB: GTAB, BTAB: BTAB };
+  if (tab === 'maize')    return { MTAB: MTAB, CCOM: CCOM, BTAB: BTAB };
+  if (tab === 'staff')    return { STAB: STAB };
+  if (tab === 'contacts') return { CTAB: CTAB };
+  if (tab === 'settings') return { SETTINGS_VIEW: SETTINGS_VIEW };
+  return null;
+}
+function _bkSig(v) { return JSON.stringify(v || null); }
+function _bkSetVars(v) {
+  if (!v || typeof v !== 'object') return;
+  var ok = function (k) { return typeof v[k] === 'string'; };
+  if (ok('GTAB')) GTAB = v.GTAB;
+  if (ok('MTAB')) MTAB = v.MTAB;
+  if (ok('CCOM')) CCOM = v.CCOM;
+  if (ok('STAB')) STAB = v.STAB;
+  if (ok('CTAB')) CTAB = v.CTAB;
+  if (ok('BTAB')) BTAB = v.BTAB;
+  if (ok('SETTINGS_VIEW')) SETTINGS_VIEW = v.SETTINGS_VIEW;
+}
+function _bkTabReset() {
+  _bkTabs = []; _bkCur = 'dashboard'; _bkSubTab = ''; _bkSubVars = null; _bkSubSig = 'null';
+  try { sessionStorage.removeItem(_BK_TRAIL_KEY); } catch (e) {}
+}
+function _bkPush(entry) {
+  _bkTabs.push(entry);
+  if (_bkTabs.length > _BK_TRAIL_MAX) _bkTabs.shift();
+}
+
+// A change of TAB. Called by showTab() with the tab about to show, BEFORE anything on screen changes (the content area still holds the old tab).
+function _bkTabNav(tab) {
+  if (!_bkTabs) return;                                    // showTab() ran before this script reached the line above
+  try {
+    if (_bkWalking) { _bkCur = tab; return; }              // Back is walking down the trail
+    if (tab === 'dashboard') { _bkTabs.length = 0; _bkCur = 'dashboard'; return; }
+    if (tab === _bkCur) return;                            // the same tab again: not a step
+    var c = document.getElementById('content');
+    _bkPush({ tab: _bkCur, y: c ? c.scrollTop : 0, v: (_bkSubTab === _bkCur ? _bkSubVars : _bkTabVars(_bkCur)) });
+    _bkCur = tab;
+  } catch (e) { console.warn('tab trail:', e); }
+}
+
+// A change of VIEW inside a tab. Called at the top of render(), before anything is drawn (the content area still shows the old view).
+function _bkSubNote() {
+  if (!_bkTabs) return;
+  try {
+    var now = _bkTabVars(TAB), sig = _bkSig(now);
+    if (_bkSubTab !== TAB) { _bkSubTab = TAB; _bkSubVars = now; _bkSubSig = sig; _bkSubAt = Date.now(); return; }   // first draw of this tab: where it starts
+    if (sig === _bkSubSig) return;
+    var prev = _bkSubVars, t = Date.now(), settled = (t - _bkSubAt) >= _BK_SUB_SETTLE_MS;
+    _bkSubVars = now; _bkSubSig = sig; _bkSubAt = t;
+    if (_bkWalking || TAB !== _bkCur) return;
+    if (_bkUndoNext) {                                     // an in-page back arrow: if it lands where the last step came from, that step is undone
+      var top = _bkTabs[_bkTabs.length - 1];
+      if (top && top.tab === TAB && _bkSig(top.v) === sig) { _bkTabs.pop(); return; }
+    }
+    if (!settled) return;
+    var c = document.getElementById('content');
+    _bkPush({ tab: TAB, y: c ? c.scrollTop : 0, v: prev });
+  } catch (e) { console.warn('tab trail:', e); }
+}
+// Called at the end of a draw: takes the view as it now stands as the new baseline, whatever the draw settled by itself.
+function _bkSubSync() {
+  try { _bkSubTab = TAB; _bkSubVars = _bkTabVars(TAB); _bkSubSig = _bkSig(_bkSubVars); } catch (e) {}
+}
+
+// The phone's Back: one step back. Returns true when it went somewhere; false when there is nothing to go back to.
+function _bkTabBack() {
+  if (TAB === 'dashboard') { _bkTabs.length = 0; _bkCur = 'dashboard'; return false; }   // home: the caller opens the exit step
+  var e = _bkTabs.pop();
+  while (e && e.tab === TAB && _bkSig(e.v) === _bkSig(_bkTabVars(TAB))) e = _bkTabs.pop();   // never "go back" to the screen already showing
+  _bkWalking = true;
+  try {
+    if (!e) {
+      if (TAB === 'settings' && SETTINGS_VIEW !== 'menu') { backToSettingsMenu(); return true; }   // nothing recorded (a restored session): up to the Settings menu
+      return false;
+    }
+    _bkSetVars(e.v);
+    showTab(e.tab);                                        // a tab this login may no longer open comes back as the Dashboard
+    var c = document.getElementById('content');
+    if (c && e.y) c.scrollTop = e.y;
+    return true;
+  } finally { _bkWalking = false; }
+}
+
+// ── the trail across a page change (till, update reload) ──
+function _bkTrailSave() {
+  try {
+    if (!_BK_RESUME || !USER || !_bkTabs) return;
+    var c = document.getElementById('content');
+    sessionStorage.setItem(_BK_TRAIL_KEY, JSON.stringify({
+      u: String(USER.username).toLowerCase(), t: Date.now(), tabs: _bkTabs, cur: _bkCur,
+      v: (_bkSubTab === _bkCur ? _bkSubVars : null), y: c ? c.scrollTop : 0
+    }));
+  } catch (e) {}
+}
+// Read back ONCE, when the same person is signed in again after the page was left. True when it put the person back on the tab they had open.
+function _bkTrailResume() {
+  var raw = null;
+  try { raw = sessionStorage.getItem(_BK_TRAIL_KEY); sessionStorage.removeItem(_BK_TRAIL_KEY); } catch (e) {}
+  if (!raw || !_BK_RESUME || !USER) return false;
+  try {
+    var s = JSON.parse(raw), max = (typeof Gate !== 'undefined' && Gate.POS_SESSION_MS) || 43200000;
+    if (!s || s.u !== String(USER.username).toLowerCase() || !(Date.now() - s.t < max)) return false;
+    if (_BK_TABS_OK.indexOf(s.cur) < 0 || s.cur === 'dashboard') return false;
+    var tabs = (Array.isArray(s.tabs) ? s.tabs : [])
+      .filter(function (x) { return x && _BK_TABS_OK.indexOf(x.tab) >= 0; })
+      .map(function (x) { return { tab: x.tab, y: Number(x.y) || 0, v: (x.v && typeof x.v === 'object') ? x.v : null }; })
+      .slice(-_BK_TRAIL_MAX);
+    _bkWalking = true;
+    try {
+      _bkSetVars(s.v);
+      showTab(s.cur);
+      var c = document.getElementById('content');
+      if (c && Number(s.y)) c.scrollTop = Number(s.y);
+    } finally { _bkWalking = false; }
+    if (TAB !== s.cur) { _bkTabReset(); return true; }     // this login may not open that tab any more: it is on the Dashboard with an empty trail
+    _bkTabs = tabs;
+    return true;
+  } catch (e) { return false; }
+}
+try { addEventListener('pagehide', _bkTrailSave); } catch (e) {}
 
 function _bkVis(el) {
   try { return !!el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0; }
@@ -29013,6 +29307,7 @@ function _bkSeed() {
 
 // Go to another page of the app without leaving history entries behind: pop the guard, then replace.
 function _bkGo(url) {
+  _bkTrailSave();   // v0.3.212: the tab trail goes with the person to the till and comes back with them
   var s = history.state;
   if (!(s && s.mdmGuard)) { location.replace(url); return; }
   _bk.leave = function () { _bk.leave = null; location.replace(url); };
@@ -29041,8 +29336,8 @@ function _bkCloseTop() {
 
   if (_bkVis(document.getElementById('blocked-screen'))) return false;
   if (_bkVis(document.getElementById('main-hdr'))) {
-    if (TAB === 'settings' && SETTINGS_VIEW !== 'menu') { backToSettingsMenu(); return true; }
-    if (TAB !== 'dashboard') { showTab('dashboard'); return true; }
+    if (_bkTabBack()) return true;                                               // v0.3.211/212: the step before this one (a tab, or a view inside it; a Settings page goes up to the menu)
+    if (TAB !== 'dashboard') { showTab('dashboard'); return true; }              // nothing recorded behind it: never exit from here, go home
     return false;
   }
   if (_bkVis(document.getElementById('login-screen'))) { showLanding(); return true; }
@@ -29289,7 +29584,7 @@ setTimeout(async ()=>{
           if(!(DATA.depotInfo&&DATA.depotInfo.setupDone)){
             if(USER.role==='admin'){ showDepotSetupModal(); }
           } else {
-            showTab('dashboard');
+            if (!_bkTrailResume()) showTab('dashboard');   // v0.3.212: back from the till or an update reload: the tab that was open, trail intact
             maybeShowFirstRun();
           }
           scheduleFbSync();
