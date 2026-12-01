@@ -25,7 +25,19 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.216 (2026-12-01) — Books step 10: the full Word toolbar (index.html, sw.js)
+// Current version: v0.3.221 (2026-12-02) — Shorter sign-up: no Province, no Confirm password, no Currency, no Tip box or long hints, and no setup checklist pop-up after sign-in (index.html, sw.js; NO rules change)
+//   - Step 1: the Province / State field is gone (Settings → Company info still has it).
+//   - Step 2: Confirm password is gone, replaced by a show-password eye on the Password field. Currency is no longer asked: it follows the country chosen on step 1 (Zambia gives ZMW; a country whose currency is not in the list gets USD) and is changed in Settings → Display Preferences.
+//     The Tip box and the grey hints under Email and Currency are gone.
+//   - The Setup Checklist screen no longer opens by itself after the first sign-in. It is still there from ☰ menu → Setup Checklist, the two Settings buttons and the guide; the "Don't Show Again" button is gone because nothing pops up any more.
+// Previous version: v0.3.220 (2026-12-02) — Deleting the account in the app now shows in the admin app (index.html, sw.js, mdm-admin.html, database_rules.json: RULES CHANGE, publish database_rules.json first)
+//   - WHY: the app's Delete My Account removed depots/<id> and usernames/*, but the admin app lists companies from licenses/<id> (plus licenseContacts and subscriptionRequests), which the rules let only the operator change.
+//     So a deleted company stayed in the admin list for ever, still marked Trial or Active.
+//   - WHAT: before the cloud data is removed, the app writes a small note, deletedAccounts/<id> = { deletedAt, source:'app' } (new node: the owner may write it, only the operator may read it). The admin app reads the notes,
+//     checks depots/<id>/authorizedUids is really gone, and shows that card as DELETED BY OWNER (last in the list, no activate / renew / suspend, not counted in the totals or the pending count).
+//     One button, Remove record, clears licenses, licenseContacts, subscriptionRequests and the note. The licence record is kept until the operator removes it (accounting).
+//   - If the rules are not published yet the note fails quietly and the deletion still works; the admin app then behaves as before.
+// Previous version: v0.3.216 (2026-12-01) — Books step 10: the full Word toolbar (index.html, sw.js)
 //   - WHY: the Word editor's toolbar had bold / italic / underline, three alignments drawn as ⬛ ≡ ⬜, two lists, a table, a four-step Size list and a Style list. No undo, no font, no colours, no link, no picture, no page break,
 //     nothing to change a table once it was in, no find, and no button had a name a screen reader could read.
 //   - WHAT: the toolbar is now: Undo and Redo; Bold, Italic, Underline; Text colour and Highlight colour (a box of named swatches, plus Automatic / No highlight); four alignments with line icons (left, centre, right, justify); Bullet and
@@ -3533,7 +3545,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.219';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.221';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
