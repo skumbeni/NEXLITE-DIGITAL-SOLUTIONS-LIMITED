@@ -25,7 +25,21 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.212 (2026-12-01) — Back also retraces sub-tabs and Settings pages, and the trail survives a trip to the till (index.html, sw.js)
+// Current version: v0.3.215 (2026-12-01) — On Android every Install button downloads app.apk (index.html, sw.js)
+//   - WHY: the Install buttons gave a browser home-screen install. The Android app is the file app.apk in the same folder as the app, and the person wants every Install button to give that one.
+//   - WHAT: on an Android phone the landing page's Install app buttons (hero, top bar, \"Install it like an app\" section) and Settings > Install on This Phone all download app.apk, then a box tells the person
+//     to open the file, allow installs from the browser if Android asks, and tap Install, with a Tap here to download again link. Settings shows the button on Android even when Chrome has offered no install box.
+//     PC and iPhone are unchanged (the browser's own install box, or the steps for that browser). The wording of the Android line in the landing page section and the two notes now says download, not home screen.
+//   - NOT OFFERED: inside the app itself (Median, or any Android WebView, which carries \"; wv)\" in its user agent), in Play mode (?src=play), and once the app is installed (standalone). The Play version never points out of Play.
+//   - HOW: _canOfferApk() / _apkDownload() / _apkUrl() in index.html (next to the landing install code); lpInstallApp() and triggerAppInstall() call _apkDownload() first on Android; _refreshInstallButton() and
+//     _refreshLandingInstall() follow it. The link is app.apk next to the page (same folder), a plain download link, so the phone shows its own download bar. sw.js now lets any .apk request go straight to the network:
+//     before, a download started by a tap counted as a page load, so the file would have been copied into the cache and, on a slow signal, the app shell could have been saved in its place.
+//   - NOT CHANGED: manifest.json, the icons, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, the precache list (app.apk is NOT precached), anything stored or synced, the PC / iPhone install.
+//   - NOT CHECKED: on a phone. The new functions were run against stubs (Android Chrome, Android WebView, Play mode, installed, iPhone, PC) and both files were syntax-checked. Not seen: Android's \"Install unknown apps\" screen,
+//     Chrome's \"this type of file can harm your device\" warning, or Play Protect on app.apk. app.apk itself is not changed by this version; a new APK has to be signed with the same key as the old one to install over it.
+//   - Ships on top of v0.3.214 (index.html + sw.js; pos.html as there). Note: this header has no entry for v0.3.213 or v0.3.214.
+//
+// Previous version: v0.3.212 (2026-12-01) — Back also retraces sub-tabs and Settings pages, and the trail survives a trip to the till (index.html, sw.js)
 //   - WHY: v0.3.211 left two things out. A change of sub-tab inside a tab (Staff > Logs > Payments > Leave) was not a step, so one press jumped past all of them; and the trail was lost when the person went to the till
 //     and came back (or the app reloaded for an update), which always opened the Dashboard.
 //   - WHAT (sub-tabs): every change of view inside a tab is now a step, in the order it was made: the sub-tab of Staff, Contacts, Inventory (General) and Commodities, the commodity picked on Commodities, and the
@@ -3489,7 +3503,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.214';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.215';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
@@ -3630,6 +3644,10 @@ self.addEventListener('fetch', e => {
 
   // Only handle GET — never intercept POST/PUT/DELETE (Firebase writes must go to network)
   if (req.method !== 'GET') return;
+
+  // v0.3.215: the Android app file (app.apk) is a download, not a page. A tap on Install starts it as a navigation, and the rules below would
+  // store the whole file in the cache and, on a slow signal, answer with the app shell instead of the file. Leave it to the browser.
+  if (/\.apk(\?|#|$)/i.test(url)) return;
 
   // Firebase REST & auth endpoints — network-only, never cache
   // Caching auth/data responses would serve stale license or data reads offline

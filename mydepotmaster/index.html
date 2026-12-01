@@ -2085,7 +2085,7 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
       <div class="lp-inst-grid">
         <div class="lp-inst"><svg class="lp-ic" aria-hidden="true"><use href="#lp-phone"/></svg><div><h3>On your phone</h3>
           <ol>
-            <li><b>Android, in Chrome:</b> tap Install app below, then Install. Or open the three-dot menu and choose Install app.</li>
+            <li><b>Android:</b> tap Install app below to download the app, then open the downloaded file and tap Install. Android may ask you once to allow installs from your browser.</li>
             <li><b>iPhone, in Safari:</b> tap the Share button, then Add to Home Screen.</li>
           </ol></div></div>
         <div class="lp-inst"><svg class="lp-ic" aria-hidden="true"><use href="#lp-desktop"/></svg><div><h3>On your PC</h3>
@@ -7018,7 +7018,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.214';
+const SW_VERSION  = 'v0.3.215';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -7169,6 +7169,9 @@ function _refreshInstallButton() {
   if (_isAppInstalled) {
     btn.style.display = 'none';
     if (note) note.textContent = 'This app is already installed on this device.';
+  } else if (_canOfferApk()) {   // v0.3.215: on Android the button downloads app.apk
+    btn.style.display = 'block';
+    if (note) note.textContent = 'Download the Android app and install it on this phone. Android may ask you once to allow installs from this browser.';
   } else if (_deferredInstallPrompt) {
     btn.style.display = 'block';
     if (note) note.textContent = "Add Shop Inventory & Sales Manager to your home screen so it opens like a normal app and works offline once loaded.";
@@ -7179,6 +7182,7 @@ function _refreshInstallButton() {
 }
 
 async function triggerAppInstall() {
+  if (_canOfferApk()) { _apkDownload(); return; }   // v0.3.215: Android installs app.apk, the same file from Settings and from the landing page
   if (!_deferredInstallPrompt) {
     showToast('Look for the install icon in your address bar, or use your browser menu.');
     return;
@@ -7204,7 +7208,7 @@ async function triggerAppInstall() {
 // or after the box was dismissed) it shows the steps for that browser instead. Hidden when the app is already installed,
 // inside the Play / Median app, and in Play mode.
 function _lpIsNativeShell() {
-  try { return (typeof median !== 'undefined') || /gonative|median/i.test(navigator.userAgent || ''); } catch (e) { return false; }
+  try { return (typeof median !== 'undefined') || /gonative|median/i.test(navigator.userAgent || '') || /;\s*wv\)/.test(navigator.userAgent || ''); } catch (e) { return false; }   // v0.3.215: "; wv)" is Android's WebView marker, so the app's own window never offers to install itself
 }
 
 function _refreshLandingInstall() {
@@ -7213,9 +7217,11 @@ function _refreshLandingInstall() {
     if (!ls) return;
     ls.classList.toggle('lp-no-install', !!(_isAppInstalled || window.PLAY_MODE || _lpIsNativeShell()));
     const note = document.getElementById('lp-install-note');
-    if (note) note.textContent = _deferredInstallPrompt
-      ? 'Tap Install app, then confirm. No app store needed.'
-      : 'Tap Install app and we will show the steps for your browser. No app store needed.';
+    if (note) note.textContent = _canOfferApk()
+      ? 'Tap Install app to download the Android app, then open the file to install it. No app store needed.'
+      : (_deferredInstallPrompt
+        ? 'Tap Install app, then confirm. No app store needed.'
+        : 'Tap Install app and we will show the steps for your browser. No app store needed.');
   } catch (e) { /* landing page is not critical to start-up */ }
 }
 
@@ -7240,9 +7246,45 @@ const _LP_INSTALL_HELP = {
   other:   { t: 'Install the app', s: ['Look for an <b>install icon</b> in the address bar, or open your browser menu.', 'Choose <b>Install app</b> or <b>Add to Home screen</b>.'], n: 'Chrome, Edge and Safari all support this.' }
 };
 
-function _lpInstallHelp() {
+// ── ANDROID APP FILE (v0.3.215) ──────────────────────────────────────────────
+// On an Android phone every Install button (landing page hero, top bar, "Install it like an app" section, and Settings >
+// Install on This Phone) downloads the same file, app.apk, from the same folder as this page. PC and iPhone keep the browser's
+// own install. Not offered inside the app itself (Play / Median / WebView), in Play mode, or once the app is installed.
+const _APK_FILE = 'app.apk';
+
+function _isAndroidDevice() {
+  try { if (navigator.userAgentData && navigator.userAgentData.platform === 'Android') return true; } catch (e) {}
+  return /Android/i.test(navigator.userAgent || '');
+}
+
+function _canOfferApk() {
+  return _isAndroidDevice() && !_isAppInstalled && !window.PLAY_MODE && !_lpIsNativeShell();
+}
+
+function _apkUrl() {
+  try { return new URL(_APK_FILE, location.href).href; } catch (e) { return _APK_FILE; }
+}
+
+function _apkDownload() {
+  const url = _apkUrl();
+  try {
+    const a = document.createElement('a');
+    a.href = url; a.download = _APK_FILE; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { try { a.remove(); } catch (e) {} }, 1000);
+  } catch (e) { try { location.href = url; } catch (e2) {} }
+  _lpInstallHelp({
+    t: 'Install the Android app',
+    s: ['Your download has started. When it finishes, tap the download message, or open <b>' + _APK_FILE + '</b> in your Downloads folder.',
+        'If Android says it cannot install apps from this source, tap <b>Settings</b>, turn on <b>Allow from this source</b> for your browser, then go back.',
+        'Tap <b>Install</b>, then <b>Open</b>.'],
+    n: 'Download did not start? <a href="' + url + '" download="' + _APK_FILE + '" style="color:var(--lp-accent);font-weight:600">Tap here to download again</a>.'
+  });
+}
+
+function _lpInstallHelp(custom) {
   const old = document.getElementById('lp-ins-ov'); if (old) old.remove();
-  const h = _LP_INSTALL_HELP[_lpPlatform()] || _LP_INSTALL_HELP.other;
+  const h = custom || _LP_INSTALL_HELP[_lpPlatform()] || _LP_INSTALL_HELP.other;
   const prevFocus = document.activeElement;
   const ov = document.createElement('div');
   ov.id = 'lp-ins-ov'; ov.className = 'lp-ins-ov';
@@ -7266,6 +7308,7 @@ function _lpInstallHelp() {
 
 function lpInstallApp() {
   if (_isAppInstalled) { showToast('The app is already installed on this device.'); return; }
+  if (_canOfferApk()) { _apkDownload(); return; }                // v0.3.215: Android downloads app.apk
   if (_deferredInstallPrompt) { triggerAppInstall(); return; }   // browser's own install box
   _lpInstallHelp();                                              // otherwise show the steps for this browser
 }
