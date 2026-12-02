@@ -25,7 +25,12 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.221 (2026-12-02) — Shorter sign-up: no Province, no Confirm password, no Currency, no Tip box or long hints, and no setup checklist pop-up after sign-in (index.html, sw.js; NO rules change)
+// Current version: v0.3.223 (2026-12-02) — Switching between depots (extra sites) now works with no internet too (index.html, sw.js; NO rules change)
+//   - The phone keeps a saved copy of every other depot (opened or listed while there was signal) in its own storage. With no signal the switch swaps the working depot for that copy, the same swap the online switch makes.
+//   - The depot you leave is kept on the phone and uploads the next time you open it with signal. A copy that holds waiting changes is never replaced by the cloud's version, and it wins when the depot is opened; the sync then merges the two.
+//   - Who may open a copy with no signal: only a person the cloud already confirmed as an admin of that depot (remembered), so no one gets in who would not get in online. A paid site keeps its plan with no signal (its signed licence is saved with the copy).
+//   - The switcher and My Sites say, for each depot, "ready without internet", "not on this phone yet" or "changes waiting to upload". sw.js was at v0.3.221 while index.html was v0.3.222; both are v0.3.223 now.
+// Previous version: v0.3.221 (2026-12-02) — Shorter sign-up: no Province, no Confirm password, no Currency, no Tip box or long hints, and no setup checklist pop-up after sign-in (index.html, sw.js; NO rules change)
 //   - Step 1: the Province / State field is gone (Settings → Company info still has it).
 //   - Step 2: Confirm password is gone, replaced by a show-password eye on the Password field. Currency is no longer asked: it follows the country chosen on step 1 (Zambia gives ZMW; a country whose currency is not in the list gets USD) and is changed in Settings → Display Preferences.
 //     The Tip box and the grey hints under Email and Currency are gone.
@@ -3545,7 +3550,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.221';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.223';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

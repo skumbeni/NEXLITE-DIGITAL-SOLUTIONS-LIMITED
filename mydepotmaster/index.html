@@ -5977,10 +5977,13 @@ let _siteSwitching = false;
 // push what can go now (best effort, 8 seconds at most, never blocks the switch) and count what is left. Nothing is lost either way: what is left
 // stays on this phone under this depot and goes up when you come back to it (the nightly check only warns about records that are not up yet).
 function _siteWithin(ms, p) { let h; return Promise.race([Promise.resolve(p), new Promise(r => { h = setTimeout(r, ms); })]).finally(() => clearTimeout(h)); }
-async function siteFlushTill() {
+// v0.3.223: `upload` false (no signal, or the depot could not be saved) skips the uploads and only counts what is left; no argument = upload, as before.
+async function siteFlushTill(upload) {
   let left = 0;
-  try { if (typeof salesSync === 'function') await _siteWithin(8000, salesSync()); } catch (e) { console.warn('site switch: sales upload failed', e); }
-  try { if (typeof _shifts === 'function' && typeof _salesCloud === 'function') await _siteWithin(8000, _shifts().push(_salesCloud())); } catch (e) { console.warn('site switch: shift upload failed', e); }
+  if (upload !== false) {
+    try { if (typeof salesSync === 'function') await _siteWithin(8000, salesSync()); } catch (e) { console.warn('site switch: sales upload failed', e); }
+    try { if (typeof _shifts === 'function' && typeof _salesCloud === 'function') await _siteWithin(8000, _shifts().push(_salesCloud())); } catch (e) { console.warn('site switch: shift upload failed', e); }
+  }
   try {
     if (typeof _sales === 'function') left += Number(await _sales().pending()) || 0;
     if (typeof _returns === 'function') left += Number(await _returns().pending()) || 0;
@@ -6037,18 +6040,24 @@ async function siteFetchTargetDepot(targetId) {
 //   - the old depot's trialStart is NOT carried over (doLogin keeps the earlier of the two, which for a site would copy the main depot's older trial clock onto it);
 //   - DATA.installId is set from the depot asked for, so a blob without one cannot leave this phone on the default id.
 // Returns true once swapped. Returns false, with nothing changed, when `fetched` is not a usable blob for this target.
-function siteSwapLocalDepot(targetId, fetched) {
+// v0.3.223 (switching while offline): `opts` is for a depot that comes from the COPY kept on this phone instead of from the cloud.
+//   keepStamps: leave _syncTs / _lastFbSync as the copy has them (the copy was not just downloaded, so it must not claim it was just synced);
+//   baseline:   the cloud-as-last-seen record saved with the copy, so rows deleted here while offline are still sent as deletions at the next sync.
+function siteSwapLocalDepot(targetId, fetched, opts) {
   const id = String(targetId || '');
   if (!id || !fetched || typeof fetched !== 'object' || !fetched._v) return false;
   if (typeof fetched.installId === 'string' && fetched.installId && fetched.installId !== id) return false;
   // 1. the depot itself, built the way doLogin builds it
   DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), fetched);
   DATA.installId = id;
-  DATA._syncTs = fetched._syncTs || Date.now();
-  DATA._lastFbSync = Date.now();
+  if (!(opts && opts.keepStamps)) {
+    DATA._syncTs = fetched._syncTs || Date.now();
+    DATA._lastFbSync = Date.now();
+  }
   _persistInstallId(id);
   DATA = _stampItemIds(DATA);
   sv(DATA);
+  try { if (opts && opts.baseline && opts.baseline.v === 2 && opts.baseline.key === id) _fbBaselineSet(opts.baseline); } catch (e) {}
   // 2. what _doLogoutNow clears, so the next depot starts fresh
   TAB = 'dashboard';
   _bkTabReset();                                                   // the tab trail
@@ -6110,8 +6119,16 @@ function siteSwitchInPlace(r) {
   try {
     const id = r && r.target && r.target.installId;
     if (!r || !r.skipLogin || !r.fetched || !id) return { ok: false, why: 'unknown' };
-    if (!siteSwapLocalDepot(id, r.fetched)) return { ok: false, why: 'swap' };
-    siteResetLicense();
+    // v0.3.223 (switching while offline): keep the depot being left on this phone, with anything typed since siteSwitchPrepare saved it. No await: the copy is built
+    // before the swap and the write carries on by itself.
+    try {
+      const b = siteSnapBuild(!!r.leaveDirty || DATA._v !== r.vAtSync, (_siteSnapIdxMem || {})[DATA.installId] || null, { allow: [_siteWho(r.target)] });
+      if (b) _siteSnapIdbPut(b.snap.id, b.snap, b.entry).catch(e => console.warn('site switch: copy of the depot left was not kept', e));
+    } catch (e) { console.warn('site switch: copy of the depot left was not built', e); }
+    if (!siteSwapLocalDepot(id, r.fetched, { keepStamps: !!r.fromCopy, baseline: r.fromCopy ? r.baseline : null })) return { ok: false, why: 'swap' };
+    // The licence: a depot opened from its copy gets the licence that was saved with it (checked for tampering by siteSwitchPrepare), so a paid site keeps its plan with no signal.
+    // Anything else starts from the trial clock until checkLicense answers, as before.
+    if (!(r.fromCopy && r.licenseRaw && siteRestoreLicense(r.licenseRaw))) siteResetLicense();
     const p = siteSwitchPickUser(r.target);
     if (!p.ok) return { ok: false, why: p.why, msg: p.msg || '' };
     _enterSession(p.user, 'switch');
@@ -6121,38 +6138,260 @@ function siteSwitchInPlace(r) {
     return { ok: false, why: 'error' };
   }
 }
+// v0.3.223 (switching while offline): THE COPIES. A phone still holds one depot at a time as its working copy (the one the app and the till read), but it now also keeps a
+// saved copy of every other depot it has opened or been told about while it had signal. With no signal (or a signal too weak to save), a switch swaps the working copy for
+// the saved one: the same swap the online switch makes, with the data taken from the phone instead of the cloud.
+//   - A copy is stored in the same IndexedDB store as the depot itself, under 'siteSnap:<installId>'. A small index ('siteSnapIdx') says when each copy was saved, whether it
+//     holds changes the cloud has not got yet ("dirty") and who may open it, so the screens never have to load a whole depot just to show a label.
+//   - A dirty copy is NEVER replaced by the cloud's version, and it wins over the cloud when the depot is opened: the sync that follows merges the two.
+//   - Who may open a copy without the cloud saying so: the Firebase session (uid) or the login (depot:username) that the cloud confirmed earlier. That is the same person the online
+//     check would let through; it is just remembered. A person the cloud has never confirmed still gets the password screen.
+//   - Each copy also carries the licence that was current when it was saved (so a paid site keeps its plan offline) and the sync baseline (so deletions made offline still sync).
+const SITE_SNAP_PREFIX  = 'siteSnap:';
+const SITE_SNAP_INDEX   = 'siteSnapIdx';
+const SITE_SNAP_MAXLIST = 12;                       // uids / logins remembered per copy
+let _siteSnapIdxMem = null;                         // the index, in memory (id -> { savedAt, dirty, cloudTs, uids, allow, lic })
+let _siteSnapBusy = false;
+function _siteCapList(list, add) {
+  const a = Array.isArray(list) ? list.filter(x => typeof x === 'string' && x) : [];
+  if (add && typeof add === 'string' && a.indexOf(add) < 0) a.push(add);
+  return a.slice(-SITE_SNAP_MAXLIST);
+}
+// "who is switching": the depot this person is in and the login they hold there. After a switch the same person carries on as the target's owner login, so the target's
+// identity is what a copy of the depot being LEFT remembers (they may come back).
+function _siteWho(entry) {
+  const inst = entry ? entry.installId : (DATA && DATA.installId), user = entry ? entry.username : (USER && USER.username);
+  return (inst && user) ? String(inst) + ':' + String(user).trim().toLowerCase() : '';
+}
+function siteSnapAllows(ix) {
+  if (!ix || typeof ix !== 'object') return false;
+  const uid = _siteFbUid();
+  if (uid && Array.isArray(ix.uids) && ix.uids.indexOf(uid) >= 0) return true;
+  const who = _siteWho(null);
+  return !!who && Array.isArray(ix.allow) && ix.allow.indexOf(who) >= 0;
+}
+function _siteSnapIdbGet(keys) {
+  return openIDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly'), st = tx.objectStore(IDB_STORE);
+    const reqs = keys.map(k => st.get(k));
+    tx.oncomplete = () => resolve(reqs.map(r => r.result || null));
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB read failed'));
+  }));
+}
+// One transaction writes the copy and its index entry together, so the index never names a copy that is not there. `snap` null = update the index entry only.
+function _siteSnapIdbPut(id, snap, entry) {
+  return openIDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite'), st = tx.objectStore(IDB_STORE);
+    let merged = null;
+    const g = st.get(SITE_SNAP_INDEX);
+    g.onsuccess = () => {
+      const idx = (g.result && typeof g.result === 'object') ? Object.assign({}, g.result) : {};
+      idx[id] = entry;
+      merged = idx;
+      if (snap) st.put(snap, SITE_SNAP_PREFIX + id);
+      st.put(idx, SITE_SNAP_INDEX);
+    };
+    tx.oncomplete = () => { if (merged) _siteSnapIdxMem = merged; resolve(true); };
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('IndexedDB write failed'));
+  }));
+}
+async function siteSnapIndex() {
+  if (_siteSnapIdxMem) return _siteSnapIdxMem;
+  try { const r = await _siteSnapIdbGet([SITE_SNAP_INDEX]); _siteSnapIdxMem = (r[0] && typeof r[0] === 'object') ? r[0] : {}; }
+  catch (e) { _siteSnapIdxMem = {}; }
+  return _siteSnapIdxMem;
+}
+async function siteSnapLoad(id) {
+  try {
+    const s = (await _siteSnapIdbGet([SITE_SNAP_PREFIX + id]))[0];
+    if (!s || s.v !== 1 || s.id !== id || !s.data || typeof s.data !== 'object' || !s.data._v) return null;
+    if (typeof s.data.installId === 'string' && s.data.installId && s.data.installId !== id) return null;
+    return s;
+  } catch (e) { return null; }
+}
+// Builds the copy of the depot that is open right now. Synchronous on purpose: siteSwitchInPlace calls it just before the swap, with no await in between.
+// `prev` is this depot's index entry (its remembered uids / logins carry over). The baseline must already be loaded (siteSwitchPrepare awaits _fbBaselineEnsure).
+function siteSnapBuild(dirty, prev, opts) {
+  opts = opts || {};
+  const id = DATA && DATA.installId;
+  if (!id || !DATA._v) return null;                                    // a depot that never saved has nothing worth keeping, and could not be opened from a copy
+  const uids = _siteCapList(prev && prev.uids, _siteFbUid());
+  let allow = _siteCapList(prev && prev.allow, null);
+  (opts.allow || []).forEach(w => { allow = _siteCapList(allow, w); });
+  let base = null;
+  try { const b = _fbBaselineFor(id); if (b) base = JSON.parse(JSON.stringify(b)); } catch (e) {}
+  let licRaw = '';
+  try { const raw = localStorage.getItem(LICENSE_CACHE_KEY); if (raw && raw.indexOf('"sig"') >= 0) licRaw = raw; } catch (e) {}
+  const data = JSON.parse(JSON.stringify(_stripSales(DATA)));          // without the till-sales overlay: the till keeps its own records
+  const savedAt = Date.now();
+  return {
+    snap:  { v: 1, id, savedAt, data, baseline: base, licenseRaw: licRaw },
+    entry: { savedAt, dirty: !!dirty, cloudTs: typeof data._syncTs === 'number' ? data._syncTs : null, uids, allow, lic: !!licRaw }
+  };
+}
+async function siteSnapSaveCurrent(dirty, opts) {
+  const idx = await siteSnapIndex();
+  try { await _fbBaselineEnsure(); } catch (e) {}
+  const b = siteSnapBuild(dirty, idx[DATA && DATA.installId] || null, opts);
+  if (!b) return false;
+  await _siteSnapIdbPut(b.snap.id, b.snap, b.entry);
+  return true;
+}
+// The licence as checkLicense works it out from the cloud record, signed the way saveCachedLicense signs it. Used for a depot we only downloaded (never opened), so that it
+// has a plan when it is opened with no signal. Same rules as checkLicense; `data` is the depot's own data (its tier is the fallback).
+function siteLicenseFromRecord(lic, data) {
+  if (!lic || typeof lic !== 'object') return null;
+  const now = Date.now();
+  const raw = lic.status || 'trial';
+  const licTrial = lic.trialStart || (data && data.trialStart) || now;
+  const activeUntil = lic.activeUntil || 0;
+  const eff = computeEffectiveStatus(raw, licTrial, activeUntil);
+  const daysLeft = eff === 'trial' ? trialDaysRemaining(licTrial) : eff === 'active' ? activeDaysRemaining(activeUntil) : 0;
+  const tier = (() => {
+    if (eff === 'trial') return TRIAL_TIER;
+    if (eff === 'trial_expired' || eff === 'trial_grace') return 'free';
+    if (eff === 'active' || eff === 'expired_grace') return Gate.normTier(lic.tier || (data && data.tier) || 'pro');
+    if (eff === 'expired') return 'free';
+    return Gate.normTier(lic.tier || (data && data.tier) || 'free');
+  })();
+  return { status: raw, effectiveStatus: eff, tier, suspendedMsg: lic.suspendedMsg || '', checkedAt: now, trialStart: licTrial, activeUntil, trialDaysLeft: daysLeft || 0, extraSitesOn: lic.extraSitesOn === true };
+}
+// A saved licence is only trusted when its signature checks out (the same check loadCachedLicense makes at start-up). '' = not usable.
+async function siteVerifiedLicenseRaw(raw) {
+  try {
+    const w = JSON.parse(raw);
+    if (!w || typeof w.data !== 'string' || typeof w.sig !== 'string') return '';
+    return (await hmac256('mdm_lic', w.data)) === w.sig ? raw : '';
+  } catch (e) { return ''; }
+}
+// Puts a verified saved licence in place of the one in memory and in the phone's licence cache (the till reads that cache). Synchronous; false = not usable, nothing changed.
+function siteRestoreLicense(raw) {
+  try {
+    const w = JSON.parse(raw);
+    if (!w || typeof w.data !== 'string' || typeof w.sig !== 'string') return false;
+    const c = JSON.parse(w.data);
+    if (!c || typeof c !== 'object' || !c.status) return false;
+    localStorage.setItem(LICENSE_CACHE_KEY, raw);
+    LICENSE = c;
+    try { applyLicenseMode(); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+// Keeps the copy of ANOTHER depot that was just downloaded (switching, or the background refresh). Never replaces a copy that holds changes the cloud does not have.
+// `opts.uid` is the Firebase session the cloud just confirmed as an admin of that depot. Best effort: it never throws.
+async function siteSnapSaveFetched(id, data, opts) {
+  try {
+    opts = opts || {};
+    if (!id || !data || typeof data !== 'object' || !data._v) return false;
+    const idx = await siteSnapIndex();
+    const prev = idx[id] || null;
+    if (prev && prev.dirty) return false;
+    let licRaw = '';
+    if (navigator.onLine && isFbConfigured()) {
+      try {
+        const lic = await fbGet('licenses/' + id);
+        const L = siteLicenseFromRecord(lic, data);
+        if (L) { const d = JSON.stringify(L); licRaw = JSON.stringify({ data: d, sig: await hmac256('mdm_lic', d) }); }
+      } catch (e) { /* the copy is still useful without it */ }
+    }
+    if (!licRaw && prev && prev.lic) { const old = await siteSnapLoad(id); if (old && old.licenseRaw) licRaw = old.licenseRaw; }
+    const clone = JSON.parse(JSON.stringify(data));
+    clone.installId = id;
+    const savedAt = Date.now();
+    const entry = { savedAt, dirty: false, cloudTs: typeof clone._syncTs === 'number' ? clone._syncTs : null,
+      uids: _siteCapList(prev && prev.uids, opts.uid || ''), allow: _siteCapList(prev && prev.allow, null), lic: !!licRaw };
+    await _siteSnapIdbPut(id, { v: 1, id, savedAt, data: clone, baseline: null, licenseRaw: licRaw }, entry);
+    return true;
+  } catch (e) { console.warn('site copy: could not keep the copy of ' + id, e); return false; }
+}
+// Keeps every other depot's copy up to date while there is signal, so that a switch with no signal has something to open. First time: one download per depot. After that:
+// one tiny read per depot (its cloud stamp), and a download only when the cloud copy has changed. Skips a copy that holds waiting changes, and any depot this phone's cloud
+// session is not an admin of.
+async function siteSnapRefreshOthers(force) {
+  if (_siteSnapBusy || _siteSwitching || !USER || !navigator.onLine || !isFbConfigured()) return false;
+  _siteSnapBusy = true;
+  try {
+    const idx = await siteSnapIndex();
+    for (const e of siteDirectory()) {
+      if (e.current || _siteSwitching || !navigator.onLine) continue;
+      const prev = idx[e.installId] || null;
+      if (prev && prev.dirty) continue;
+      const m = await siteCanSwitchWithoutLogin(e.installId);               // one tiny read: is this session an admin of that depot?
+      if (!m.ok) continue;
+      if (prev && !force) {
+        let ts = null;
+        try { ts = await fbGet('depots/' + e.installId + '/data/_syncTs'); } catch (x) { continue; }
+        if (typeof ts === 'number' && prev.cloudTs === ts) {
+          if (m.uid && (prev.uids || []).indexOf(m.uid) < 0) await _siteSnapIdbPut(e.installId, null, Object.assign({}, prev, { uids: _siteCapList(prev.uids, m.uid) }));
+          continue;                                                          // nothing changed in the cloud since the copy was made
+        }
+      }
+      const f = await siteFetchTargetDepot(e.installId);
+      if (f.ok) await siteSnapSaveFetched(e.installId, f.data, { uid: m.uid });
+    }
+    return true;
+  } catch (e) { console.warn('site copy: refresh failed', e); return false; }
+  finally { _siteSnapBusy = false; }
+}
+// Returns { ok:true, target, ... } once everything is ready and only the swap is left, or { ok:false, why }.
+//   why: busy | unknown | sync (online but this depot could not be saved, and no copy of the target to fall back on) | nocopy (no signal and no copy of the target on this phone) |
+//        storage (the copy of this depot or the hand-off could not be kept) | fetch (the target could not be downloaded, and no copy to fall back on).
 async function siteSwitchPrepare(targetId) {
   if (_siteSwitching) return { ok: false, why: 'busy' };
   const target = siteDirectory().find(e => e.installId === targetId);
   if (!target || target.current) return { ok: false, why: 'unknown' };
-  if (!navigator.onLine || !isFbConfigured()) return { ok: false, why: 'offline' };
   _siteSwitching = true;
   try {
+    const online = navigator.onLine && isFbConfigured();
+    // 1. this depot to the cloud, when there is signal. Without that, this depot is kept on the phone instead (step 5) and goes up the next time it is opened with signal.
     let saved = false;
-    try { saved = await doFbSync(); } catch (e) {}
-    if (!saved) return { ok: false, why: 'sync' };               // never sign out of a depot whose latest changes are not in the cloud
-    const unsent = await siteFlushTill();
-    if (!siteHandoffSet(siteBuildHandoff(target))) return { ok: false, why: 'storage' };
-    let skip = { ok: false, why: 'error' };   // v0.3.222: the membership check itself can never fail a switch
-    try { skip = await siteCanSwitchWithoutLogin(targetId); } catch (e) {}
-    try { console.info('site switch: can skip the login = ' + (skip.ok ? 'yes' : 'no (' + skip.why + ')')); } catch (e) {}
-    // Step 2: when the login can be skipped, download the target depot NOW, before anything on this phone changes.
-    //   - It came through: it rides along as `fetched` for step 3 to copy in.
-    //   - The rules refused the read (401 / 403): this session cannot open the depot without a password after all, so fall back to the ordinary sign-out and login screen.
-    //   - Any other failure (no signal, nothing saved there, wrong depot): stay in this depot, still signed in. The sign-out path would need the same download, so it would only strand the person at the login screen.
-    let fetched = null;
-    if (skip.ok) {
-      let f = { ok: false, why: 'network' };
-      try { f = await siteFetchTargetDepot(targetId); } catch (e) {}
-      try { console.info('site switch: target depot fetched = ' + (f.ok ? 'yes (_v ' + f.data._v + ')' : 'no (' + f.why + ')')); } catch (e) {}
-      if (f.ok) fetched = f.data;
-      else if (f.why === 'notmember') skip = { ok: false, why: 'datadenied' };
-      else {
-        try { localStorage.removeItem(SITE_HANDOFF_KEY); } catch (e) {}      // this switch is not happening: do not leave its hand-off behind
-        return { ok: false, why: 'fetch', detail: String(f.why || '') };
+    if (online) { try { saved = await doFbSync(); } catch (e) {} }
+    const vAtSync = DATA._v;
+    // 2. the copy of the target that this person may open on the phone's own say-so (they were confirmed by the cloud earlier)
+    const ix = (await siteSnapIndex())[targetId] || null;
+    let snap = (ix && siteSnapAllows(ix)) ? await siteSnapLoad(targetId) : null;
+    if (!saved && !snap) return { ok: false, why: online ? 'sync' : 'nocopy' };      // never leave a depot whose latest changes are neither in the cloud nor kept on the phone
+    const unsent = await siteFlushTill(saved);
+    try { await _fbBaselineEnsure(); } catch (e) {}
+    // 3. which depot data to open, and whether the login screen can be skipped
+    let skip = { ok: false, why: 'error' }, fetched = null, fromCopy = false;
+    if (!saved) {
+      skip = { ok: true, why: '' }; fetched = snap.data; fromCopy = true;
+    } else {
+      try { skip = await siteCanSwitchWithoutLogin(targetId); } catch (e) {}      // v0.3.222: the membership check itself can never fail a switch
+      try { console.info('site switch: can skip the login = ' + (skip.ok ? 'yes' : 'no (' + skip.why + ')')); } catch (e) {}
+      if (skip.ok) {
+        // A copy that holds changes made without signal wins over the cloud's version: the sync after the switch merges the two. (The cloud's version would lose them.)
+        if (ix && ix.dirty) {
+          if (!snap) snap = await siteSnapLoad(targetId);
+          if (snap) { fetched = snap.data; fromCopy = true; }
+        }
+        if (!fetched) {
+          let f = { ok: false, why: 'network' };
+          try { f = await siteFetchTargetDepot(targetId); } catch (e) {}
+          try { console.info('site switch: target depot fetched = ' + (f.ok ? 'yes (_v ' + f.data._v + ')' : 'no (' + f.why + ')')); } catch (e) {}
+          if (f.ok) {
+            fetched = f.data;
+            try { await siteSnapSaveFetched(targetId, f.data, { uid: skip.uid }); } catch (e) {}      // so the next switch to it can work with no signal
+          }
+          else if (f.why === 'notmember') skip = { ok: false, why: 'datadenied' };      // the rules refused the read: password screen after all
+          else if (snap) { fetched = snap.data; fromCopy = true; }                       // weak signal, but the phone holds a copy
+          else return { ok: false, why: 'fetch', detail: String(f.why || '') };          // stay here: the sign-out path would need the same download
+        }
+      } else if (snap && (skip.why === 'network' || skip.why === 'error')) {
+        skip = { ok: true, why: '' }; fetched = snap.data; fromCopy = true;             // the check could not be made (weak signal), but this phone holds a copy it may open
       }
     }
-    return { ok: true, target, unsent, skipLogin: skip.ok === true, skipWhy: skip.ok ? '' : String(skip.why || ''), fetched };
+    // 4. keep THIS depot on the phone, so it can be opened again with no signal. When the switch goes straight in, the person is remembered as allowed to come back.
+    let kept = false;
+    try { kept = await siteSnapSaveCurrent(!saved, skip.ok ? { allow: [_siteWho(target)] } : {}); } catch (e) { console.warn('site switch: could not keep a copy of this depot', e); }
+    if (!kept && !saved) return { ok: false, why: 'storage' };
+    // 5. the hand-off for the login that follows (a site refreshes its copy of the list)
+    if (!siteHandoffSet(siteBuildHandoff(target))) return { ok: false, why: 'storage' };
+    let licenseRaw = '';
+    if (fromCopy && snap && snap.licenseRaw) { try { licenseRaw = await siteVerifiedLicenseRaw(snap.licenseRaw); } catch (e) {} }
+    return { ok: true, target, unsent, skipLogin: skip.ok === true, skipWhy: skip.ok ? '' : String(skip.why || ''), fetched,
+             fromCopy, baseline: (fromCopy && snap) ? snap.baseline : null, licenseRaw, vAtSync, leaveDirty: !saved, offline: !saved };
   } finally { _siteSwitching = false; }
 }
 // <<SITES:CORE:END>>
@@ -6161,6 +6400,21 @@ async function siteSwitchPrepare(targetId) {
 // ── EXTRA SITES: the screens (Settings > My Sites, Add a site, the switcher, the header chip) ──────────────────────────────
 // All text is built with esc() or textContent. Buttons carry an install id in data-id (never inside an inline handler string).
 function _siteAdminOnly() { return !!USER && USER.role === 'admin' && sitesVisible(); }
+// v0.3.223 (switching while offline): one short line on whether a depot can be opened right now with no signal. '' for the depot you are in.
+// The index of saved copies loads once, in the background, and the screens repaint when it arrives.
+let _siteNoteLoading = false;
+function _siteCopyDirty(e) { const ix = _siteSnapIdxMem && e && !e.current ? _siteSnapIdxMem[e.installId] : null; return !!(ix && ix.dirty); }
+function _siteCopyNote(e) {
+  if (!e || e.current) return '';
+  if (_siteSnapIdxMem === null) {
+    if (!_siteNoteLoading) { _siteNoteLoading = true; siteSnapIndex().then(() => { _siteNoteLoading = false; try { _siteRepaint(); } catch (x) {} }); }
+    return '';
+  }
+  const ix = _siteSnapIdxMem[e.installId];
+  if (!ix) return navigator.onLine ? '' : 'not on this phone yet';
+  if (ix.dirty) return 'changes waiting to upload';
+  return siteSnapAllows(ix) ? 'ready without internet' : '';
+}
 
 function _mySitesInner() {
   const dir = siteDirectory();
@@ -6173,7 +6427,7 @@ function _mySitesInner() {
     return '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">' +
       '<div style="flex:1;min-width:0"><div style="font-weight:700;color:var(--white);overflow:hidden;text-overflow:ellipsis">' + (e.role === 'main' ? '\uD83C\uDFE2 ' : '\uD83C\uDFEC ') + esc(e.name) + '</div>' +
       '<div style="font-size:15px;color:' + (warn ? 'var(--amber)' : 'var(--muted)') + '">' + esc(txt) + (e.role === 'main' ? ' \u00B7 main depot' : '') + (e.current ? ' \u00B7 you are here' : '') +
-      (e.role === 'site' && e.username ? ' \u00B7 login: ' + esc(e.username) : '') + '</div></div>' +
+      (e.role === 'site' && e.username ? ' \u00B7 login: ' + esc(e.username) : '') + (_siteCopyNote(e) ? ' \u00B7 ' + esc(_siteCopyNote(e)) : '') + '</div></div>' +
       (e.current ? '' : '<button class="btn bo bsm" style="width:auto" data-id="' + esc(e.installId) + '" onclick="siteSwitchTo(this.dataset.id)">Open</button>') + '</div>';
   };
   let h = '';
@@ -6221,11 +6475,13 @@ function _siteSwitcherInner() {
   const p = parentSite();
   const rows = siteDirectory().map(e => {
     const st = SITE_STATUS[e.installId];
-    const txt = st ? siteStatusText(st) : (navigator.onLine ? 'Checking\u2026' : '\u2014');
+    const txt = st ? siteStatusText(st) : (navigator.onLine ? 'Checking\u2026' : '');
     const warn = st && siteStatusWarn(st);
+    const note = _siteCopyNote(e);
+    const parts = [txt, e.role === 'main' ? 'main depot' : '', e.current ? 'you are here' : '', note].filter(Boolean);
     return '<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px' + (e.current ? ';border-color:var(--green)' : '') + '">' +
       '<div style="flex:1;min-width:0"><div style="font-weight:700;color:var(--white);font-size:18px;overflow:hidden;text-overflow:ellipsis">' + (e.role === 'main' ? '\uD83C\uDFE2 ' : '\uD83C\uDFEC ') + esc(e.name) + '</div>' +
-      '<div style="font-size:15px;color:' + (warn ? 'var(--amber)' : 'var(--muted)') + '">' + esc(txt) + (e.role === 'main' ? ' \u00B7 main depot' : '') + (e.current ? ' \u00B7 you are here' : '') + '</div></div>' +
+      '<div style="font-size:15px;color:' + (warn || (_siteCopyDirty(e)) ? 'var(--amber)' : 'var(--muted)') + '">' + esc(parts.join(' \u00B7 ')) + '</div></div>' +
       (e.current ? '' : '<button class="btn bg bsm" style="width:auto" data-id="' + esc(e.installId) + '" onclick="siteSwitchTo(this.dataset.id)">Open</button>') + '</div>';
   }).join('');
   return rows + (p ? '<button class="btn bo" style="width:100%;margin-top:4px" data-id="' + esc(p.installId) + '" onclick="siteSwitchTo(this.dataset.id)">\u2B05 Back to main depot</button>' : '');
@@ -6233,20 +6489,25 @@ function _siteSwitcherInner() {
 function openSiteSwitcher() {
   if (!_siteAdminOnly()) return;
   openModal('<div class="mtitle">\uD83C\uDFEC Switch depot</div>' +
-    '<div style="font-size:16px;color:var(--muted);line-height:1.7;margin-bottom:12px">This depot is saved to the cloud first, then the one you pick opens. If this phone cannot open it directly, you sign in with that depot\'s owner login.</div>' +
+    '<div style="font-size:16px;color:var(--muted);line-height:1.7;margin-bottom:12px">With internet, this depot is saved to the cloud first, then the one you pick opens. With no internet, this depot is kept on the phone and uploads next time you open it with signal. A depot opens without internet once it has been opened or listed here with internet. If this phone cannot open it directly, you sign in with that depot\'s owner login.</div>' +
     '<div id="site-switcher-body">' + _siteSwitcherInner() + '</div>' +
     '<div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>');
   refreshSiteStatuses(true).then(() => { _siteRepaint(); });
+  siteSnapRefreshOthers().then(() => { try { _siteRepaint(); } catch (e) {} }).catch(() => {});   // v0.3.223: keep the copies for switching with no signal up to date
 }
 async function siteSwitchTo(targetId) {
   if (!_siteAdminOnly()) return;
   const target = siteDirectory().find(e => e.installId === targetId);
   if (!target || target.current) { closeModal(); return; }
-  showToast('\u2601 Saving this depot before switching\u2026', 8000);
+  const leaving = siteDirectory().find(e => e.current);
+  const noSignal = !(navigator.onLine && isFbConfigured());
+  showToast(noSignal ? '\uD83D\uDCF5 No internet: opening ' + target.name + ' from this phone\u2026' : '\u2601 Saving this depot before switching\u2026', 8000);
   const r = await siteSwitchPrepare(targetId);
   if (!r.ok) {
     const msg = r.why === 'offline' ? '\u26A0\uFE0F Switching needs an internet connection.'
+      : r.why === 'nocopy' ? '\u26A0\uFE0F ' + target.name + ' is not on this phone yet, so it cannot open without internet. Open it once with internet and it is kept here. You are still in this depot.'
       : r.why === 'sync' ? '\u26A0\uFE0F Could not save this depot to the cloud, so you were not signed out. Check your connection and try again.'
+      : r.why === 'storage' ? '\u26A0\uFE0F This phone could not keep a copy of this depot (its storage may be full), so you were not switched. You are still in this depot.'
       : r.why === 'busy' ? '\u23F3 Already switching\u2026'
       : r.why === 'fetch' ? (r.detail === 'nodata' ? '\u26A0\uFE0F ' + target.name + ' has no saved data in the cloud yet, so it cannot be opened from here. You are still in this depot.'
         : r.detail === 'mismatch' || r.detail === 'invalid' ? '\u26A0\uFE0F The saved data of ' + target.name + ' could not be used, so you were not switched. You are still in this depot.'
@@ -6256,27 +6517,37 @@ async function siteSwitchTo(targetId) {
     return;
   }
   closeModal();
+  const tillNote = r.unsent > 0 ? ' \u00B7 ' + r.unsent + ' till record' + (r.unsent === 1 ? ' is' : 's are') + ' not uploaded yet. They go up when you come back to this depot.' : '';
   // v0.3.222 (switching without a password): when this phone's Firebase session is an admin of the target depot (siteSwitchPrepare checked), go straight in. No sign-out, no password.
+  // v0.3.223: the same goes for a depot opened from its copy on the phone, with no signal.
   let inPlace = null;
   if (r.skipLogin && r.fetched) {
     inPlace = siteSwitchInPlace(r);
     if (inPlace.ok) {
-      showToast('Switched to ' + r.target.name + (r.unsent > 0 ? ' \u00B7 ' + r.unsent + ' till record' + (r.unsent === 1 ? ' is' : 's are') + ' not uploaded yet. They go up when you come back to this depot.' : ''), r.unsent > 0 ? 10000 : 4000);
+      const offNote = r.offline ? ' \u00B7 no internet: ' + (leaving ? leaving.name : 'the depot you left') + ' uploads the next time you open it with signal' : '';
+      showToast('Switched to ' + r.target.name + offNote + tillNote, (r.unsent > 0 || r.offline) ? 10000 : 4000);
       return;
     }
     try { console.info('site switch: in-place switch not used (' + inPlace.why + '), falling back to the login screen'); } catch (e) {}
+    // With no signal the login screen cannot fetch the other depot: when the swap did not happen, stay where you are (still signed in) instead of signing out.
+    if ((r.offline || !navigator.onLine) && DATA.installId !== r.target.installId) {
+      showToast('\u26A0\uFE0F Could not open ' + r.target.name + ' on this phone, so you were not switched. You are still in this depot.', 6000);
+      return;
+    }
   }
   _doLogoutNow();
   showLoginScreen();
   if (r.target.username) _switchToUser(r.target.username);        // fills the login name, ticks the terms if already accepted, focuses the password
   if (inPlace && inPlace.msg) _loginNotice(inPlace.msg);           // after _switchToUser, which clears the red line
-  showToast('Sign in to ' + r.target.name + (r.unsent > 0 ? ' \u00B7 ' + r.unsent + ' till record' + (r.unsent === 1 ? ' is' : 's are') + ' not uploaded yet. They go up when you come back to this depot.' : ''), r.unsent > 0 ? 10000 : 6000);
+  showToast('Sign in to ' + r.target.name + tillNote, r.unsent > 0 ? 10000 : 6000);
 }
 // Runs after every login (inside doLogin's licence check). Refreshes a site's copy of the list, then the chip and the statuses.
 function _siteAfterLogin() {
   try { siteApplyHandoff(); } catch (e) { console.warn('site hand-off failed:', e); }
   try { updateSiteChip(); } catch (e) {}
   if (_siteAdminOnly()) refreshSiteStatuses(true).then(() => { _siteRepaint(); if (typeof render === 'function') render(); });
+  // v0.3.223: with signal, save a copy of every other depot on this phone (one download each the first time, then a tiny check) so a switch can work with no signal.
+  if (_siteAdminOnly()) setTimeout(() => { siteSnapRefreshOthers().then(() => { try { _siteRepaint(); } catch (e) {} }).catch(() => {}); }, 6000);
 }
 
 // ── Add a site ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -7227,7 +7498,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.222';
+const SW_VERSION  = 'v0.3.223';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -35295,7 +35566,7 @@ const CHAPTERS=[
   P('An **extra site** is another shop or branch of yours. It is a separate depot with its **own stock, till, staff and plan**, and it starts on its own free 30-day trial. You add and manage sites from your **main depot**, and only its Admin can. [[i:extra_site]]'),
   H('Before you start'),
   UL('You are signed in to the **main depot** as its **Admin**. A site cannot add more sites.',
-     '**Internet** is needed to add a site and to switch depots.',
+     '**Internet** is needed to add a site. Switching depots also works with no internet once each depot has been opened or listed with signal.',
      'You see **Settings > My Sites** only where extra sites are switched on for your company. If you do not see it, ask NEXLITE to switch it on.',
      'One main depot can have up to **10 sites**.'),
   H('Add a site'),
@@ -35313,9 +35584,15 @@ const CHAPTERS=[
   ]),
   H('Switch between depots'),
   UL('Tap the **chip at the top of the screen** (it shows the depot you are in, for example **Main**) or open **Settings > My Sites**. Each depot shows its status: **Trial**, **Active**, the days left, or **View-only**.',
-     'Tap **Open** next to the depot you want. The app saves this depot to the cloud, signs you out, and shows the login screen with the other depot\'s login filled in. Type the password. [[i:site_switch]]',
+     'Tap **Open** next to the depot you want. The app saves this depot to the cloud and opens the other one, with no password. If this phone cannot open it directly, it shows the login screen with the other depot\'s login filled in. Type the password. [[i:site_switch]]',
      'If saving fails you are **not** signed out. Check your connection and try again.',
      'In a site, tap **Back to main depot** to return.'),
+  H('Switching with no internet'),
+  UL('You can switch with **no internet** too. Each depot shows **ready without internet** once this phone holds a copy of it. The app saves that copy by itself while you have signal (the first time it downloads each depot once, after that it only checks for changes).',
+     'With no internet, the depot you leave is **kept on the phone**, and the one you open comes from the phone. Work as normal. Your changes upload the next time you open that depot with signal.',
+     'A depot that says **not on this phone yet** cannot open without internet. Open the list once with signal and the copy is made.',
+     'A depot that says **changes waiting to upload** has work that is not in the cloud yet. Open it again with signal and it uploads.',
+     'Adding a site still needs internet.'),
   H('Plans and prices for a site'),
   UL('Each site has its **own plan and its own trial**. Inside a site, the plan, upgrade and subscription screens show the **extra-site price** instead of the full plan price. Lifetime is a once-off price. [[i:plan_limits]]',
      'Ask for a plan inside the site, the same way as for any depot. NEXLITE checks that the site really belongs to your main depot, then approves it.',
