@@ -1558,6 +1558,31 @@ body.trial-mode #main-area,body.readonly-mode.trial-mode #main-area{padding-top:
 .be-tb-ic .be-sw{position:absolute;left:9px;right:9px;bottom:3px;height:3px;border-radius:2px;}
 select.be-tb-btn{max-width:150px;min-height:36px;}
 @media(max-width:600px){select.be-tb-btn{max-width:108px;}}
+/* v0.3.224 (Books step 11): cell formatting in the spreadsheet. The grid scrolls inside its own box so the letters row and a frozen row 1 can stay in view. */
+.be-doc-area.be-sheet-mode{overflow:hidden;display:flex;flex-direction:column;padding:8px 8px 0;}
+.be-doc-area.be-sheet-mode .be-grid-wrap{flex:1;min-height:0;}
+.be-grid.fx{table-layout:fixed;min-width:0;}
+.be-grid.fx th.col-hdr,.be-grid.fx td{min-width:0;}
+.be-grid.fx td{overflow:hidden;}
+.be-grid.fx td input{box-sizing:border-box;}
+.be-grid th.col-hdr,.be-grid td.row-hdr-cell{cursor:pointer;}
+.be-grid th.col-hdr:focus-visible,.be-grid td.row-hdr-cell:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+.be-grid th.col-hdr.bs-on,.be-grid td.row-hdr-cell.bs-on{background:var(--blue-soft);color:var(--text);}
+.be-rz{position:absolute;top:0;right:0;bottom:0;width:12px;cursor:col-resize;touch-action:none;}
+.be-rz::after{content:"";position:absolute;top:22%;bottom:22%;right:4px;width:2px;background:var(--border);border-radius:1px;}
+.be-grid td.bs-sel input{box-shadow:inset 0 2px 0 0 var(--bs-t,transparent),inset -2px 0 0 0 var(--bs-r,transparent),inset 0 -2px 0 0 var(--bs-b,transparent),inset 2px 0 0 0 var(--bs-l,transparent);}   /* on the input: its own background would paint over a line drawn on the cell */
+.be-grid td.bs-et{--bs-t:var(--blue);}
+.be-grid td.bs-er{--bs-r:var(--blue);}
+.be-grid td.bs-eb{--bs-b:var(--blue);}
+.be-grid td.bs-el{--bs-l:var(--blue);}
+.be-grid td.bs-sel input:not(.has-bg){background:var(--blue-soft);}
+.be-grid td input.has-bg{color:#111;}
+.be-grid td input.has-bg.formula-cell{color:#0b5d2a;}
+.be-grid td input.has-bg.formula-editing{color:#7a4a00;}
+.be-grid td input.has-bg:focus{background:#fff;color:#111;}
+.be-grid tr.frz td{position:sticky;top:var(--bs-hh,30px);z-index:1;background:var(--bg);box-shadow:0 1px 0 var(--border);}
+.be-grid tr.frz td.row-hdr-cell{z-index:2;background:var(--table-th-bg);}
+.be-grid tr.frz td.row-hdr-cell.bs-on{background:var(--blue-soft);}
 .be-sws{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:10px 0 14px;}
 .be-swb{height:44px;border-radius:8px;border:1px solid var(--border);cursor:pointer;touch-action:manipulation;}
 .be-swb:focus-visible{outline:3px solid var(--green);outline-offset:2px;}
@@ -7498,7 +7523,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.223';
+const SW_VERSION  = 'v0.3.225';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -14913,24 +14938,19 @@ function renderGenItemNamesTab(){
         <div class="iv-cap iv-mute iv-mb10">You've reached the ${currentCaps().inventoryItems} inventory-item limit on your <strong class="iv-txt">${esc(TIER_META[currentTier()].label)} plan</strong>.</div>
         <button class="btn bg" onclick="showCapReachedPrompt('inventoryItems','Inventory Items')">${window.PLAY_MODE?'About this limit':'See upgrade options'}</button>
       </div>`
-    : pickable.length>0
-      ? `<div style="margin-top:4px">
-          <select class="fi" id="new-inv-item" onchange="document.getElementById('new-inv-item-other').style.display=this.value==='__other__'?'block':'none'">
-            <option value="">— Select from recorded items —</option>
+    : `<div style="margin-top:4px">
+          ${pickable.length>0?`<select class="fi" id="new-inv-item" aria-label="Add from recorded items" onchange="_invNamesPick(this)">
+            <option value="">— Add from recorded items —</option>
             ${pickable.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}
-            <option value="__other__">Other (type below)</option>
-          </select>
-          <input class="fi" id="new-inv-item-other" placeholder="Type new item name" style="display:none;margin-top:8px"/>
-          <button class="btn bg" style="width:100%;margin-top:8px" onclick="addInvItem()">+ Add</button>
-        </div>`
-      : `<div style="display:flex;gap:8px;margin-top:4px">
-          <input class="fi" id="new-inv-item-other" placeholder="e.g. fertilizer, bags…" style="flex:1"/>
-          <button class="btn bg" style="width:auto;padding:10px 16px" onclick="addInvItem()">+ Add</button>
+          </select>`:''}
+          <textarea class="fi" id="new-inv-items" rows="3" aria-label="Item names, one per line" placeholder="One item name per line&#10;e.g. fertilizer&#10;bags" style="${pickable.length>0?'margin-top:8px;':''}resize:vertical" oninput="_invNamesHint()"></textarea>
+          <div id="new-inv-hint" class="iv-cap iv-mute" style="margin-top:6px;line-height:1.5">${_invNamesRoomNote()}</div>
+          <button class="btn bg" id="new-inv-add" style="width:100%;margin-top:8px" onclick="addInvItem()">+ Add</button>
         </div>`;
   return `
     <div class="card">
       <div class="ctitle">${dbIc('book')} Inventory item names</div>
-      <div class="iv-body iv-mute iv-mb12" style="line-height:1.7">Define item names that appear in the General inventory dropdown. Ensures consistent naming across all entries and reports.${pickable.length>0?' Pick from items already recorded in stock, or choose Other to type a brand-new one.':''} Tap an item name to see its full history, or Details to set its barcode, SKU, unit, category, prices and VAT.</div>
+      <div class="iv-body iv-mute iv-mb12" style="line-height:1.7">Define item names that appear in the General inventory dropdown. Ensures consistent naming across all entries and reports. To add several at once, type one name per line (one password covers them all).${pickable.length>0?' Items already recorded in stock can be picked from the list and are added to the box.':''} Tap an item name to see its full history, or Details to set its barcode, SKU, unit, category, prices and VAT.</div>
       ${_itemImportBarHtml('tab',true)}
       ${listHtml}
       ${addFormHtml}
@@ -28522,18 +28542,74 @@ function removeUser(username){
     }
   });
 }
+// v0.3.225: Item names takes SEVERAL names at once (one per line) and asks for the admin password ONCE for the whole batch.
+// _invNamesParse: the box text -> trimmed names, blank lines dropped, repeats (same name ignoring case) counted and dropped.
+function _invNamesParse(raw){
+  const seen=new Set(),names=[];let dup=0;
+  String(raw==null?'':raw).split(/\r?\n/).forEach(line=>{
+    const n=uc(line);if(!n)return;
+    const k=_itemKey(n);
+    if(seen.has(k)){dup++;return;}
+    seen.add(k);names.push(n);
+  });
+  return {names,dup};
+}
+// _invNamesPlan: what would be added right now, against the LIVE item list and the plan's item limit.
+function _invNamesPlan(raw){
+  const {names,dup}=_invNamesParse(raw);
+  const have=new Set((DATA.inventoryItems||[]).map(x=>_itemKey(_invItemName(x))));
+  const fresh=[],exists=[];
+  names.forEach(n=>(have.has(_itemKey(n))?exists:fresh).push(n));
+  const cap=currentCaps().inventoryItems;
+  const room=(cap===null||cap===undefined)?Infinity:Math.max(0,cap-(DATA.inventoryItems||[]).length);
+  return {add:fresh.slice(0,room),capSkipped:fresh.slice(room),exists,dup,room,named:names.length};
+}
+function _invNamesRoomNote(){
+  const cap=currentCaps().inventoryItems;
+  if(cap===null||cap===undefined)return '';
+  const room=Math.max(0,cap-(DATA.inventoryItems||[]).length);
+  return 'Room for '+room+' more item'+(room!==1?'s':'')+' on your plan.';
+}
+// Keeps the button label ("+ Add 3 items") and the note under the box in step with what is typed.
+function _invNamesHint(){
+  const ta=document.getElementById('new-inv-items'),h=document.getElementById('new-inv-hint'),btn=document.getElementById('new-inv-add');
+  if(!ta||!h||!btn)return;
+  const p=_invNamesPlan(ta.value),n=p.add.length,bits=[];
+  if(p.exists.length)bits.push(p.exists.length+' already in the list (skipped)');
+  if(p.dup)bits.push(p.dup+' repeated (skipped)');
+  if(p.capSkipped.length)bits.push(p.capSkipped.length+' over your plan limit (skipped)');
+  if(ta.value.indexOf(',')>=0)bits.push('a comma stays part of the name; press Enter between items');
+  btn.textContent=n>1?'+ Add '+n+' items':'+ Add';
+  h.textContent=bits.length?bits.join(' · '):(n>1?n+' items ready.':_invNamesRoomNote());
+}
+// The dropdown of items already recorded in stock: picking one adds its name to the box (no repeats), so several can be picked in a row.
+function _invNamesPick(sel){
+  const v=sel.value;sel.value='';
+  const ta=document.getElementById('new-inv-items');
+  if(!v||!ta)return;
+  const has=new Set(ta.value.split(/\r?\n/).map(_itemKey));
+  if(!has.has(_itemKey(v)))ta.value=ta.value.replace(/\s+$/,'')+(ta.value.trim()?'\n':'')+v+'\n';
+  _invNamesHint();
+}
 function addInvItem(){
   if(!requireAdmin('manage inventory items'))return;
   if (isAtCap('inventoryItems', (DATA.inventoryItems||[]).length)) { showCapReachedPrompt('inventoryItems', 'Inventory Items'); return; }
-  const sel=document.getElementById('new-inv-item');
-  const otherInput=document.getElementById('new-inv-item-other');
-  const val=uc(sel?(sel.value==='__other__'?otherInput?.value:sel.value):otherInput?.value);
-  if(!val){alert(sel?'Select an item, or choose OTHER and type a new item name.':'Enter an item name.');return;}
-  if((DATA.inventoryItems||[]).some(x=>_itemKey(_invItemName(x))===_itemKey(val))){alert('Item already exists.');return;}
-  requireAdminPassword('add this inventory item', ()=>{
-    updateData(d=>({...d,inventoryItems:[...(d.inventoryItems||[]),_newInvItem(val)]}));
-    if(sel)sel.value='';
-    if(otherInput){otherInput.value='';otherInput.style.display='none';}
+  const ta=document.getElementById('new-inv-items');
+  const raw=ta?ta.value:'';
+  const p=_invNamesPlan(raw);
+  if(!p.named){alert('Enter an item name. To add several, put each one on its own line.');return;}
+  if(!p.add.length){alert(p.exists.length>1?'Those items already exist.':'Item already exists.');return;}
+  if(p.capSkipped.length&&!confirm('Your plan has room for '+p.add.length+' more item'+(p.add.length!==1?'s':'')+'. Add the first '+p.add.length+' and skip the other '+p.capSkipped.length+'?'))return;
+  const n=p.add.length;
+  requireAdminPassword(n===1?'add this inventory item':'add these '+n+' inventory items', ()=>{
+    // Plan again on the live data: it may have synced while the password box was open.
+    const q=_invNamesPlan(raw);
+    if(!q.add.length){alert('Nothing was added: the items already exist or your plan has no room left.');return;}
+    updateData(d=>({...d,inventoryItems:[...(d.inventoryItems||[]),...q.add.map(nm=>_newInvItem(nm))]}));
+    const skipped=q.exists.length+q.dup+q.capSkipped.length;
+    showToast('✅ '+q.add.length+' item'+(q.add.length!==1?'s':'')+' added'+(skipped?' · '+skipped+' skipped':''),skipped?6000:3500);
+    const t=document.getElementById('new-inv-items');
+    if(t){t.value='';_invNamesHint();}
   });
 }
 async function exportJSON(){
@@ -30253,6 +30329,7 @@ let _beBookId   = null;   // null = new doc
 let _beType     = 'docx'; // 'docx' | 'xlsx'
 let _beTpl      = null;   // v0.3.196: set while an unsaved NEW document that came from a template is open: {key, pre, no}; no = the number it expects (see Books step 8)
 let _beGrid     = [];     // spreadsheet rows: [[cell,...],...]
+let _beFmt      = {v:1,cells:{},cw:{},fz:0};   // v0.3.224 (Books step 11): how the open sheet's cells look (see CELL FORMATTING); {} when it has no formatting
 const BE_ROWS   = 50;    // default initial rows (grid grows dynamically — no hard cap)
 const BE_COLS   = 8;     // default initial cols (grid grows dynamically — no hard cap)
 // Generate spreadsheet column label: 1→A, 26→Z, 27→AA, 28→AB, …
@@ -30298,7 +30375,7 @@ function _beRecBytes(rec){ return _beByteLen(JSON.stringify(rec)); }
 function _beSizeClass(n){ return n>BE_MAX_BYTES ? 'over' : (n>=BE_WARN_BYTES ? 'warn' : ''); }
 function _beSizeLabel(n){ const c=_beSizeClass(n); return booksFmtSize(n) + (c==='over' ? ' · over limit' : (c==='warn' ? ' · large' : '')); }   // short: it must fit in the editor's header on a phone
 function booksRecSize(b){   // bytes of a SAVED document, as stored and sent
-  const k = [b.updatedAt||0, b.type, (b.htmlContent||'').length, (b.textContent||'').length, (b.gridData||[]).length, (b.name||'').length].join('|');
+  const k = [b.updatedAt||0, b.type, (b.htmlContent||'').length, (b.textContent||'').length, (b.gridData||[]).length, (b.name||'').length, (b.gridFmt ? JSON.stringify(b.gridFmt).length : 0)].join('|');
   const m = _beSizeMemo.get(b.id);
   if(m && m.k===k) return m.n;
   const n = _beRecBytes(b);
@@ -30312,7 +30389,8 @@ function _beEstimateBytes(){
     const ed = document.getElementById('be-word-editor');
     return BE_REC_OVERHEAD + _beRecBytes({name:name, htmlContent: ed?ed.innerHTML:'', textContent: ed?ed.textContent:''});
   }
-  return BE_REC_OVERHEAD + _beRecBytes({name:name, gridData:_beGrid});
+  const _gf = _bsCanon(_beFmt);   // v0.3.224: the formatting is part of the record
+  return BE_REC_OVERHEAD + _beRecBytes(_gf ? {name:name, gridData:_beGrid, gridFmt:_gf} : {name:name, gridData:_beGrid});
 }
 // The figure under the title; the toast is told once for each step up (large, then over the limit) and again if the document falls back and crosses the line again.
 function _beSizeUpdate(){
@@ -30639,7 +30717,7 @@ function _beTrimGrid(g){
   return rows.slice(0,last+1).map(r=>{ const o=r.slice(0,wide); while(o.length<wide) o.push(''); return o; });
 }
 function _beSameBody(a, b){
-  if((a.type||b.type)==='xlsx') return JSON.stringify(_beTrimGrid(a.gridData))===JSON.stringify(_beTrimGrid(b.gridData));
+  if((a.type||b.type)==='xlsx') return JSON.stringify(_beTrimGrid(a.gridData))===JSON.stringify(_beTrimGrid(b.gridData)) && _bsKey(_bsClean(a.gridFmt))===_bsKey(_bsClean(b.gridFmt));   // v0.3.224: changing only the formatting is a change
   return String(a.htmlContent||'')===String(b.htmlContent||'');
 }
 
@@ -30694,7 +30772,7 @@ function beMakeCopy(srcId, fromList){   // v0.3.193: srcId + fromList when it is
   const copy={ id:'book_'+now+'_'+Math.floor(Math.random()*1e6), type:src.type, name:('Copy of '+base).slice(0,150)+ext,
     createdAt:now, updatedAt:now, createdBy:me, updatedBy:me, owner:me };
   if(src.type==='docx'){ copy.htmlContent=_beCleanHtml(src.htmlContent||''); copy.textContent=src.textContent||''; }
-  else copy.gridData=(src.gridData||[]).map(r=>Array.isArray(r)?[...r]:[]);
+  else { copy.gridData=(src.gridData||[]).map(r=>Array.isArray(r)?[...r]:[]); const _gf=_bsCanon(_bsClean(src.gridFmt)); if(_gf) copy.gridFmt=_gf; }   // v0.3.224: the formatting goes with the cells
   if(_bklCatOk(src.cat)) copy.cat=src.cat;   // v0.3.194: a copy stays in the same category (it is not pinned)
   let _newNo='';   // v0.3.197: a copy of a numbered document is a new document, so it takes the next number of that series and the old number is swapped for it
   if(_btPre(src.docNo)){
@@ -30746,7 +30824,7 @@ function _beSendTo(toName){
   const copy={ id:'book_'+now+'_'+Math.floor(Math.random()*1e6), type:src.type, name:src.name,
     createdAt:now, updatedAt:now, createdBy:src.createdBy||me, updatedBy:me, owner:to.username, sentBy:me, sentAt:now };
   if(src.type==='docx'){ copy.htmlContent=_beCleanHtml(src.htmlContent||''); copy.textContent=src.textContent||''; }
-  else copy.gridData=(src.gridData||[]).map(r=>Array.isArray(r)?[...r]:[]);
+  else { copy.gridData=(src.gridData||[]).map(r=>Array.isArray(r)?[...r]:[]); const _gf=_bsCanon(_bsClean(src.gridFmt)); if(_gf) copy.gridFmt=_gf; }   // v0.3.224: the formatting goes with the cells
   updateData(d=>({...d, books:[...(d.books||[]),copy]}));
   logAuditEvent('SEND','Books','Sent "'+_beNm(src.name)+'" to '+_beNm(to.username)+' · ID:'+copy.id+' (copy of '+src.id+')');
   showToast('📤 Sent to '+to.username+'.'+(navigator.onLine===false ? ' This phone is offline, so it goes when the signal is back.' : ' It reaches them when their phone next syncs.'), 6000);
@@ -31177,6 +31255,7 @@ function newBookFromTemplate(key){
   _beBookId = null; _beType = t.type; _beLocked = false; _beLockWhy = ''; _beBaseUpdated = 0;
   _beTpl = {key:t.key, pre:t.pre, no:no};
   _beGrid = t.type === 'xlsx' ? m.grid : [];
+  _beFmt = _bsBlank();   // v0.3.224: a template starts with no formatting, and none left over from the sheet opened before
   _openEditorScreen(m.title, t.type, m.html || '');
   _beOfferDraft();   // an older unsaved new document of this kind is still offered, as for + Word and + Sheet
 }
@@ -31605,6 +31684,7 @@ function newBookEditor(type) {
   _beLocked = false; _beLockWhy = '';
   _beBaseUpdated = 0;
   _beGrid   = Array.from({length:BE_ROWS},()=>Array(BE_COLS).fill(''));
+  _beFmt    = _bsBlank();   // v0.3.224
   _openEditorScreen('', type);
   _beOfferDraft();   // v0.3.188: an unsaved new document of this kind kept on this phone
 }
@@ -31630,6 +31710,7 @@ function openBookEditor(id) {
     // Ensure minimum size
     while(_beGrid.length<BE_ROWS)_beGrid.push(Array(BE_COLS).fill(''));
     _beGrid=_beGrid.map(r=>{while(r.length<BE_COLS)r.push('');return r;});
+    _beFmt=_bsClean(book.gridFmt);   // v0.3.224: rebuilt from the saved copy, never used as stored
   }
   _beBaseUpdated = book.updatedAt||0;
   _openEditorScreen(book.name||'', book.type, book.htmlContent||'');
@@ -31656,6 +31737,7 @@ function _openEditorScreen(name, type, htmlContent='') {
     // Hide formula bar
     const fbarEl = document.getElementById('be-formula-bar');
     if(fbarEl) fbarEl.style.display='none';
+    docArea.classList.remove('be-sheet-mode');   // v0.3.224
     // v0.3.216 (Books step 10): the full toolbar, built by _beWordToolbar()
     toolbar.className = 'be-toolbar be-tb-word';
     toolbar.setAttribute('role', 'toolbar'); toolbar.setAttribute('aria-label', 'Document formatting');
@@ -31703,18 +31785,13 @@ function _openEditorScreen(name, type, htmlContent='') {
         }
       };
     }
-    // Spreadsheet toolbar
-    toolbar.className = 'be-toolbar'; toolbar.onmousedown = null;   // v0.3.216
+    // Spreadsheet toolbar (v0.3.224, Books step 11: the formatting buttons come from _bsToolbar())
+    toolbar.className = 'be-toolbar be-tb-word';   // one row that scrolls sideways on a phone, wraps from 900 px
     toolbar.setAttribute('role', 'toolbar'); toolbar.setAttribute('aria-label', 'Spreadsheet tools');
-    toolbar.innerHTML = `
-      <button class="be-tb-btn" onclick="beAddRow()">+ Row</button>
-      <button class="be-tb-btn" onclick="beAddCol()">+ Col</button>
-      <div class="be-tb-sep"></div>
-      <button class="be-tb-btn" onclick="beInsertSheetTable()" style="color:var(--blue);border-color:var(--blue)" title="Insert pre-filled table area">⊞ Table</button>
-      <div class="be-tb-sep"></div>
-      <button class="be-tb-btn" onclick="_refreshFormulaCells()" title="Recalculate all formulas">⟳ Calc</button>
-      <div class="be-tb-sep"></div>
-      <span style="font-size:15px;color:var(--muted);align-self:center;padding:0 4px">= for formulas</span>`;
+    toolbar.onmousedown = e=>{ if(e.target.closest && e.target.closest('button')) e.preventDefault(); };   // a button must not take the cursor out of the cell
+    toolbar.innerHTML = _bsToolbar();
+    _bsSel = null; _bsAnchor = null; _bsExtend = false; _beActiveCell = null;   // nothing is chosen in a sheet just opened
+    docArea.classList.add('be-sheet-mode');
     docArea.innerHTML = `<div class="be-grid-wrap">${_renderGrid()}</div>`;
     const printBtn = document.getElementById('book-print-btn');
     if(printBtn) printBtn.style.display = 'block';
@@ -31723,6 +31800,7 @@ function _openEditorScreen(name, type, htmlContent='') {
   }
 
   screen.style.display = 'flex';
+  if(type==='xlsx') _bsMeasureHdr();   // v0.3.224: now it is on screen, the height of the letters row (a frozen row 1 sticks under it)
   // v0.3.188: what the editor holds right now is the saved state; any question left over from the last document is gone
   clearTimeout(_beDraftTimer); _beDlgClose();
   _beDirty = false; _beDraftWarned = false;
@@ -31761,21 +31839,21 @@ function printBookPDF() {
   if(_beType!=='xlsx'){ downloadBookFromEditor(); return; }
   const book = (DATA.books||[]).find(b=>b.id===_beBookId);
   if(!book){alert('Save the document first.');return;}
-  const numCols = _beGrid[0]?.length || BE_COLS;
+  // v0.3.224 (Books step 11): the sheet prints as it looks: bold, alignment, fill, lines, number formats and column widths. Row 1 repeats on every page when it is frozen.
+  const F = _beFmt, numCols = _beGrid[0]?.length || BE_COLS;
   const colHdrs = Array.from({length:numCols},(_,i)=>_colLabel(i));
-  const thead = `<tr>${colHdrs.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`;
-  const rows = _beGrid
-    .map((row,ri)=>({row,ri}))
-    .filter(x=>x.row.some(c=>c!==''))
-    .map(({row,ri})=>{
-      const cells = Array.from({length:numCols},(_,ci)=>{
-        const raw = row[ci]||'';
-        const disp = String(raw).startsWith('=') ? _fmtCellDisplay(_evalCell(ri,ci)) : raw;
-        return `<td>${esc(String(disp))}</td>`;
-      }).join('');
-      return `<tr>${cells}</tr>`;
-    }).join('');
-  const html = _bkLH(book.name)+`<table>${thead}<tbody>${rows}</tbody></table>`;   // v0.3.195: the header carries the title
+  const fx = Object.keys(F.cw).length > 0;
+  const cg = fx ? '<colgroup>'+colHdrs.map((_,c)=>'<col style="width:'+_bsWidthOf(F,c)+'px">').join('')+'</colgroup>' : '';
+  const cellsOf = ri=>Array.from({length:numCols},(_,ci)=>{
+    const s = _bsCell(F, ri, ci), st = _bsTdStyle(s,'#222')+_bsInStyle(s);
+    return `<td${st?` style="${st}"`:''}>${esc(String(_bsCellText(ri,ci)))}</td>`;
+  }).join('');
+  const boxed = ri=>{ for(let c=0;c<numCols;c++){ const s = _bsCell(F,ri,c); if(s && (s.bg || s.bd)) return true; } return false; };   // a row with only a fill or lines still prints
+  const keep = ri=>_beGrid[ri].some(c=>c!=='') || boxed(ri);
+  const frz = !!F.fz && keep(0);
+  const thead = `<tr>${colHdrs.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+(frz ? `<tr>${cellsOf(0)}</tr>` : '');
+  const rows = _beGrid.map((_,ri)=>ri).filter(ri=>keep(ri) && !(frz && ri===0)).map(ri=>`<tr>${cellsOf(ri)}</tr>`).join('');
+  const html = _bkLH(book.name)+`<div style="-webkit-print-color-adjust:exact;print-color-adjust:exact"><table>${cg}<thead>${thead}</thead><tbody>${rows}</tbody></table></div>`;   // v0.3.195: the header carries the title
   _pdfPrint(html, _beSafeTitle(book.name), undefined, false, _bkPgState('xlsx'));   // v0.3.189: _pdfPrint writes the title into HTML and into a script block as it is
 }
 
@@ -32403,9 +32481,8 @@ function beInsertSheetTable() {
     _beGrid[sumRow][c] = `=SUM(${colLetter}${r1}:${colLetter}${r2})`;
   }
 
-  // Re-render
-  const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap');
-  if(wrap) wrap.innerHTML = _renderGrid();
+  // Re-render (v0.3.224: scroll place and selection kept)
+  _bsRerender();
   showToast('✅ Table template inserted at row '+(startRow+1));
   _beMarkDirty();
 }
@@ -32558,27 +32635,28 @@ function _beGridFocus(inp, r, c) {
   // Show raw formula in the input
   const raw = _beGrid[r]?.[c] || '';
   inp.value = raw;
-  inp.classList.remove('formula-cell');
-  if(raw.startsWith('=')) inp.classList.add('formula-editing');
+  inp.classList.remove('formula-cell', 'fmt-shown');   // v0.3.224: a cell being edited shows what it HOLDS, never its formatted look
+  if(String(raw).startsWith('=')) inp.classList.add('formula-editing');
   // Update formula bar
   const cellRef = document.getElementById('be-cell-ref');
   const fbar = document.getElementById('be-formula-input');
   if(cellRef) cellRef.textContent = _colLabel(c) + (r+1);
   if(fbar) fbar.value = raw;
+  _bsSetSel({r1:r, c1:c, r2:r, c2:c}, {r:r, c:c});   // v0.3.224: this one cell is what the formatting buttons work on
 }
 
 function _beGridBlur(inp, r, c) {
-  const val = inp.value;
+  let val = inp.value;
+  // v0.3.224: what was TYPED into a cell that has a number format is tidied (K1,200 / 1,200 -> 1200; 25% -> 0.25; 1/12/2026 -> 2026-12-01).
+  // Only when the person typed: tabbing through a cell must never change what it holds.
+  if(inp.dataset.ed === '1'){
+    delete inp.dataset.ed;
+    const nf = (_bsCell(_beFmt, r, c) || {}).nf;
+    if(nf){ const n = _bsEntry(val, nf); if(n !== null && n !== val){ val = n; _beMarkDirty(); } }
+  }
   _beGrid[r][c] = val;
   inp.classList.remove('formula-editing');
-  if(val && String(val).startsWith('=')) {
-    const result = _evalCell(r, c);
-    inp.value = _fmtCellDisplay(result);
-    inp.classList.add('formula-cell');
-  } else {
-    inp.value = val;
-    inp.classList.remove('formula-cell');
-  }
+  _bsPaintValue(inp, r, c, true);   // the result of a formula, or the number / date in its format, or the text as typed
   // Fix 3: debounce formula refresh — rapid Tab/Enter navigation queues many
   // blur events; batching them into one 150 ms pass prevents layout thrashing.
   _scheduleFormulaRefresh();
@@ -32595,12 +32673,8 @@ function _refreshFormulaCells(changedR, changedC) {
     const r=Number(inp.dataset.r), c=Number(inp.dataset.c);
     if(inp===document.activeElement) return;
     const raw=_beGrid[r]?.[c]||'';
-    if(raw.startsWith('=')){
-      inp.value=_fmtCellDisplay(_evalCell(r,c));
-      inp.classList.add('formula-cell');
-    } else {
-      inp.classList.remove('formula-cell');
-    }
+    // v0.3.224: formulas, cells in a number format and cells already showing one are repainted; plain text cells are left alone
+    if(String(raw).startsWith('=') || (_bsCell(_beFmt,r,c)||{}).nf || inp.classList.contains('formula-cell') || inp.classList.contains('fmt-shown')) _bsPaintValue(inp, r, c, false);
   });
 }
 
@@ -32610,31 +32684,43 @@ function _beFormulaBarInput(val) {
   _beGrid[r][c]=val;
   _beMarkDirty();
   const inp=document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
-  if(inp) inp.value=val;
+  if(inp){ inp.value=val; inp.dataset.ed='1'; }
 }
 
 // ── SPREADSHEET GRID ──────────────────────────────────────
+// v0.3.224 (Books step 11): the grid is drawn from _beGrid (what the cells hold) and _beFmt (how they look: see CELL FORMATTING below).
 function _renderGrid() {
   const numCols = _beGrid[0]?.length||BE_COLS;
-  const colHdrs = Array.from({length:numCols},(_,i)=>_colLabel(i));
+  const cg = _bsColgroup(numCols);
   const head = `<thead><tr>
-    <th class="col-hdr" style="background:var(--surface);border:1px solid var(--border);min-width:28px;position:sticky;top:0;left:0;z-index:3"></th>
-    ${colHdrs.map(c=>`<th class="col-hdr">${c}</th>`).join('')}
+    <th class="col-hdr" role="button" tabindex="0" aria-label="Select all cells" onclick="_bsSelAll()" onkeydown="_bsHdrKey(event,'a',0)" style="background:var(--surface);border:1px solid var(--border);min-width:28px;position:sticky;top:0;left:0;z-index:3"></th>
+    ${Array.from({length:numCols},(_,i)=>_bsThHtml(i)).join('')}
   </tr></thead>`;
-  const body = _beGrid.map((row,ri)=>`<tr>
-    <td class="row-hdr-cell">${ri+1}</td>
-    ${row.map((cell,ci)=>{
-      const isFormula = cell && String(cell).startsWith('=');
-      const displayed = isFormula ? _fmtCellDisplay(_evalCell(ri,ci)) : cell;
-      return `<td><input type="text" value="${esc(String(displayed))}" data-r="${ri}" data-c="${ci}"
-        class="${isFormula?'formula-cell':''}"
+  const body = _beGrid.map((row,ri)=>_bsRowHtml(ri,row)).join('');
+  return `<table class="be-grid${cg?' fx':''}"${cg?` style="width:${cg.sum}px"`:''}>${cg?cg.html:''}${head}<tbody>${body}</tbody></table>`;
+}
+function _bsThHtml(c){
+  const L = _colLabel(c);
+  return '<th class="col-hdr" role="button" tabindex="0" aria-label="Select column '+L+'" onclick="_bsSelCol('+c+')" onkeydown="_bsHdrKey(event,\'c\','+c+')">'+L
+    +'<span class="be-rz" aria-hidden="true" onpointerdown="_bsRzDown(event,'+c+')" onclick="event.stopPropagation()"></span></th>';
+}
+function _bsRowHtml(ri,row){
+  return '<tr'+((ri===0 && _beFmt.fz) ? ' class="frz"' : '')+'><td class="row-hdr-cell" role="button" tabindex="0" aria-label="Select row '+(ri+1)+'" onclick="_bsSelRow('+ri+')" onkeydown="_bsHdrKey(event,\'r\','+ri+')">'+(ri+1)+'</td>'
+    + row.map((_,ci)=>_bsCellHtml(ri,ci)).join('') + '</tr>';
+}
+function _bsCellHtml(ri,ci){
+  const raw = (_beGrid[ri]||[])[ci] || '';
+  const s = _bsCell(_beFmt, ri, ci), isFormula = !!raw && String(raw).startsWith('=');
+  const shown = _bsCellText(ri, ci);   // a formula shows its result; a number or date shows in its format; anything else is the text as typed
+  const cls = [isFormula?'formula-cell':'', (!isFormula && shown!==String(raw))?'fmt-shown':'', (s&&s.bg)?'has-bg':''].filter(Boolean).join(' ');
+  const ts = _bsTdStyle(s,'var(--text)'), is = _bsInStyle(s);
+  return `<td${ts?` style="${ts}"`:''}><input type="text" value="${esc(String(shown))}" data-r="${ri}" data-c="${ci}"
+        class="${cls}"${is?` style="${is}"`:''}
         onfocus="_beGridFocus(this,${ri},${ci})"
         onblur="_beGridBlur(this,${ri},${ci})"
-        oninput="_beGridCell(${ri},${ci},this.value)"
+        oninput="_beGridCell(${ri},${ci},this.value);this.dataset.ed='1'"
+        onmousedown="_bsCellDown(event,${ri},${ci})"
         onkeydown="_beGridKey(event,${ri},${ci})"/></td>`;
-    }).join('')}
-  </tr>`).join('');
-  return `<table class="be-grid">${head}<tbody>${body}</tbody></table>`;
 }
 
 function _beGridCell(r,c,val){
@@ -32659,22 +32745,18 @@ function beAddRow(){
   const ri = _beGrid.length;
   const cols = _beGrid[0]?.length || BE_COLS;
   _beGrid.push(Array(cols).fill(''));
+  // v0.3.224: a new row keeps the number format and alignment of the row above, so a Kwacha column stays a Kwacha column (fill, bold and borders are not carried down)
+  if(ri > 0) for(let c=0;c<cols;c++){
+    const p = _bsCell(_beFmt, ri-1, c);
+    if(p && (p.nf || p.al)) _bsSetCell(_beFmt, ri, c, s=>{ if(p.nf) s.nf = p.nf; if(p.al) s.al = p.al; });
+  }
   _beMarkDirty();
   const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap');
   if (!wrap) return;
   const tbody = wrap.querySelector('tbody');
   // Fall back to full rebuild if table not yet in DOM
   if (!tbody) { wrap.innerHTML = _renderGrid(); return; }
-  const tr = document.createElement('tr');
-  tr.innerHTML = `<td class="row-hdr-cell">${ri+1}</td>` +
-    Array.from({length:cols},(_,ci)=>
-      `<td><input type="text" value="" data-r="${ri}" data-c="${ci}"
-        class="" onfocus="_beGridFocus(this,${ri},${ci})"
-        onblur="_beGridBlur(this,${ri},${ci})"
-        oninput="_beGridCell(${ri},${ci},this.value)"
-        onkeydown="_beGridKey(event,${ri},${ci})"/></td>`
-    ).join('');
-  tbody.appendChild(tr);
+  tbody.insertAdjacentHTML('beforeend', _bsRowHtml(ri, _beGrid[ri]));
 }
 function beAddCol(){
   const newLen = (_beGrid[0]?.length||BE_COLS) + 1;
@@ -32686,26 +32768,429 @@ function beAddCol(){
   // Fall back to full rebuild if table not yet in DOM
   if (!table) { wrap.innerHTML = _renderGrid(); return; }
   const ci = newLen - 1;
-  const label = _colLabel(ci);
   // Add column header
   const headerRow = table.querySelector('thead tr');
-  if (headerRow) {
-    const th = document.createElement('th');
-    th.className = 'col-hdr';
-    th.textContent = label;
-    headerRow.appendChild(th);
-  }
+  if (headerRow) headerRow.insertAdjacentHTML('beforeend', _bsThHtml(ci));
   // Append one cell to every data row
-  table.querySelectorAll('tbody tr').forEach((tr,ri)=>{
-    const td = document.createElement('td');
-    td.innerHTML = `<input type="text" value="" data-r="${ri}" data-c="${ci}"
-      onfocus="_beGridFocus(this,${ri},${ci})"
-      onblur="_beGridBlur(this,${ri},${ci})"
-      oninput="_beGridCell(${ri},${ci},this.value)"
-      onkeydown="_beGridKey(event,${ri},${ci})"/>`;
-    tr.appendChild(td);
-  });
+  table.querySelectorAll('tbody tr').forEach((tr,ri)=>{ tr.insertAdjacentHTML('beforeend', _bsCellHtml(ri, ci)); });
+  _bsApplyWidthsDom();   // v0.3.224: with set column widths the new column gets the default width
 }
+
+// ── CELL FORMATTING (v0.3.224, Books step 11) ─────────────────────────────────────────────────────────────────────────────
+// A spreadsheet document may carry a second field next to gridData: gridFmt = {v:1, cells:{"row,col":{b, al, bg, bd, nf}}, cw:{col:px}, fz:1}. Rows and columns count from 0.
+//   b = bold (1). al = alignment 'l' | 'c' | 'r'. bg = fill colour '#rrggbb'. bd = which sides have a line, any of 't' 'r' 'b' 'l'. nf = number format 'num' | 'kw' | 'pct' | 'date'.
+//   cw = column widths in px (only for columns the person set). fz = 1: row 1 stays in view when the sheet is scrolled (and repeats on every printed page).
+// WHAT IT DOES NOT TOUCH: gridData still holds exactly what was typed (a number format changes how a cell LOOKS, never what it HOLDS), so formulas, CSV, Share and the till's
+// reader see the same values as before. A document with no formatting has no gridFmt at all and is byte-for-byte what it was. Nothing in database_rules.json changes.
+// SAFE: every document is shared by every login, so gridFmt is rebuilt by _bsClean() wherever it comes in (opening, a draft, a copy, a sent copy): only these keys, only the values
+// above, a colour only as #rrggbb, a width only between 40 and 600 px. The styles written into the page are built from those checked pieces, never from the stored text itself.
+// SELECTION: _bsSel is the block of cells the buttons work on. Tapping a cell selects it; a column letter, a row number or the corner selects a column, a row or everything;
+// Shift+click (a PC) or the Select range button (a phone: tap a cell, press it, tap the opposite corner) selects a block.
+const BS_NF = [['','General'], ['num','Number'], ['kw','Kwacha'], ['pct','Percent'], ['date','Date']];
+const BS_NF_KEYS = ['num','kw','pct','date'];
+const BS_WIDTHS = [['Narrow',70], ['Normal',120], ['Wide',180], ['Extra wide',260]];   // 120 px holds K1,234,567.89 and 01 Dec 2026 at the grid's text size
+const BS_W_MIN = 40, BS_W_MAX = 600, BS_W_DEF = 120, BS_MAX_CELLS = 20000, BS_ROWHDR_W = 44;
+const _BS_HEX = /^#[0-9a-f]{6}$/i;
+const _BS_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let _bsSel = null;          // {r1,c1,r2,c2}, inclusive, r1<=r2 and c1<=c2; null = nothing chosen yet
+let _bsAnchor = null;       // {r,c}: where a Shift+click or Select range starts from
+let _bsExtend = false;      // Select range is on: the next tap on a cell sets the far corner
+let _bsLastFill = '#fff176';
+
+// ── the saved shape ──
+function _bsBlank(){ return {v:1, cells:{}, cw:{}, fz:0}; }
+function _bsEmpty(f){ return !f || (!Object.keys(f.cells||{}).length && !Object.keys(f.cw||{}).length && !f.fz); }
+function _bsClean(f){   // anything -> a safe, complete gridFmt (blank when there is nothing usable)
+  const out = _bsBlank();
+  if(!f || typeof f !== 'object') return out;
+  const cells = (f.cells && typeof f.cells === 'object') ? f.cells : {};
+  let n = 0;
+  for(const k of Object.keys(cells)){
+    if(n >= BS_MAX_CELLS) break;
+    const m = /^(\d{1,5}),(\d{1,3})$/.exec(k); if(!m) continue;
+    const r = +m[1], c = +m[2]; if(r >= 10000 || c >= BE_COL_LABELS.length) continue;
+    const s = cells[k]; if(!s || typeof s !== 'object') continue;
+    const o = {};
+    if(s.b === 1 || s.b === true) o.b = 1;
+    if(s.al === 'l' || s.al === 'c' || s.al === 'r') o.al = s.al;
+    if(typeof s.bg === 'string' && _BS_HEX.test(s.bg)) o.bg = s.bg.toLowerCase();
+    if(typeof s.bd === 'string'){ const bd = ['t','r','b','l'].filter(x=>s.bd.indexOf(x) >= 0).join(''); if(bd) o.bd = bd; }
+    if(BS_NF_KEYS.indexOf(s.nf) >= 0) o.nf = s.nf;
+    if(Object.keys(o).length){ out.cells[r+','+c] = o; n++; }
+  }
+  const cw = (f.cw && typeof f.cw === 'object') ? f.cw : {};
+  for(const k of Object.keys(cw)){
+    if(!/^\d{1,3}$/.test(k) || +k >= BE_COL_LABELS.length) continue;
+    const w = Math.round(Number(cw[k])); if(!isFinite(w)) continue;
+    out.cw[+k] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, w));
+  }
+  out.fz = (f.fz === 1 || f.fz === true) ? 1 : 0;
+  return out;
+}
+function _bsCanon(f){   // what is stored and compared: sorted, only what is set, null when there is no formatting at all
+  if(_bsEmpty(f)) return null;
+  const cells = f.cells || {}, cw = f.cw || {};
+  const ks = Object.keys(cells).sort((a,b)=>{ const x = a.split(','), y = b.split(','); return (x[0]-y[0]) || (x[1]-y[1]); });
+  const o = {v:1};
+  if(ks.length){ o.cells = {}; ks.forEach(k=>{ const s = cells[k], t = {}; ['b','al','bg','bd','nf'].forEach(p=>{ if(s[p]) t[p] = s[p]; }); o.cells[k] = t; }); }
+  const cws = Object.keys(cw).sort((a,b)=>a-b);
+  if(cws.length){ o.cw = {}; cws.forEach(k=>{ o.cw[k] = cw[k]; }); }
+  if(f.fz) o.fz = 1;
+  return o;
+}
+function _bsKey(f){ const c = _bsCanon(f); return c ? JSON.stringify(c) : ''; }   // '' = no formatting
+
+function _bsCell(f, r, c){ return (f && f.cells && f.cells[r+','+c]) || null; }
+function _bsSetCell(f, r, c, fn){   // change one cell's format; a cell with nothing left set is dropped
+  const k = r+','+c, s = f.cells[k] ? Object.assign({}, f.cells[k]) : {};
+  fn(s);
+  Object.keys(s).forEach(p=>{ if(!s[p]) delete s[p]; });
+  if(Object.keys(s).length) f.cells[k] = s; else delete f.cells[k];
+}
+function _bsAlignOf(s){ return (s && s.al) ? s.al : ((s && s.nf) ? 'r' : ''); }   // numbers and dates sit on the right unless the person chose otherwise; '' = as typed (left)
+function _bsAll(f, sel, pred){ for(let r=sel.r1;r<=sel.r2;r++) for(let c=sel.c1;c<=sel.c2;c++) if(!pred(_bsCell(f,r,c))) return false; return true; }
+
+// ── applying a choice to a block of cells (pure: it changes f and nothing else) ──
+// op: 'b' (val true / false), 'al' ('l' 'c' 'r' or ''), 'bg' ('#rrggbb' or ''), 'nf' (a key of BS_NF or ''), 'bd' ('all' 'outside' 'bottom' 'top' 'none'), 'clear' (all five off). Returns how many cells it covered, or -1 when too many.
+function _bsApply(f, sel, op, val){
+  const n = (sel.r2-sel.r1+1) * (sel.c2-sel.c1+1);
+  if(n > BS_MAX_CELLS) return -1;
+  const each = fn=>{ for(let r=sel.r1;r<=sel.r2;r++) for(let c=sel.c1;c<=sel.c2;c++) fn(r,c); };
+  if(op === 'b'){ const on = val ? 1 : 0; each((r,c)=>_bsSetCell(f,r,c,s=>{ s.b = on; })); }
+  else if(op === 'al'){ const v = (val==='l' || val==='c' || val==='r') ? val : ''; each((r,c)=>_bsSetCell(f,r,c,s=>{ s.al = v; })); }
+  else if(op === 'bg'){ const v = (typeof val==='string' && _BS_HEX.test(val)) ? val.toLowerCase() : ''; each((r,c)=>_bsSetCell(f,r,c,s=>{ s.bg = v; })); }
+  else if(op === 'nf'){ const v = BS_NF_KEYS.indexOf(val) >= 0 ? val : ''; each((r,c)=>_bsSetCell(f,r,c,s=>{ s.nf = v; })); }
+  else if(op === 'clear'){ _bsApply(f, sel, 'bd', 'none'); each((r,c)=>{ delete f.cells[r+','+c]; }); }   // the lines shared with the next cells go too; widths and the frozen row belong to the sheet, not to cells
+  else if(op === 'bd'){
+    const add = (r,c,sides)=>_bsSetCell(f,r,c,s=>{ s.bd = ['t','r','b','l'].filter(x=>(s.bd||'').indexOf(x)>=0 || sides.indexOf(x)>=0).join(''); });
+    const del = (r,c,sides)=>{ if(r<0 || c<0 || !f.cells[r+','+c]) return; _bsSetCell(f,r,c,s=>{ s.bd = ['t','r','b','l'].filter(x=>(s.bd||'').indexOf(x)>=0 && sides.indexOf(x)<0).join(''); }); };
+    if(val === 'all') each((r,c)=>add(r,c,'trbl'));
+    else if(val === 'outside') each((r,c)=>{ let sd = ''; if(r===sel.r1) sd += 't'; if(c===sel.c2) sd += 'r'; if(r===sel.r2) sd += 'b'; if(c===sel.c1) sd += 'l'; if(sd) add(r,c,sd); });
+    else if(val === 'bottom') each((r,c)=>{ if(r===sel.r2) add(r,c,'b'); });
+    else if(val === 'top') each((r,c)=>{ if(r===sel.r1) add(r,c,'t'); });
+    else if(val === 'none'){
+      each((r,c)=>del(r,c,'trbl'));
+      for(let c=sel.c1;c<=sel.c2;c++){ del(sel.r1-1,c,'b'); del(sel.r2+1,c,'t'); }   // the line shared with the next cell goes too
+      for(let r=sel.r1;r<=sel.r2;r++){ del(r,sel.c1-1,'r'); del(r,sel.c2+1,'l'); }
+    }
+  }
+  return n;
+}
+function _bsFillWidths(f, measured){   // before the first width is set, every column keeps the width it has now, so only the chosen column changes
+  measured.forEach((w,c)=>{ if(!f.cw[c] && isFinite(w) && w > 0) f.cw[c] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, Math.round(w))); });
+}
+function _bsWidthOf(f, c){ return f.cw[c] || BS_W_DEF; }
+
+// ── how a cell reads: numbers, Kwacha, percent, dates ──
+function _bsNum(v){   // a number, or text that is only a number -> the number; anything else null
+  if(typeof v === 'number') return isFinite(v) ? v : null;
+  if(typeof v === 'string'){ const t = v.trim(); if(/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)){ const n = Number(t); return isFinite(n) ? n : null; } }
+  return null;
+}
+function _bsFmtNum(n, dp){
+  const s = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits:dp, maximumFractionDigits:dp});
+  return ((n < 0 && /[1-9]/.test(s)) ? '-' : '') + s;   // no minus sign in front of 0.00
+}
+function _bsIsoOk(y, m, d){
+  if(!(y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return false;
+  const t = new Date(Date.UTC(y, m-1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m-1 && t.getUTCDate() === d;
+}
+function _bsIso(y, m, d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+function _bsIsoShow(s){   // 'yyyy-mm-dd' -> '01 Dec 2026'; anything else ''
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s||'').trim()); if(!m) return '';
+  const y = +m[1], mo = +m[2], d = +m[3];
+  return _bsIsoOk(y,mo,d) ? String(d).padStart(2,'0')+' '+_BS_MON[mo-1]+' '+y : '';
+}
+function _bsParseDate(s){   // what a person types -> 'yyyy-mm-dd', or null. Day first, as in Zambia: 1/12/2026 is the 1st of December.
+  s = String(s==null ? '' : s).trim(); let m;
+  if((m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s))){ const y=+m[1], mo=+m[2], d=+m[3]; return _bsIsoOk(y,mo,d) ? _bsIso(y,mo,d) : null; }
+  if((m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/.exec(s))){ const d=+m[1], mo=+m[2], y = m[3].length===2 ? 2000+(+m[3]) : +m[3]; return _bsIsoOk(y,mo,d) ? _bsIso(y,mo,d) : null; }
+  if((m = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/.exec(s))){
+    const mo = _BS_MON.findIndex(x=>x.toLowerCase() === m[2].slice(0,3).toLowerCase()) + 1, d = +m[1], y = +m[3];
+    return (mo && _bsIsoOk(y,mo,d)) ? _bsIso(y,mo,d) : null;
+  }
+  return null;
+}
+function _bsShow(v, nf){   // the text a cell shows: v is what the cell holds (or a formula's result)
+  if(nf === 'date'){ const d = _bsIsoShow(v); return d || _fmtCellDisplay(v); }
+  if(nf === 'num' || nf === 'kw' || nf === 'pct'){
+    const n = _bsNum(v); if(n === null) return _fmtCellDisplay(v);
+    if(nf === 'num') return _bsFmtNum(n, 2);
+    if(nf === 'pct') return _bsFmtNum(n*100, 2) + '%';
+    const t = _bsFmtNum(Math.abs(n), 2);
+    return ((n < 0 && /[1-9]/.test(t)) ? '-' : '') + 'K' + t;
+  }
+  return _fmtCellDisplay(v);
+}
+function _bsEntry(text, nf){   // what was typed into a cell with a number format -> the tidier value to keep, or null (keep it as typed)
+  const s = String(text==null ? '' : text).trim();
+  if(!s || s.charAt(0) === '=') return null;
+  if(nf === 'date') return _bsParseDate(s);
+  if(nf !== 'num' && nf !== 'kw' && nf !== 'pct') return null;
+  let x = s, tidied = false, pct = false;
+  if(nf === 'kw'){ const y = x.replace(/^(-?)\s*(?:ZMW|ZK|K)\s*/i, '$1'); if(y !== x){ x = y; tidied = true; } }
+  if(/%$/.test(x)){ pct = true; x = x.slice(0,-1).trim(); tidied = true; }
+  if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(x)){ x = x.replace(/,/g, ''); tidied = true; }   // 1,200.50 -> 1200.50 (a comma in any other place is left alone: it may be a decimal comma)
+  if(!/^-?(\d+\.?\d*|\.\d+)$/.test(x)) return null;
+  let n = Number(x); if(!isFinite(n)) return null;
+  if(nf === 'pct' && !pct && Math.abs(n) >= 1){ n = n/100; tidied = true; }   // in a Percent cell 25 means 25%, as in Excel; 0.25 is already a fraction
+  else if(pct) n = n/100;
+  if(!tidied) return null;
+  return String(parseFloat(n.toPrecision(12)));
+}
+function _bsCellText(r, c){ const s = _bsCell(_beFmt, r, c); return _bsShow(_evalCell(r, c), s && s.nf); }
+
+// ── the look: styles are built only from checked values ──
+function _bsTdStyle(s, ink){   // fill and lines (ink = the colour of a line)
+  let t = '';
+  if(s && s.bg) t += 'background:'+s.bg+';';
+  if(s && s.bd){
+    if(s.bd.indexOf('t') >= 0) t += 'border-top:2px solid '+ink+';';
+    if(s.bd.indexOf('r') >= 0) t += 'border-right:2px solid '+ink+';';
+    if(s.bd.indexOf('b') >= 0) t += 'border-bottom:2px solid '+ink+';';
+    if(s.bd.indexOf('l') >= 0) t += 'border-left:2px solid '+ink+';';
+  }
+  return t;
+}
+function _bsInStyle(s){   // bold and alignment
+  let t = '';
+  if(s && s.b) t += 'font-weight:800;';
+  const al = _bsAlignOf(s);
+  if(al) t += 'text-align:'+(al==='l' ? 'left' : (al==='c' ? 'center' : 'right'))+';';
+  return t;
+}
+function _bsColgroup(numCols){   // null while no width has been set (the grid sizes itself, as before); otherwise {html, sum}
+  if(!Object.keys(_beFmt.cw).length) return null;
+  let sum = BS_ROWHDR_W, h = '<colgroup><col style="width:'+BS_ROWHDR_W+'px">';
+  for(let c=0;c<numCols;c++){ const w = _bsWidthOf(_beFmt, c); sum += w; h += '<col style="width:'+w+'px">'; }
+  return {html:h+'</colgroup>', sum:sum};
+}
+
+// ── painting what is on screen ──
+function _bsGridEl(){ return document.querySelector('#be-doc-area .be-grid'); }
+function _bsPaintValue(inp, r, c, force){   // the text in a cell and the words-and-colour classes that go with it; a cell being edited is left alone unless force
+  if(!force && inp === document.activeElement) return;
+  const raw = (_beGrid[r]||[])[c] || '', isF = !!raw && String(raw).startsWith('=');
+  const shown = _bsCellText(r, c);
+  inp.value = shown;
+  inp.classList.toggle('formula-cell', isF);
+  inp.classList.toggle('fmt-shown', !isF && shown !== String(raw));   // display text that differs from what is held: Save must not copy it back
+}
+function _bsPaintCell(inp, r, c){   // value and look
+  const s = _bsCell(_beFmt, r, c);
+  _bsPaintValue(inp, r, c, false);
+  inp.classList.toggle('has-bg', !!(s && s.bg));
+  inp.style.cssText = _bsInStyle(s);
+  if(inp.parentNode) inp.parentNode.style.cssText = _bsTdStyle(s, 'var(--text)');
+}
+function _bsRepaint(sel){   // the cells of a block and the ring round them (a line shared with the next cell can change too)
+  const t = _bsGridEl(); if(!t || !t.tBodies[0]) return;
+  const rows = t.tBodies[0].rows;
+  for(let r=Math.max(0,sel.r1-1); r<=sel.r2+1 && r<rows.length; r++){
+    const tr = rows[r];
+    for(let c=Math.max(0,sel.c1-1); c<=sel.c2+1 && c+1<tr.cells.length; c++){
+      const inp = tr.cells[c+1].querySelector('input'); if(inp) _bsPaintCell(inp, r, c);
+    }
+  }
+}
+function _bsMeasureHdr(){   // the height of the letters row: row 1 sticks just under it when frozen
+  const w = document.querySelector('#be-doc-area .be-grid-wrap'), th = w && w.querySelector('thead th');
+  if(w && th && th.offsetHeight) w.style.setProperty('--bs-hh', th.offsetHeight+'px');
+}
+function _bsRerender(){   // draw the grid again (scroll place and selection kept)
+  const wrap = document.querySelector('#be-doc-area .be-grid-wrap'); if(!wrap) return;
+  const st = wrap.scrollTop, sl = wrap.scrollLeft;
+  wrap.innerHTML = _renderGrid();
+  wrap.scrollTop = st; wrap.scrollLeft = sl;
+  _bsMeasureHdr(); _bsPaintSel(); _bsSync();
+}
+function _bsMeasureCols(){ const t = _bsGridEl(); return (t && t.tHead && t.tHead.rows[0]) ? Array.from(t.tHead.rows[0].cells).slice(1).map(th=>th.getBoundingClientRect().width) : []; }
+function _bsApplyWidthsDom(){   // widths changed (a drag, a preset, a new column): no redraw, so the cursor and the scroll stay put
+  const t = _bsGridEl(); if(!t || !t.tHead || !t.tHead.rows[0]) return;
+  const numCols = t.tHead.rows[0].cells.length - 1, cg = _bsColgroup(numCols);
+  t.classList.toggle('fx', !!cg);
+  let el = t.querySelector('colgroup');
+  if(!cg){ if(el) el.remove(); t.style.width = ''; return; }
+  if(el) el.remove();
+  t.insertAdjacentHTML('afterbegin', cg.html);
+  t.style.width = cg.sum+'px';
+}
+
+// ── choosing cells ──
+function _bsNormSel(a, b){ return {r1:Math.min(a.r,b.r), c1:Math.min(a.c,b.c), r2:Math.max(a.r,b.r), c2:Math.max(a.c,b.c)}; }
+function _bsRefLabel(s){ const a = _colLabel(s.c1)+(s.r1+1); return (s.r1===s.r2 && s.c1===s.c2) ? a : a+':'+_colLabel(s.c2)+(s.r2+1); }
+function _bsPaintSel(){
+  const wrap = document.querySelector('#be-doc-area .be-grid-wrap'); if(!wrap) return;
+  wrap.querySelectorAll('.bs-sel,.bs-on').forEach(x=>x.classList.remove('bs-sel','bs-on','bs-et','bs-er','bs-eb','bs-el'));
+  const t = wrap.querySelector('.be-grid'); if(!_bsSel || !t || !t.tHead || !t.tBodies[0]) return;
+  const s = _bsSel, hr = t.tHead.rows[0], rows = t.tBodies[0].rows, multi = s.r2 > s.r1 || s.c2 > s.c1;
+  for(let c=s.c1;c<=s.c2;c++){ const th = hr.cells[c+1]; if(th) th.classList.add('bs-on'); }
+  for(let r=s.r1;r<=s.r2;r++){
+    const tr = rows[r]; if(!tr) continue;
+    tr.cells[0].classList.add('bs-on');
+    if(multi) for(let c=s.c1;c<=s.c2;c++){   // a tint on every cell and one line round the outside of the block
+      const td = tr.cells[c+1]; if(!td) continue;
+      td.classList.add('bs-sel');
+      if(r===s.r1) td.classList.add('bs-et'); if(r===s.r2) td.classList.add('bs-eb'); if(c===s.c1) td.classList.add('bs-el'); if(c===s.c2) td.classList.add('bs-er');
+    }
+  }
+}
+function _bsSetSel(sel, anchor){
+  _bsSel = sel; if(anchor) _bsAnchor = anchor;
+  _bsPaintSel();
+  const el = document.getElementById('be-cell-ref'); if(el && _bsSel) el.textContent = _bsRefLabel(_bsSel);
+  _bsSync();
+}
+function _bsSelCol(c){ if(!_beOpen() || _beType!=='xlsx') return; _bsExtend = false; _bsSetSel({r1:0, c1:c, r2:_beGrid.length-1, c2:c}, {r:0, c:c}); }
+function _bsSelRow(r){ if(!_beOpen() || _beType!=='xlsx') return; _bsExtend = false; const C = _beGrid[0]?.length || BE_COLS; _bsSetSel({r1:r, c1:0, r2:r, c2:C-1}, {r:r, c:0}); }
+function _bsSelAll(){ if(!_beOpen() || _beType!=='xlsx') return; _bsExtend = false; const C = _beGrid[0]?.length || BE_COLS; _bsSetSel({r1:0, c1:0, r2:_beGrid.length-1, c2:C-1}, {r:0, c:0}); }
+function _bsHdrKey(e, kind, i){
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  if(kind==='c') _bsSelCol(i); else if(kind==='r') _bsSelRow(i); else _bsSelAll();
+}
+function _bsCellDown(e, r, c){   // a press on a cell: an ordinary one just takes the cursor (onfocus makes it the selection); with Shift, or after Select range, it sets the far corner
+  if(!_beOpen() || _beType!=='xlsx') return;
+  let from = null;
+  if(_bsExtend && _bsAnchor){ from = _bsAnchor; _bsExtend = false; }
+  else if(e.shiftKey && _bsAnchor){ from = _bsAnchor; }
+  if(!from) return;
+  e.preventDefault();   // the cursor stays where it was
+  _bsSetSel(_bsNormSel(from, {r:r, c:c}), from);
+}
+function _bsTarget(quiet){   // the block the buttons work on, kept inside the sheet; null when nothing is chosen or the document is locked
+  if(!_beOpen() || _beType!=='xlsx' || _beLocked) return null;
+  const R = _beGrid.length, C = _beGrid[0]?.length || BE_COLS;
+  const s = _bsSel || (_beActiveCell ? {r1:_beActiveCell.r, c1:_beActiveCell.c, r2:_beActiveCell.r, c2:_beActiveCell.c} : null);
+  if(!s || s.r1 >= R || s.c1 >= C){ if(!quiet) showToast('Tap a cell first, then choose.', 4000); return null; }
+  return {r1:s.r1, c1:s.c1, r2:Math.min(s.r2, R-1), c2:Math.min(s.c2, C-1)};
+}
+function _bsAnchorCell(){   // the cell the buttons show the state of: the one with the cursor when it is in the block, else the block's first cell
+  const s = _bsSel;
+  if(s && _beActiveCell && _beActiveCell.r >= s.r1 && _beActiveCell.r <= s.r2 && _beActiveCell.c >= s.c1 && _beActiveCell.c <= s.c2) return _beActiveCell;
+  if(s) return {r:s.r1, c:s.c1};
+  return _beActiveCell;
+}
+
+// ── the buttons ──
+function _bsSyncBtn(id, on){ const b = document.getElementById(id); if(!b) return; b.classList.toggle('act', !!on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+function _bsSync(){   // Bold, the alignments, Freeze and Select range say whether they are on (words for a screen reader as well as colour)
+  if(!_beOpen() || _beType!=='xlsx') return;
+  const a = _bsAnchorCell(), s = a ? _bsCell(_beFmt, a.r, a.c) : null, al = _bsAlignOf(s) || 'l';
+  _bsSyncBtn('be-t-sb', !!(s && s.b));
+  ['l','c','r'].forEach(k=>_bsSyncBtn('be-t-sa'+k, al === k));
+  _bsSyncBtn('be-t-sfz', !!_beFmt.fz);
+  _bsSyncBtn('be-t-sx', _bsExtend);
+}
+function _bsToolbar(){
+  const ic = p=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+p+'</svg>';
+  const IC = {
+    left:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/>',
+    center:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4.5" y1="18" x2="19.5" y2="18"/>',
+    right:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="6" y1="18" x2="21" y2="18"/>',
+    fill:'<path d="M14.5 4.5l5 5L10 19l-5-5z"/><path d="M5 14l-1.5 5.5L9 18"/>'
+  };
+  const B = (id, label, inner, fn, x, cls)=>'<button type="button" class="be-tb-btn'+(cls ? ' '+cls : '')+'" id="be-t-'+id+'" onclick="'+fn+'" title="'+label+'" aria-label="'+label+'"'+(x||'')+'>'+inner+'</button>';
+  const I = (id, label, inner, fn, x)=>B(id, label, inner, fn, x, 'be-tb-ic');
+  const P = ' aria-pressed="false"', M = ' aria-haspopup="dialog" aria-expanded="false"';
+  const SEP = '<div class="be-tb-sep" aria-hidden="true"></div>';
+  return [
+    B('addrow','Add a row','+ Row','beAddRow()'), B('addcol','Add a column','+ Col','beAddCol()'), SEP,
+    I('sb','Bold','<b>B</b>','_bsBold()',P),
+    I('sal','Align left',ic(IC.left),"_bsDo('al','l')",P), I('sac','Align centre',ic(IC.center),"_bsDo('al','c')",P), I('sar','Align right',ic(IC.right),"_bsDo('al','r')",P),
+    I('sfill','Fill colour',ic(IC.fill)+'<span class="be-sw" id="be-sw-sfill" style="background:'+_bsLastFill+'"></span>','_bsFillOpen()',' aria-haspopup="dialog"'),
+    B('sclear','Clear formatting: take the bold, alignment, fill, lines and number format off the chosen cells','Clear',"_bsDo('clear')"), SEP,
+    B('sbd','Borders','Borders','_bsBorderMenu()',M), B('snf','Number format: General, Number, Kwacha, Percent or Date','Format','_bsFormatMenu()',M),
+    B('sw','Column width','Width','_bsWidthMenu()',M), B('sfz','Freeze row 1 so it stays in view when you scroll','Freeze row 1','_bsFreeze()',P),
+    B('sx','Select a block of cells: tap the first cell, press this, then tap the opposite corner','Select range','_bsExtendToggle()',P), SEP,
+    B('stbl','Insert pre-filled table area','⊞ Table','beInsertSheetTable()',' style="color:var(--blue);border-color:var(--blue)"'),
+    B('scalc','Recalculate all formulas','⟳ Calc','_refreshFormulaCells()'),
+    '<span style="font-size:15px;color:var(--muted);align-self:center;padding:0 4px">= for formulas</span>'
+  ].join('');
+}
+function _bsDo(op, val){   // one choice, applied to the chosen cells; true when it was applied
+  const t = _bsTarget(); if(!t) return false;
+  if(_bsApply(_beFmt, t, op, val) < 0){ showToast('That is too many cells to format at once. Choose fewer.', 5000); return false; }
+  _bsRepaint(t); _beMarkDirty(); _bsSync();
+  return true;
+}
+function _bsBold(){ const t = _bsTarget(); if(!t) return; _bsDo('b', !_bsAll(_beFmt, t, s=>!!(s && s.b))); }   // all bold already: bold off; otherwise bold on for all
+function _bsFillOpen(){
+  if(!_bsTarget()) return;
+  const sw = _BE_BACK.map((c,i)=>'<button type="button" class="be-swb" style="background:'+c[1]+'" aria-label="'+esc(c[0])+'" title="'+esc(c[0])+'" onclick="_bsFillPick('+i+')"></button>').join('');
+  openDialog('<div class="be-pk" role="dialog" aria-modal="true" aria-labelledby="be-pk-t">'
+    +'<div class="am-h"><div class="am-t" id="be-pk-t">Fill colour</div><button type="button" class="am-x" aria-label="Close" onclick="closeModal()">'+dbIc('close')+'</button></div>'
+    +'<div class="be-sws" role="group" aria-label="Fill colour">'+sw+'</div>'
+    +'<div class="mact"><button type="button" class="btn bo" onclick="_bsFillPick(-1)">No fill</button></div></div>');
+  const f = document.querySelector('#modal-body .be-swb'); if(f) f.focus();
+}
+function _bsFillPick(i){
+  closeModal();
+  if(i < 0){ _bsDo('bg', ''); return; }
+  const c = _BE_BACK[i]; if(!c) return;
+  _bsLastFill = c[1];
+  const sw = document.getElementById('be-sw-sfill'); if(sw) sw.style.background = c[1];
+  _bsDo('bg', c[1]);
+}
+function _bsBorderMenu(){
+  if(!_bsTarget()) return;
+  const R = (t,h,v)=>({t:t, h:h, fn:()=>_bsDo('bd', v)});
+  _amShow('Borders', [{label:'Lines on the chosen cells', rows:[
+    R('All borders','A line round every cell','all'), R('Outside border','A line round the whole block','outside'),
+    R('Bottom border','A line under the block, for example under a heading row','bottom'), R('Top border','A line above the block','top'), R('No border','Take the lines away','none')
+  ]}], 'be-t-sbd');
+}
+function _bsFormatMenu(){
+  if(!_bsTarget()) return;
+  const a = _bsAnchorCell(), cur = (a && (_bsCell(_beFmt, a.r, a.c) || {}).nf) || '';
+  const H = {'':'Shown as typed', num:'1,234.50', kw:'K1,234.50', pct:'Type 25 or 25% to show 25.00%', date:'01 Dec 2026 (type 1/12/2026, day first)'};
+  _amShow('Number format', [{label:'How the chosen cells show a number', rows:BS_NF.map(x=>({t:x[1], h:H[x[0]], cur:cur===x[0], fn:()=>_bsDo('nf', x[0])}))}], 'be-t-snf');
+}
+function _bsWidthMenu(){
+  const t = _bsTarget(); if(!t) return;
+  const cur = (t.c1 === t.c2) ? _bsWidthOf(_beFmt, t.c1) : 0;
+  const rows = BS_WIDTHS.map(x=>({t:x[0], h:x[1]+' px', cur:cur===x[1], fn:()=>_bsSetWidth(x[1])}));
+  rows.push({t:'Automatic', h:'Let the sheet decide', fn:()=>_bsSetWidth(null)});
+  _amShow('Column width', [{label:'Width of the chosen columns ('+(t.c1===t.c2 ? 'column '+_colLabel(t.c1) : 'columns '+_colLabel(t.c1)+' to '+_colLabel(t.c2))+')', rows:rows}], 'be-t-sw');
+}
+function _bsSetWidth(w){   // w in px, or null for automatic, for every column of the chosen cells
+  const t = _bsTarget(); if(!t) return;
+  if(w !== null && !Object.keys(_beFmt.cw).length) _bsFillWidths(_beFmt, _bsMeasureCols());   // the other columns keep the width they have now
+  for(let c=t.c1;c<=t.c2;c++){ if(w === null) delete _beFmt.cw[c]; else _beFmt.cw[c] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, Math.round(w))); }
+  _bsApplyWidthsDom(); _beMarkDirty();
+}
+function _bsRzDown(e, c){   // dragging the edge of a column letter (a mouse, a finger or a pen)
+  if(_beLocked || !_beOpen() || _beType!=='xlsx') return;
+  e.preventDefault(); e.stopPropagation();
+  const h = e.target, th = h.closest ? h.closest('th') : null; if(!th) return;
+  const x0 = e.clientX, w0 = Math.round(th.getBoundingClientRect().width);
+  let moved = false;
+  try{ h.setPointerCapture(e.pointerId); }catch(_){}
+  const mv = ev=>{
+    const dx = ev.clientX - x0;
+    if(!moved){ if(Math.abs(dx) < 3) return; moved = true; if(!Object.keys(_beFmt.cw).length) _bsFillWidths(_beFmt, _bsMeasureCols()); }   // a tap on the edge changes nothing
+    _beFmt.cw[c] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, Math.round(w0 + dx)));
+    _bsApplyWidthsDom();
+  };
+  const up = ()=>{ h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); if(moved) _beMarkDirty(); };
+  h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+}
+function _bsFreeze(){
+  if(!_beOpen() || _beType!=='xlsx' || _beLocked) return;
+  _beFmt.fz = _beFmt.fz ? 0 : 1;
+  const t = _bsGridEl(); if(t && t.tBodies[0] && t.tBodies[0].rows[0]) t.tBodies[0].rows[0].classList.toggle('frz', !!_beFmt.fz);
+  _bsMeasureHdr(); _beMarkDirty(); _bsSync();
+  showToast(_beFmt.fz ? 'Row 1 now stays in view when you scroll.' : 'Row 1 scrolls with the rest again.');
+}
+function _bsExtendToggle(){
+  if(!_beOpen() || _beType!=='xlsx') return;
+  if(_bsExtend){ _bsExtend = false; _bsSync(); return; }
+  if(!_bsAnchor){ showToast('Tap the first cell, then press Select range.', 4000); return; }
+  _bsExtend = true; _bsSync();
+  showToast('Now tap the opposite corner of the cells.', 4000);
+}
+// ── END CELL FORMATTING ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 // ── SAVE ──────────────────────────────────────────────────
 function saveBookFromEditor() {   // v0.3.188: returns true when the document was saved, false when it was refused
@@ -32740,13 +33225,14 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
     // updated on every keystroke), so those cells are skipped here.
     document.querySelectorAll('#be-doc-area [data-r]').forEach(inp=>{
       const r=Number(inp.dataset.r), c=Number(inp.dataset.c);
-      if(_beGrid[r]&&!inp.classList.contains('formula-cell'))_beGrid[r][c]=inp.value;
+      if(_beGrid[r]&&!inp.classList.contains('formula-cell')&&!inp.classList.contains('fmt-shown'))_beGrid[r][c]=inp.value;   // v0.3.224: a cell showing a number or date in its format is display only too
     });
     book = {
       type:'xlsx', name: name.endsWith('.csv')?name:name+'.csv',
       gridData: _beGrid.map(r=>[...r]),
       updatedAt: now, updatedBy: me
     };
+    const _gf = _bsCanon(_beFmt); if(_gf) book.gridFmt = _gf;   // v0.3.224: no formatting, no field
   }
   // v0.3.191: ownership. A new document belongs to this login. An existing one keeps its owner and its original author (saving used to overwrite
   // createdBy with whoever saved last, and to erase createdAt: it was set to undefined and merged over the saved value).
@@ -32776,7 +33262,7 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
     const renamed = _prev.name !== book.name;
     const edited  = !_beSameBody(_prev, book);
     if(renamed || edited){
-      updateData(d=>({...d, books:(d.books||[]).map(b=>b.id===_beBookId?{...b,...book}:b)}));
+      updateData(d=>({...d, books:(d.books||[]).map(b=>{ if(b.id!==_beBookId) return b; const m={...b,...book}; if(!book.gridFmt) delete m.gridFmt; return m; })}));   // v0.3.224: formatting taken off in the editor is taken off the saved copy too
       logAuditEvent('EDIT','Books', (renamed ? 'Renamed "'+_beNm(_prev.name)+'" to "'+_beNm(book.name)+'"'+(edited?' and edited it':'') : 'Edited "'+_beNm(book.name)+'"')+' · ID:'+_beBookId);
     } else {
       baseUpdated = _prev.updatedAt||0;
@@ -32876,7 +33362,7 @@ function _beOpen(){ const s=document.getElementById('book-editor-screen'); retur
 function _beSnapshot(){
   const name = document.getElementById('be-title')?.value || '';
   if(_beType==='docx'){ const ed=document.getElementById('be-word-editor'); return JSON.stringify([name, ed?ed.innerHTML:'']); }
-  return JSON.stringify([name, _beGrid]);
+  return JSON.stringify([name, _beGrid, _bsKey(_beFmt)]);   // v0.3.224: the formatting is part of what can be changed
 }
 
 function _beSetState(){
@@ -32918,7 +33404,7 @@ function _beDraftWrite(){
   const d = {v:1, at:Date.now(), type:_beType, id:_beBookId||'', base:_beBaseUpdated, name:document.getElementById('be-title')?.value||''};
   if(_beTpl && _beTpl.no && !_beBookId) d.tpl = {key:_beTpl.key, no:_beTpl.no};   // v0.3.196: a draft of a numbered template keeps the number it expected
   if(_beType==='docx'){ const ed=document.getElementById('be-word-editor'); d.html = ed ? ed.innerHTML : ''; }
-  else d.grid = _beGrid;
+  else { d.grid = _beGrid; const _gf = _bsCanon(_beFmt); if(_gf) d.fmt = _gf; }   // v0.3.224
   try{ localStorage.setItem(_beDraftKey(), JSON.stringify(d)); }
   catch(e){
     if(!_beDraftWarned){ _beDraftWarned=true; showToast('⚠️ A copy could not be kept on this phone (storage is full). Tap Save so you do not lose your work.', 6000); }
@@ -32937,13 +33423,13 @@ function _beDraftLoad(){   // -> {at,base,name,html|grid} or null
     if(!d || typeof d!=='object' || d.type!==_beType) return null;
     const out = {at:Number(d.at)||0, base:Number(d.base)||0, name:String(d.name==null?'':d.name), tpl:_btTplFrom(d.tpl)};
     if(_beType==='docx'){ if(typeof d.html!=='string') return null; out.html = d.html; }
-    else { if(!Array.isArray(d.grid)) return null; out.grid = _beNormGrid(d.grid); }
+    else { if(!Array.isArray(d.grid)) return null; out.grid = _beNormGrid(d.grid); out.fmt = _bsClean(d.fmt); }   // v0.3.224: rebuilt by _bsClean, like a saved one
     return out;
   }catch(e){ return null; }
 }
 function _beOfferDraft(){
   const d = _beDraftLoad(); if(!d) return;
-  const same = JSON.stringify([d.name, _beType==='docx' ? d.html : d.grid]) === _beBaseline;
+  const same = (_beType==='docx' ? JSON.stringify([d.name, d.html]) : JSON.stringify([d.name, d.grid, _bsKey(d.fmt)])) === _beBaseline;   // v0.3.224: the same shape as _beSnapshot
   if(same){ _beDraftClear(); return; }   // identical to what is already on screen: nothing to offer
   const when = d.at ? new Date(d.at).toLocaleString() : '';
   let text = _beBookId
@@ -32962,8 +33448,8 @@ function _beRestoreDraft(d){
     const ed = document.getElementById('be-word-editor'); if(ed) ed.innerHTML = _beCleanHtml(d.html);   // v0.3.189: a draft is cleaned like a saved document
     _beUpdateWordPageCount();
   } else {
-    _beGrid = d.grid;
-    const wrap = document.getElementById('be-doc-area').querySelector('.be-grid-wrap'); if(wrap) wrap.innerHTML = _renderGrid();
+    _beGrid = d.grid; _beFmt = d.fmt || _bsBlank();   // v0.3.224: the draft's formatting comes back with its cells
+    _bsRerender();
   }
   _beMarkDirty();
 }
@@ -35522,6 +36008,7 @@ const CHAPTERS=[
   P('The **Books** tab is for your own documents. Tap **📄 Word** for a document or **📊 Sheet** for a spreadsheet. In the editor use **💾 Save**, **⬇ Download** or **🖨 Print PDF**. The top bar says **Saved** or **Unsaved**. Going back with unsaved changes asks whether to save, and a copy of your work is also kept on this phone as you type. Text pasted from Word or a web page is cleaned: bold, lists, tables, links and colours stay, and the rest is removed. Each document shows its size. A picture pasted into a Word document is made smaller first. From 1 MB a document is marked large, and a document cannot grow past 2 MB, because big documents are slow to send on a weak signal. Documents belong to the login that made them (Admin, Manager and Cashier each have their own) and other logins do not see them. **📤 Send** gives another login a copy through the normal secure (HTTPS) connection the app already uses; you keep yours. **↗ Share** uses the share sheet of the phone, as a file or as text, and **🖨 Print PDF** prints. A document can be changed or deleted only by its owner and only inside the edit window set in Settings; after that it is **Locked**, and **⧉ Make a copy** lets you carry on in a new one. A Cashier opens **📚 My documents** from the home card.'),
   P('**From template** (top of Books) starts a new document from a ready-made one: invoice, quotation, delivery note, purchase order, a business letter, a payment reminder, an employment confirmation letter, and the spreadsheets price list, stock count sheet and payroll sheet. The invoice, quotation, delivery note and purchase order get a number (INV-0001, QUO-0001, DN-0001, PO-0001). The number is used when you first **Save**, so going back without saving uses none, and a number stays used even if you delete the document. **Duplicate** gives the copy the next number. If two phones saved the same number at the same time, the later document is marked **DUPLICATE NO.** and its ⋮ menu has **New number**. Your company name, address and phone are not typed into a template: the letterhead prints them. In a Word document type the quantities and unit prices, then tap **Σ Totals**: it works out each amount, the subtotal and the total. Write the rate in the VAT label (for example VAT 16%) to have VAT worked out too. The spreadsheet templates work out the difference, gross pay, net pay and totals for you.'),
   P('**⊕ Insert** (in a Word document) puts things from the app into the text: your company name, address and phone, today\'s date, and a customer\'s or supplier\'s name, address and phone. If the document has an empty customer box (Bill to, Deliver to, Supplier or To) the details go into it, otherwise they go where the cursor is. It also inserts a table of **Stock balances**, **Low stock**, a **Sales summary** (today, the last 7 days, this month, last month, this year or all time) or the **Staff list**. The stock, sales and staff tables are for an Admin or a Manager; a Cashier can insert the company details, the date and a customer. A table shows the figures as they are at that moment and is not updated afterwards: to refresh it, delete it and insert it again. The staff list shows names, roles, phones and status, never pay. Customer balances are never inserted.'),
+  P('**Formatting a spreadsheet:** tap a cell, then use the buttons above the sheet: **B** for bold, the three alignment buttons, the fill colour, **Borders**, **Format** (General, Number, Kwacha, Percent or Date), **Width** for the columns and **Freeze row 1** to keep the top row in view while you scroll. **Clear** takes the bold, alignment, fill, lines and format off the chosen cells. To format more than one cell, tap a column letter or a row number (the empty corner gives the whole sheet), or tap a cell, press **Select range** and tap the opposite corner; on a computer, hold Shift and click. Number, Kwacha and Percent change only how a cell looks, not what it holds. In a Percent cell type 25 or 25%. In a Date cell type the day first, for example 1/12/2026. On a computer you can also drag the edge of a column letter to change the width. The formatting prints in **🖨 Print PDF** and is kept when you copy or send the sheet. A downloaded **.csv** file holds the values only, because that kind of file cannot carry formatting.'),
   GO('saleshist','books')
 ]},
 {id:'contacts',part:2,icon:'👥',title:'Contacts, credit and suppliers',sum:'Customers, who owes what, supplier records',r:'am',blocks:[

@@ -25,7 +25,47 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.223 (2026-12-02) — Switching between depots (extra sites) now works with no internet too (index.html, sw.js; NO rules change)
+// Current version: v0.3.225 (2026-12-02) — Item names: add several items at once, one admin password for all (index.html, sw.js; NO rules change)
+//   - WHY: General > Item names took one name at a time and asked for the admin password after every one.
+//   - WHAT: the add box is now a few lines tall. Type one name per line (or pick items already recorded in stock; each pick is added to the box) and tap "+ Add N items": the password is asked once and every name is added together.
+//     Blank lines are ignored; names already in the list and repeats in the box are skipped; if the plan's item limit leaves room for fewer than typed, it asks before adding the first ones that fit.
+//     The button and the note under the box show how many will be added and what will be skipped. A toast says how many were added.
+//   - HOW (index.html): addInvItem now reads the whole box (new helpers _invNamesParse, _invNamesPlan, _invNamesHint, _invNamesPick, _invNamesRoomNote), checks the batch, calls requireAdminPassword once, plans again on the live data when the password is confirmed, and adds all items in one updateData.
+//   - NOT CHANGED: Import CSV, Details, the item list, caps, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json.
+//   - Ships on top of v0.3.224 (index.html + sw.js).
+//
+// Previous version: v0.3.224 (2026-12-02) — Books step 11: cell formatting in the spreadsheet (index.html, sw.js; NO rules change)
+//   - WHY: every cell of a sheet looked the same: no bold heading, no money that reads as money, no lines, no colour, no wider column, nothing to keep the heading in view.
+//   - WHAT: the sheet toolbar now has, after + Row and + Col: Bold; Align left, centre, right; Fill colour (the ten pale colours of the Word highlight, or No fill); Clear (takes bold, alignment, fill, lines and format off the chosen cells);
+//     Borders (All, Outside, Bottom, Top, No border); Format (General, Number, Kwacha, Percent, Date); Width (Narrow 70, Normal 120, Wide 180, Extra wide 260, Automatic, in px); Freeze row 1; Select range; then Table and Calc as before.
+//     * CHOOSING CELLS: tap a cell; tap a column letter, a row number or the empty corner (a column, a row, everything; Enter or Space works on them too); Shift+click on a PC; or tap a cell, press Select range and tap the opposite corner (a phone).
+//       The block is tinted with one line round the outside, the reference box says B2:D5, and Bold and the alignments say whether they are on (aria-pressed) for the first cell.
+//     * NUMBER FORMATS change only how a cell LOOKS. Number 1,234.50; Kwacha K1,234.50 (-K50.00); Percent 25.00% (the cell holds 0.25); Date 01 Dec 2026 (the cell holds 2026-12-01). A formula result takes the format too. Numbers and dates sit on the right
+//       unless an alignment is chosen. What is typed into a formatted cell is tidied when the cursor leaves it, and only if it was typed (passing through a cell changes nothing): K1,200 or 1,200 -> 1200; in Percent 25 or 25% -> 0.25 (as in Excel,
+//       a number from 1 up means percent; 0.25 is already a fraction); in Date 1/12/2026, 1.12.26 or 1 Dec 2026 -> 2026-12-01, day first. A comma that is not a thousands comma (1,5), a date that does not exist (31/02) and words are left as typed.
+//       While a cell is being edited it shows what it holds. Save never copies the shown text back over what a cell holds.
+//     * WIDTHS: the Width menu, or drag the edge of a column letter (mouse, finger or pen; 40 to 600 px). The first time a width is set every column is fixed at the width it has at that moment, so only the chosen column changes. Automatic on every column
+//       gives back the old self-sizing grid. A sheet with no width set is laid out exactly as before.
+//     * FREEZE ROW 1: row 1 stays just under the letters row when the sheet is scrolled, and repeats at the top of every page in Print PDF. The grid now scrolls inside its own box on the screen (so the letters row stays at the top too).
+//     * PRINT PDF draws the sheet as it looks: bold, alignment, fill, lines, number formats, column widths (colours print: print-color-adjust). A row with only a fill or lines still prints. DOWNLOAD (.csv) and Share hold the VALUES only,
+//       as before: a CSV cannot carry formatting (the real .xlsx of step 13 will).
+//     * SAVED as a new field next to gridData: gridFmt = {v:1, cells:{"row,col":{b, al, bg, bd, nf}}, cw:{col:px}, fz:1}. A sheet with no formatting has no gridFmt at all and is byte for byte what it was. Changing only the formatting counts as a change
+//       (Unsaved, the draft on the phone, "Edited" in the audit log); a copy and a sent copy carry it; the size under the title counts it; a new row keeps the number format and alignment of the row above (not fill, bold or lines).
+//     * Text on a filled cell is dark in the light and the dark theme. Column letters, row numbers and the corner are buttons with names; every new toolbar button has a name and a tooltip.
+//   - HOW (index.html): the block "CELL FORMATTING" holds the saved shape, _bsClean (rebuilds gridFmt wherever it comes in: opening, a draft, a copy, a sent copy; only the keys and values above, a colour only as #rrggbb, a width 40 to 600, at most 20000 cells;
+//     the styles written into the page are built from those checked pieces, never from the stored text), _bsApply (one pure function for every choice), the display and typing rules, the selection and the buttons. _renderGrid, _beGridFocus / _beGridBlur,
+//     _refreshFormulaCells, beAddRow / beAddCol, _beSnapshot, the draft code, _beSameBody, _beEstimateBytes, booksRecSize, the copy and send code, saveBookFromEditor and printBookPDF use it. The User Guide's Books text has a paragraph for it.
+//   - NOT CHANGED: the Word editor, templates, Insert table (writes its cells without formatting), the formula engine, pos.html (the till's Documents reader shows a sheet's values without the looks), gate.js, sales.js, shifts.js, returns.js,
+//     database_rules.json, anything stored or synced apart from the new gridFmt field. Sheets saved earlier open as before.
+//   - LIMITS: a format applies to the rows that exist when it is applied (a whole column = its rows now; a later row gets only the number format and alignment of the row above). There is no undo yet (Books step 12): Bold and Freeze toggle, Clear and
+//     No fill / No border / General take the rest off. A width set on a phone is kept on a PC (the columns were fixed at the phone's widths). Kwacha is always "K" (the depot currency setting is not used). Percent: 1 typed means 1%, as in Excel.
+//   - NOT CHECKED: on a phone (real touch for Select range and for dragging a column edge, the on-screen keyboard, the pop-up pages and Back button for the menus), in Safari, iPhone or Firefox, or in the installed Android app. Checked in a real desktop
+//     Chromium with test_books11.js (303 checks: the formatting code cut out of index.html and run on its own; the real grid code driven with the real mouse and keyboard, with stand-ins for _amShow and openDialog; and the real index.html started offline
+//     with the real editor: new sheet, format, Save, close, reopen, CSV download, copy, bad stored formatting, draft and Restore, a template, size, Clear, Word document, light and dark screens). barcode.js was not in the folder for that run.
+//     test_books11.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.223 (index.html + sw.js; pos.html stays as it was).
+//
+// Previous version: v0.3.223 (2026-12-02) — Switching between depots (extra sites) now works with no internet too (index.html, sw.js; NO rules change)
 //   - The phone keeps a saved copy of every other depot (opened or listed while there was signal) in its own storage. With no signal the switch swaps the working depot for that copy, the same swap the online switch makes.
 //   - The depot you leave is kept on the phone and uploads the next time you open it with signal. A copy that holds waiting changes is never replaced by the cloud's version, and it wins when the depot is opened; the sync then merges the two.
 //   - Who may open a copy with no signal: only a person the cloud already confirmed as an admin of that depot (remembered), so no one gets in who would not get in online. A paid site keeps its plan with no signal (its signed licence is saved with the copy).
@@ -3550,7 +3590,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.223';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.225';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
