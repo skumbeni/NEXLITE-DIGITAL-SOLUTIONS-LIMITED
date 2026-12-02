@@ -5378,9 +5378,13 @@ function checkLicense(callback) {
   const now = Date.now();
   const trialStart = DATA.trialStart || now;
   const key = depotKey();
+  // v0.3.222 (switching without a password): a site switch can change the open depot while this check is on the wire. A late answer for the depot that was
+  // left must not become LICENSE or the cache of the one now open, so it is dropped (the callback still runs: callers reset their own busy flags in it).
+  const _stale = () => DATA.installId !== key;
 
   // Helper: apply local fallback when Firebase is unreachable
   function applyLocalFallback() {
+    if (_stale()) { if (callback) callback(); return; }
     // If the last confirmed check (from a previous online session) found a
     // paid/active subscription — or a suspended/pending state — honor that
     // status while offline instead of re-deriving from the original trial
@@ -5436,6 +5440,7 @@ function checkLicense(callback) {
     .then(async res => {
     if (!res.ok) { applyLocalFallback(); return; }
     const lic = await res.json();
+    if (_stale()) { if (callback) callback(); return; }
     if (!lic) {
       // Not in Firebase yet — apply local fallback (trial by default)
       applyLocalFallback();
@@ -5983,6 +5988,139 @@ async function siteFlushTill() {
   } catch (e) { /* the count is only a notice */ }
   return left;
 }
+// v0.3.222 (switching without a password, step 1): can THIS phone open `targetId` without signing in again?
+// Yes when the Firebase session it holds right now is an ADMIN member of that depot: depots/<id>/authorizedUids/<uid> is 'admin' (or true).
+// siteCreate gives the main owner's uid exactly that on every site it makes, so main -> site passes. A site's own owner uid is NOT in the main depot's
+// list, so site -> main passes only when this session began at the main depot; a direct site login still gets the password screen.
+// Anything else answers { ok:false, why } and the caller carries on with the ordinary sign-out and login screen:
+//   unknown (no target) | nosession (no Firebase session) | notmember (HTTP 401 / 403, or no entry) | notadmin (a staff-level member) | network (any other failure).
+// One small read, nothing is written, and it never throws.
+async function siteCanSwitchWithoutLogin(targetId) {
+  const id = String(targetId || '');
+  if (!id) return { ok: false, why: 'unknown' };
+  const uid = _siteFbUid();
+  if (!uid) return { ok: false, why: 'nosession' };
+  let m;
+  try { m = await fbGet('depots/' + id + '/authorizedUids/' + uid); }
+  catch (e) { return { ok: false, why: /HTTP 40[13]\b/.test((e && e.message) || '') ? 'notmember' : 'network' }; }
+  if (m === 'admin' || m === true) return { ok: true, uid, role: m };
+  return { ok: false, why: m ? 'notadmin' : 'notmember' };
+}
+// v0.3.222 (switching without a password, step 2): download the target depot BEFORE anything on this phone changes.
+// It is the same read doLogin makes when it switches depots: depots/<id>/data, which must carry _v, decoded with _fbDecode.
+// This function only reads. It does not touch DATA, the install id, sessionStorage, the licence cache or Firebase Auth, so whatever
+// it answers, this phone is still in the current depot and still signed in. The caller decides what to do with the answer.
+// Answers { ok:true, data } (data = the decoded blob, ready for step 3 to copy in) or { ok:false, why }:
+//   notmember (HTTP 401 / 403: the rules refuse this session) | nodata (nothing there, or no _v: the depot never synced) |
+//   mismatch (the blob names a different depot than the one asked for) | invalid (it could not be decoded) | network (anything else, a timeout included).
+// It never throws.
+async function siteFetchTargetDepot(targetId) {
+  const id = String(targetId || '');
+  if (!id) return { ok: false, why: 'unknown' };
+  let val;
+  try { val = await fbGet('depots/' + id + '/data'); }
+  catch (e) { return { ok: false, why: /HTTP 40[13]\b/.test((e && e.message) || '') ? 'notmember' : 'network' }; }
+  if (!val || typeof val !== 'object' || !val._v) return { ok: false, why: 'nodata' };
+  // A blob that names another depot would make the sync write to the wrong path once it is adopted (doLogin takes DATA.installId from the blob).
+  if (typeof val.installId === 'string' && val.installId && val.installId !== id) return { ok: false, why: 'mismatch' };
+  let data;
+  try { data = _fbDecode(val); } catch (e) { return { ok: false, why: 'invalid' }; }
+  if (!data || typeof data !== 'object') return { ok: false, why: 'invalid' };
+  return { ok: true, data };
+}
+// v0.3.222 (switching without a password, step 3): put the depot that step 2 fetched in this phone's place.
+// This is the switchingDepot branch of doLogin without the sign-out, followed by the resets _doLogoutNow makes. `fetched` is the `data` of siteFetchTargetDepot.
+// What it does NOT do, because later steps own them: pick the signed-in user (step 5), start the session (step 6), clear the licence cache (step 4).
+// It is synchronous on purpose: call it, then pick the user and start the session in the same tick, with no await between. Until the session starts, USER is still
+// the person from the depot being left. Nothing calls it yet.
+// Differences from doLogin's branch, both on purpose:
+//   - the old depot's trialStart is NOT carried over (doLogin keeps the earlier of the two, which for a site would copy the main depot's older trial clock onto it);
+//   - DATA.installId is set from the depot asked for, so a blob without one cannot leave this phone on the default id.
+// Returns true once swapped. Returns false, with nothing changed, when `fetched` is not a usable blob for this target.
+function siteSwapLocalDepot(targetId, fetched) {
+  const id = String(targetId || '');
+  if (!id || !fetched || typeof fetched !== 'object' || !fetched._v) return false;
+  if (typeof fetched.installId === 'string' && fetched.installId && fetched.installId !== id) return false;
+  // 1. the depot itself, built the way doLogin builds it
+  DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), fetched);
+  DATA.installId = id;
+  DATA._syncTs = fetched._syncTs || Date.now();
+  DATA._lastFbSync = Date.now();
+  _persistInstallId(id);
+  DATA = _stampItemIds(DATA);
+  sv(DATA);
+  // 2. what _doLogoutNow clears, so the next depot starts fresh
+  TAB = 'dashboard';
+  _bkTabReset();                                                   // the tab trail
+  NOTIFS = []; _refreshNotifBadge();                               // notifications and their badge
+  clearTimeout(_copilotSaveTimer); _copilotHistory = []; _copilotHistoryLoaded = false;   // the Assistant chat
+  Object.keys(SITE_STATUS).forEach(k => { delete SITE_STATUS[k]; });   // plan chips: re-read for the new depot's list
+  try { sessionStorage.removeItem(_POS_SESSION_KEY); } catch (e) {}    // the till's "who is signed in" (the page is not reloaded, a logout would have cleared it)
+  // 3. caches that a sign-out and login never had to clear, because they are keyed by DATA._v (two depots can share a _v) or hold the other depot's rows
+  _renderCache.key = null; _memo.clear();
+  _SALE_LIST = []; _RET_LIST = []; _salesSig = ''; _shiftEv = []; _shiftSig = null;   // salesSync / shiftsSync read this depot's own records next
+  return true;
+}
+// v0.3.222 (switching without a password, step 4): forget the licence of the depot being left.
+// mdm_license_cache is ONE key for the whole phone and pos.html reads it straight from there. LICENSE in memory is the same record, and checkLicense's offline
+// fallback and the "no record" fallback both treat it as the last confirmed status. Left alone, the depot just opened would show the other depot's plan until
+// checkLicense answers, and keep it if the check cannot be made. After this the phone is in the state of one that has never checked this depot: the cache is gone
+// and LICENSE is worked out from the trial clock in DATA.trialStart with checkedAt 0 (the same maths as checkLicense's offline fallback and the cache-tamper reset).
+// checkLicense then refills both. Call it right after siteSwapLocalDepot (DATA.trialStart must already be the new depot's). Nothing is awaited. Nothing calls it yet.
+function siteResetLicense() {
+  try { localStorage.removeItem(LICENSE_CACHE_KEY); } catch (e) {}
+  const now = Date.now();
+  const trialStart = DATA.trialStart || now;
+  const over = (now - trialStart) > TRIAL_MS;
+  LICENSE = over
+    ? { status: 'trial_expired', effectiveStatus: 'trial_expired', tier: 'free', suspendedMsg: '', checkedAt: 0, trialStart, activeUntil: 0, trialDaysLeft: 0 }
+    : { status: 'trial', effectiveStatus: 'trial', tier: TRIAL_TIER, suspendedMsg: '', checkedAt: 0, trialStart, activeUntil: 0, trialDaysLeft: trialDaysRemaining(trialStart) };
+  try { applyLicenseMode(); } catch (e) {}      // the plan strip and read-only banner follow LICENSE: do not leave the other depot's on screen
+}
+// v0.3.222 (switching without a password, step 5): pick the person who will be signed in at the depot that step 3 just put in place.
+// `target` is the siteDirectory() entry that siteSwitchPrepare returned (r.target). Its username is read from THAT entry, not worked out again here, because after the swap
+// parentSite() and siteMainOwner() describe the NEW depot: for "Back to main depot" the entry already holds the main owner's login (parentSite.username of the depot being left).
+// Call it right after siteSwapLocalDepot (and siteResetLicense), in the same tick: it reads the new DATA.users and staffStatusBlock reads the new DATA.staff, so it must not run before the swap.
+// It only reads. It touches no state and never throws. It matches the username the way doLogin does (trimmed, case-insensitive, first record wins).
+// Answers { ok:true, user } (user = the record as it sits in DATA.users, NOT copied or frozen: step 6 makes the frozen copy, as doLogin does) or { ok:false, why }:
+//   unknown (no target, or the target has no login name) | wrongdepot (DATA is not the target depot, so the swap has not happened) | nouser (no such login in this depot's user list) |
+//   blocked (staffStatusBlock says so; `msg` is its one plain line, for the login screen's red line) | notadmin (the record is not an Admin: this phone's cloud session is an admin of the
+//   depot, so a lower role is never picked silently).
+// On any ok:false the caller falls back to the ordinary path: _doLogoutNow(), showLoginScreen(), _switchToUser(target.username). DATA is already the target depot by then, and
+// doLogin copes: its "switchingDepot" test sees the same depot and takes the normal restore. Nothing calls it yet.
+function siteSwitchPickUser(target) {
+  const id = String((target && target.installId) || '');
+  const want = String((target && target.username) || '').trim().toLowerCase();
+  if (!id || !want) return { ok: false, why: 'unknown' };
+  if (!DATA || DATA.installId !== id) return { ok: false, why: 'wrongdepot' };
+  const rec = (Array.isArray(DATA.users) ? DATA.users : []).find(x => x && String(x.username || '').trim().toLowerCase() === want);
+  if (!rec) return { ok: false, why: 'nouser' };
+  const blocked = staffStatusBlock(rec);
+  if (blocked) return { ok: false, why: 'blocked', msg: blocked };
+  if (rec.role !== 'admin') return { ok: false, why: 'notadmin' };
+  return { ok: true, user: rec };
+}
+// v0.3.222 (switching without a password, step 6): carry out a switch that siteSwitchPrepare said can skip the login. `r` is what siteSwitchPrepare returned ({ target, skipLogin, fetched, ... }).
+// In order, with no await between them (see siteSwapLocalDepot): swap the local depot (3), forget the licence (4), pick the user (5), start the session (_enterSession, 'switch').
+// Firebase Auth is not touched at any point: no sign-out, no sign-in. The hand-off (siteHandoffSet) was stored by siteSwitchPrepare before this runs, and _siteAfterLogin() inside the session start applies it.
+// Answers { ok:true } once the session has started, or { ok:false, why, msg? } (swap refused | the pick's reasons | error). In every ok:false case the caller carries on with the ordinary path:
+// _doLogoutNow(), showLoginScreen(), _switchToUser(...). That is safe whether or not the depot was already swapped: doLogin treats an already-loaded depot as the same depot and does the normal restore.
+// `msg` (only for 'blocked') is the one plain line for the login screen. It never throws.
+function siteSwitchInPlace(r) {
+  try {
+    const id = r && r.target && r.target.installId;
+    if (!r || !r.skipLogin || !r.fetched || !id) return { ok: false, why: 'unknown' };
+    if (!siteSwapLocalDepot(id, r.fetched)) return { ok: false, why: 'swap' };
+    siteResetLicense();
+    const p = siteSwitchPickUser(r.target);
+    if (!p.ok) return { ok: false, why: p.why, msg: p.msg || '' };
+    _enterSession(p.user, 'switch');
+    return { ok: true };
+  } catch (e) {
+    console.warn('site switch in place failed:', e);
+    return { ok: false, why: 'error' };
+  }
+}
 async function siteSwitchPrepare(targetId) {
   if (_siteSwitching) return { ok: false, why: 'busy' };
   const target = siteDirectory().find(e => e.installId === targetId);
@@ -5995,7 +6133,26 @@ async function siteSwitchPrepare(targetId) {
     if (!saved) return { ok: false, why: 'sync' };               // never sign out of a depot whose latest changes are not in the cloud
     const unsent = await siteFlushTill();
     if (!siteHandoffSet(siteBuildHandoff(target))) return { ok: false, why: 'storage' };
-    return { ok: true, target, unsent };
+    let skip = { ok: false, why: 'error' };   // v0.3.222: the membership check itself can never fail a switch
+    try { skip = await siteCanSwitchWithoutLogin(targetId); } catch (e) {}
+    try { console.info('site switch: can skip the login = ' + (skip.ok ? 'yes' : 'no (' + skip.why + ')')); } catch (e) {}
+    // Step 2: when the login can be skipped, download the target depot NOW, before anything on this phone changes.
+    //   - It came through: it rides along as `fetched` for step 3 to copy in.
+    //   - The rules refused the read (401 / 403): this session cannot open the depot without a password after all, so fall back to the ordinary sign-out and login screen.
+    //   - Any other failure (no signal, nothing saved there, wrong depot): stay in this depot, still signed in. The sign-out path would need the same download, so it would only strand the person at the login screen.
+    let fetched = null;
+    if (skip.ok) {
+      let f = { ok: false, why: 'network' };
+      try { f = await siteFetchTargetDepot(targetId); } catch (e) {}
+      try { console.info('site switch: target depot fetched = ' + (f.ok ? 'yes (_v ' + f.data._v + ')' : 'no (' + f.why + ')')); } catch (e) {}
+      if (f.ok) fetched = f.data;
+      else if (f.why === 'notmember') skip = { ok: false, why: 'datadenied' };
+      else {
+        try { localStorage.removeItem(SITE_HANDOFF_KEY); } catch (e) {}      // this switch is not happening: do not leave its hand-off behind
+        return { ok: false, why: 'fetch', detail: String(f.why || '') };
+      }
+    }
+    return { ok: true, target, unsent, skipLogin: skip.ok === true, skipWhy: skip.ok ? '' : String(skip.why || ''), fetched };
   } finally { _siteSwitching = false; }
 }
 // <<SITES:CORE:END>>
@@ -6076,7 +6233,7 @@ function _siteSwitcherInner() {
 function openSiteSwitcher() {
   if (!_siteAdminOnly()) return;
   openModal('<div class="mtitle">\uD83C\uDFEC Switch depot</div>' +
-    '<div style="font-size:16px;color:var(--muted);line-height:1.7;margin-bottom:12px">This depot is saved to the cloud first, then you sign in to the one you pick. Each depot has its own owner login.</div>' +
+    '<div style="font-size:16px;color:var(--muted);line-height:1.7;margin-bottom:12px">This depot is saved to the cloud first, then the one you pick opens. If this phone cannot open it directly, you sign in with that depot\'s owner login.</div>' +
     '<div id="site-switcher-body">' + _siteSwitcherInner() + '</div>' +
     '<div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>');
   refreshSiteStatuses(true).then(() => { _siteRepaint(); });
@@ -6091,14 +6248,28 @@ async function siteSwitchTo(targetId) {
     const msg = r.why === 'offline' ? '\u26A0\uFE0F Switching needs an internet connection.'
       : r.why === 'sync' ? '\u26A0\uFE0F Could not save this depot to the cloud, so you were not signed out. Check your connection and try again.'
       : r.why === 'busy' ? '\u23F3 Already switching\u2026'
+      : r.why === 'fetch' ? (r.detail === 'nodata' ? '\u26A0\uFE0F ' + target.name + ' has no saved data in the cloud yet, so it cannot be opened from here. You are still in this depot.'
+        : r.detail === 'mismatch' || r.detail === 'invalid' ? '\u26A0\uFE0F The saved data of ' + target.name + ' could not be used, so you were not switched. You are still in this depot.'
+        : '\u26A0\uFE0F Could not load ' + target.name + '. Check your connection and try again. You are still in this depot.')
       : '\u26A0\uFE0F Could not switch depots right now.';
     showToast(msg, 6000);
     return;
   }
   closeModal();
+  // v0.3.222 (switching without a password): when this phone's Firebase session is an admin of the target depot (siteSwitchPrepare checked), go straight in. No sign-out, no password.
+  let inPlace = null;
+  if (r.skipLogin && r.fetched) {
+    inPlace = siteSwitchInPlace(r);
+    if (inPlace.ok) {
+      showToast('Switched to ' + r.target.name + (r.unsent > 0 ? ' \u00B7 ' + r.unsent + ' till record' + (r.unsent === 1 ? ' is' : 's are') + ' not uploaded yet. They go up when you come back to this depot.' : ''), r.unsent > 0 ? 10000 : 4000);
+      return;
+    }
+    try { console.info('site switch: in-place switch not used (' + inPlace.why + '), falling back to the login screen'); } catch (e) {}
+  }
   _doLogoutNow();
   showLoginScreen();
   if (r.target.username) _switchToUser(r.target.username);        // fills the login name, ticks the terms if already accepted, focuses the password
+  if (inPlace && inPlace.msg) _loginNotice(inPlace.msg);           // after _switchToUser, which clears the red line
   showToast('Sign in to ' + r.target.name + (r.unsent > 0 ? ' \u00B7 ' + r.unsent + ' till record' + (r.unsent === 1 ? ' is' : 's are') + ' not uploaded yet. They go up when you come back to this depot.' : ''), r.unsent > 0 ? 10000 : 6000);
 }
 // Runs after every login (inside doLogin's licence check). Refreshes a site's copy of the list, then the chip and the statuses.
@@ -7056,7 +7227,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.221';
+const SW_VERSION  = 'v0.3.222';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -7698,7 +7869,7 @@ async function _recordLoginSession(username, method){
   if(!username) return;
   // Till settings (pos.html): a password or fingerprint login is proof enough, so the till does not lock on someone who has just signed in. A silent
   // 'auto' restore does not count: that is exactly when a locked till has to stay locked.
-  if(method!=='auto'){
+  if(method!=='auto'&&method!=='switch'){   // v0.3.222: a site switch is the same person carrying on, not a fresh proof: a locked till stays locked, like a silent restore
     try{
       const k=String(username).toLowerCase();
       localStorage.setItem('mdm_pos_active:'+k,String(Date.now()));
@@ -9924,41 +10095,7 @@ async function doLogin(){
     // ─────────────────────────────────────────────────────────────────────────
 
     err.style.display='none';
-    USER = Object.freeze({...userObj}); // freeze to prevent console mutation
-    localStorage.setItem(_TOS_PFX+userObj.username,'y');
-    _savedUsersAdd(userObj.username); // remember this username on this device
-    _applyStaySignedIn(userObj.username); // honour device's "stay signed in" preference
-    _idleReset(); // start inactivity watchdog
-    _recordLoginSession(userObj.username, 'password'); // fire-and-forget — see def.
-    showMainUI();
-    updPill();
-    applyDepotInfo();
-    initFirebase();
-    // Attempt cloud restore on login (picks up data from other devices)
-    fbRestoreData().then(restored=>{
-      if(restored){ render(); showToast('☁ Data restored from cloud'); }
-    }).catch(()=>{});
-    fetchNotifications();
-    _copilotHydrate();
-    checkLicense(async ()=>{
-      if(!(DATA.depotInfo&&DATA.depotInfo.setupDone)){
-        if(USER.role==='admin'){
-          showDepotSetupModal();
-        } else {
-          showTab('dashboard');
-          openDialog(`
-            <div class="mtitle">⚠️ Setup Incomplete</div>
-            <div style="font-size:19px;color:var(--muted);line-height:1.8;text-align:center;padding:10px 0">
-              Setup has not been completed yet.<br><br>
-              Please ask your <strong style="color:var(--text)">Admin</strong> to log in and complete the company setup before using the app.
-            </div>`);
-        }
-      } else {
-        showTab('dashboard');
-      }
-      _siteAfterLogin();   // extra sites: a site refreshes its copy of the site list after a switch
-      scheduleFbSync();
-    });
+    _enterSession(userObj, 'password');   // v0.3.222: the session start now lives in one place, shared with the stay-signed-in restore and the site switch
   } catch(e) {
     // Catch-all: never leave the button frozen or the user stranded
     btn.disabled=false; btn.textContent='Sign in';
@@ -9966,6 +10103,73 @@ async function doLogin(){
     err.textContent='Login error: ' + (e.message||'Please try again.');
     console.error('Login error:', e);
   }
+}
+
+// v0.3.222 (switching without a password, step 6): the one place a session starts. It is the post-login sequence that doLogin and the stay-signed-in restore each carried a copy of, in the same order.
+// `how` says what proved the person:
+//   'password' : doLogin. Also records terms accepted for this login, adds it to this device's saved accounts, and refreshes the stay-signed-in token. Ends on the dashboard and runs _siteAfterLogin().
+//   'auto'     : the silent restore at boot (stay signed in, or back from the till). Touches no token and no saved-accounts list. Retries the authorizedUids grant. Resumes the tab trail. A non-admin sees no
+//                "setup incomplete" pop-up here (the old restore never showed one).
+//   'switch'   : a site switch that skips the login. The same person carries on in another depot, so the Firebase session is NOT touched: this function never signs out and never signs in to Firebase Auth.
+//                Like 'password' it refreshes the stay-signed-in token (the old one names the other depot's owner, which a reload would not find here), adds the saved account, and runs _siteAfterLogin()
+//                (that is what applies the site-list hand-off). Unlike 'password' it records no terms acceptance, and it shows the dashboard at once (the screen still holds the depot that was left),
+//                so the licence answer does not have to arrive first and does not pull the person back to the dashboard when it does. It does not retry the authorizedUids grant: the session is the main owner's,
+//                the record's uid is another account's, and that grant is neither needed nor wanted.
+// `userObj` is the record from DATA.users (a frozen copy becomes USER). Callers: doLogin, the boot restore, siteSwitchInPlace. The fingerprint login keeps its own copy of this sequence, unchanged.
+function _enterSession(userObj, how) {
+  USER = Object.freeze({ ...userObj }); // freeze to prevent console mutation
+  if (how === 'password') localStorage.setItem(_TOS_PFX + userObj.username, 'y');
+  if (how !== 'auto') {
+    _savedUsersAdd(userObj.username);     // remember this username on this device
+    _applyStaySignedIn(userObj.username); // honour device's "stay signed in" preference
+  }
+  _idleReset(); // start inactivity watchdog
+  _recordLoginSession(userObj.username, how); // fire-and-forget — see def.
+  showMainUI();
+  updPill();
+  applyDepotInfo();
+  if (how === 'switch') showTab('dashboard');
+  initFirebase();
+  if (how === 'auto' && userObj.uid) {
+    // Fix: the authorizedUids grant (see _grantAuthorizedUid) was only ever
+    // retried from the full manual login flow — but a "Stay Signed In"
+    // device never goes through that flow again, so a grant write that
+    // failed once (transient network blip, or ran before rules were
+    // tightened) stayed broken forever, permanently 401ing every sync on
+    // this device with "Permission denied" no matter how many times the
+    // user reconnected their password. Retry it here too, on every silent
+    // auto-login — it's a no-op if the grant already exists.
+    window._fbAuthSdkReady.then(() => {
+      if (firebase.auth().currentUser) _grantAuthorizedUid(DATA.installId, userObj.uid, userObj.role);
+    });
+  }
+  // Attempt cloud restore on login (picks up data from other devices)
+  fbRestoreData().then(restored => {
+    if (restored) { render(); showToast('☁ Data restored from cloud'); }
+  }).catch(() => {});
+  fetchNotifications();
+  _copilotHydrate();
+  checkLicense(async () => {
+    if (!(DATA.depotInfo && DATA.depotInfo.setupDone)) {
+      if (USER.role === 'admin') {
+        showDepotSetupModal();
+      } else if (how !== 'auto') {
+        showTab('dashboard');
+        openDialog(`
+            <div class="mtitle">⚠️ Setup Incomplete</div>
+            <div style="font-size:19px;color:var(--muted);line-height:1.8;text-align:center;padding:10px 0">
+              Setup has not been completed yet.<br><br>
+              Please ask your <strong style="color:var(--text)">Admin</strong> to log in and complete the company setup before using the app.
+            </div>`);
+      }
+    } else if (how === 'auto') {
+      if (!_bkTrailResume()) showTab('dashboard');   // v0.3.212: back from the till or an update reload: the tab that was open, trail intact
+    } else if (how !== 'switch') {
+      showTab('dashboard');
+    }
+    if (how !== 'auto') _siteAfterLogin();   // extra sites: a site refreshes its copy of the site list after a switch
+    scheduleFbSync();
+  });
 }
 
 function _doLogoutNow(){
@@ -26052,7 +26256,7 @@ function promoDelete(id){
 // since Admin already manages passwords/roles for the whole team elsewhere
 // in Settings — this just extends that same oversight to sign-in activity.
 function _renderLoginHistoryCard(){
-  const methodLabel=m=>m==='fingerprint'?'👆 Fingerprint':m==='auto'?'🔓 Stay Signed In':'🔑 Password';
+  const methodLabel=m=>m==='fingerprint'?'👆 Fingerprint':m==='auto'?'🔓 Stay Signed In':m==='switch'?'🏬 Switched from another depot':'🔑 Password';
   const fmtWhen=s=>{
     const dt=new Date(s.ts);
     return isNaN(dt) ? `${s.date||''} ${s.time||''}`.trim() : dt.toLocaleString();
@@ -29647,39 +29851,7 @@ setTimeout(async ()=>{
           _loginNotice(_sbAuto);
           return;
         }
-        USER = Object.freeze({..._userObj});
-        _idleReset();
-        _recordLoginSession(_userObj.username, 'auto'); // fire-and-forget — see def.
-        showMainUI();
-        updPill();
-        applyDepotInfo();
-        initFirebase();
-        // Fix: the authorizedUids grant (see _grantAuthorizedUid) was only ever
-        // retried from the full manual login flow — but a "Stay Signed In"
-        // device never goes through that flow again, so a grant write that
-        // failed once (transient network blip, or ran before rules were
-        // tightened) stayed broken forever, permanently 401ing every sync on
-        // this device with "Permission denied" no matter how many times the
-        // user reconnected their password. Retry it here too, on every silent
-        // auto-login — it's a no-op if the grant already exists.
-        if (_userObj.uid) {
-          window._fbAuthSdkReady.then(() => {
-            if (firebase.auth().currentUser) _grantAuthorizedUid(DATA.installId, _userObj.uid, _userObj.role);
-          });
-        }
-        fbRestoreData().then(restored=>{
-          if(restored){ render(); showToast('☁ Data restored from cloud'); }
-        }).catch(()=>{});
-        fetchNotifications();
-        _copilotHydrate();
-        checkLicense(async ()=>{
-          if(!(DATA.depotInfo&&DATA.depotInfo.setupDone)){
-            if(USER.role==='admin'){ showDepotSetupModal(); }
-          } else {
-            if (!_bkTrailResume()) showTab('dashboard');   // v0.3.212: back from the till or an update reload: the tab that was open, trail intact
-          }
-          scheduleFbSync();
-        });
+        _enterSession(_userObj, 'auto');   // v0.3.222: same sequence as before (grant retry, trail resume), now shared with the password login and the site switch
         return; // skip showLanding() — already signed in
       } else {
         _clearStaySignedIn(); // stale token (account removed) — clean up
