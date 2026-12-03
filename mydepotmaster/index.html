@@ -1742,8 +1742,30 @@ body.light .ug-ghost{color:var(--text);}
    One accent colour (--green). Red and amber show only where something is actually wrong; everything else is neutral.
    Five text sizes and two corner radii, set once in the tokens below. Scoped to .dash-pro: no other screen changes.
    Sizes: caption 15 / body 17 / title 19 / heading 23 / figure 31.   Radii: card 12 / control 10. */
-.dash-pro,.invx,.am-sheet,.vbar,.abar-m,.sfl,.stx,.sfx{--db-cap:15px;--db-body:17px;--db-title:19px;--db-head:23px;--db-fig:31px;--db-r:12px;--db-rc:10px;}
+.dash-pro,.invx,.am-sheet,.vbar,.abar-m,.sfl,.stx,.sfx,.stgx{--db-cap:15px;--db-body:17px;--db-title:19px;--db-head:23px;--db-fig:31px;--db-r:12px;--db-rc:10px;}
 .dbi{width:1.15em;height:1.15em;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em;}
+/* v0.3.226: Settings. .stgx wraps the whole Settings page and takes the --db-* tokens above, like the Staff pop-ups (.sfx).
+   (.stg / .stg-l / .stg-b are the sub-tab groups at the top of this file, so Settings uses the .stgx prefix.)
+   Menu row = .stgx-row (a .card) holding an icon tile .stgx-ic, a text block .stgx-tx (.stgx-t title, .stgx-d description) and a chevron .stgx-go. */
+.stgx-row{display:flex;align-items:center;gap:14px;cursor:pointer;margin-bottom:10px;padding:16px;border-radius:var(--db-r);}
+.stgx-ic{width:44px;height:44px;border-radius:var(--db-r);display:flex;align-items:center;justify-content:center;flex:none;background:var(--green-soft);color:var(--green);}
+.stgx-ic .dbi{width:24px;height:24px;}
+.stgx-tx{flex:1;min-width:0;}
+.stgx-t{font-weight:700;font-size:var(--db-title);color:var(--white);}
+.stgx-d{font-size:var(--db-cap);color:var(--muted);margin-top:2px;}
+.stgx-go{color:var(--muted);font-size:22px;flex-shrink:0;}
+/* page header (v0.3.226): large title, then a compact account card (company, who is signed in, plan, sync dot) */
+.stgx-h{font-family:var(--fh);font-size:var(--db-head);font-weight:800;color:var(--white);line-height:1.2;margin:4px 0 14px;}
+.stgx-acct{padding:16px;border-radius:var(--db-r);margin-bottom:16px;}
+.stgx-co{font-family:var(--fh);font-size:var(--db-title);font-weight:700;color:var(--white);overflow-wrap:anywhere;}
+.stgx-meta{font-size:var(--db-cap);color:var(--muted);margin-top:3px;line-height:1.4;overflow-wrap:anywhere;}
+.stgx-sync{display:flex;align-items:center;gap:8px;font-size:var(--db-cap);color:var(--muted);margin-top:10px;padding-top:10px;border-top:1px solid var(--border);}
+.stgx-dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--muted);}
+.stgx-dot.green{background:var(--green);}
+.stgx-dot.amber{background:var(--amber);}
+.stgx-dot.red{background:var(--red);}
+/* group headings above the menu rows (same idea as .am-gl in the action sheet) */
+.stgx-gl{font-size:var(--db-cap);font-weight:700;color:var(--muted);margin:18px 2px 8px;}
 /* shared classes used inside the dashboard, brought onto the same scale */
 .dash-pro .sh{text-transform:none;letter-spacing:0;font-size:var(--db-cap);}
 .dash-pro .warn{border-radius:var(--db-rc);font-size:var(--db-body);}
@@ -5044,6 +5066,7 @@ async function forceCloudRestore() {
 }
 
 function updateLastSyncDisplay() {
+  try { _stgxSyncRefresh(); } catch (e) {}   // v0.3.226: the Settings account card's sync dot (it has no #last-sync-time)
   const el = document.getElementById('last-sync-time');
   if (!el) return;
   if (_fbAuthorizationDenied) {
@@ -5799,6 +5822,218 @@ function siteDirectory() {
   }
   return out;
 }
+// v0.3.227 (all-sites report, step 9): the depots one report covers: the main depot first, then each site in the order the owner added them. It is siteDirectory() cleaned up for the report:
+// a depot appears once (by installId), an entry with no id is dropped, a blank name becomes 'Main depot' / 'Site', and the main depot is always first. Each entry is { installId, name, role, current }
+// (role 'main' | 'site'; current = the depot open on this phone). The login names siteDirectory also carries are left out: the report has no use for them. Plain logic: reads nothing from the cloud, changes nothing.
+function siteReportDepots() {
+  const seen = new Set(), out = [];
+  siteDirectory().forEach(e => {
+    const id = e && typeof e.installId === 'string' ? e.installId : '';
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const role = e.role === 'main' ? 'main' : 'site';
+    out.push({ installId: id, name: String(e.name || '').trim() || (role === 'main' ? 'Main depot' : 'Site'), role, current: e.current === true });
+  });
+  return out.filter(d => d.role === 'main').concat(out.filter(d => d.role !== 'main'));
+}
+// v0.3.228 (all-sites report, step 10): the dates the report covers. The choice lives in PERIOD.sitesRpt / DATE_RANGE.sitesRpt like every other tab's.
+// 'all' is left out on purpose: it would read every site's whole history. A date range needs a From date (the To date is optional and means today).
+const SITE_RPT_TAB     = 'sitesRpt';
+const SITE_RPT_PERIODS = ['daily', 'weekly', 'monthly', 'yearly', 'range'];
+const SITE_RPT_LABEL   = { daily: 'Today', weekly: 'Last 7 days', monthly: 'This month', yearly: 'This year', range: 'Date range' };
+// A missing or unusable choice (a fresh sign-in, or 'all') becomes 'monthly'; a choice already made is left alone.
+function siteReportPeriodInit() {
+  if (SITE_RPT_PERIODS.indexOf(PERIOD[SITE_RPT_TAB]) < 0) PERIOD[SITE_RPT_TAB] = 'monthly';
+  const dr = DATE_RANGE[SITE_RPT_TAB];
+  if (!dr || typeof dr !== 'object') DATE_RANGE[SITE_RPT_TAB] = { from: '', to: '' };
+}
+// The window, as { period, label, from, to, state, capDays, capFrom, trimmed, today } with dates as 'YYYY-MM-DD'. Pure: it changes nothing.
+// It follows filterPeriod() (what each site's own Sales History uses), so a day is inside the window exactly when Sales History would show it:
+//   Today = today; Last 7 days = today and the 6 days before (filterPeriod compares against now minus 7 days, so the 7th day back falls out); This month / This year = the calendar month / year;
+//   Date range = From..To inclusive. Last 7 days and an open-ended range stop at today (filterPeriod has no upper limit there, but nothing is dated in the future).
+// The plan's history limit (TIER_CAPS.<tier>.historyDays, the same number _historyClamp uses) moves From up to capFrom = today minus that many days; trimmed says it did.
+// state: 'ok' | 'incomplete' (a range with no From date) | 'swapped' (From after To) | 'outside' (the whole window is older than the plan keeps). Only 'ok' should be read from the cloud.
+function siteReportWindow(now) {
+  const n = now instanceof Date ? now : new Date();
+  const p2 = x => (x < 10 ? '0' : '') + x;
+  const ymd = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  const y = n.getFullYear(), m = n.getMonth();
+  const t0 = new Date(y, m, n.getDate()), todayS = ymd(t0);
+  let period = PERIOD[SITE_RPT_TAB];
+  if (SITE_RPT_PERIODS.indexOf(period) < 0) period = 'monthly';
+  let from = null, to = null, state = 'ok';
+  if (period === 'daily') { from = to = todayS; }
+  else if (period === 'weekly') {
+    const s = new Date(n); s.setDate(n.getDate() - 7);
+    const atMidnight = !(s.getHours() || s.getMinutes() || s.getSeconds() || s.getMilliseconds());
+    from = ymd(new Date(s.getFullYear(), s.getMonth(), s.getDate() + (atMidnight ? 0 : 1))); to = todayS;
+  }
+  else if (period === 'monthly') { from = ymd(new Date(y, m, 1)); to = ymd(new Date(y, m + 1, 0)); }
+  else if (period === 'yearly') { from = y + '-01-01'; to = y + '-12-31'; }
+  else {
+    const dr = DATE_RANGE[SITE_RPT_TAB] || {}, ok = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    from = ok(dr.from) ? dr.from : null; to = ok(dr.to) ? dr.to : null;
+    if (!from) state = 'incomplete';
+    else { if (!to) to = todayS; if (from > to) state = 'swapped'; }
+  }
+  const caps = (typeof currentCaps === 'function' && currentCaps()) || {};
+  const capDays = (caps.historyDays === null || caps.historyDays === undefined || !isFinite(Number(caps.historyDays))) ? null : Number(caps.historyDays);
+  let capFrom = null, trimmed = false;
+  if (capDays !== null) {
+    const c = new Date(t0); c.setDate(c.getDate() - capDays); capFrom = ymd(c);
+    if (state === 'ok') { if (to < capFrom) state = 'outside'; else if (from < capFrom) { from = capFrom; trimmed = true; } }
+  }
+  return { period, label: SITE_RPT_LABEL[period], from, to, state, capDays, capFrom, trimmed, today: todayS };
+}
+
+// v0.3.229 (all-sites report, step 11): read each depot's till records for the chosen period, straight from the cloud. Nothing is imported: the records are checked, kept in memory for the report and dropped.
+// WHY NOT pull(): pull() copies a depot's whole history into this phone's IndexedDB. The report only needs a window, and a site's records must never land in the main depot's ledger.
+// WHAT IS READ: depots/<id>/sales, returns and shiftCloses, each through the same Sales / Returns / Shifts .fromCloud() check the till uses, so a record that would be refused at the till is refused here (counted in `bad`, never added).
+// THE QUERY: the database index is createdAt (the server's upload time), not the sale date. So the query is createdAt >= (first day of the window - 1 day), with NO end bound (a sale taken inside the window can upload days later),
+//   paged like pull() (startAt = newest createdAt of the page, boundary records seen twice are dropped by id), and the records are then filtered on their own `date`, the day the till stamped. The one-day margin is enough because the
+//   till refuses to sell when the phone clock is 6 hours or more off, so a record never reaches the server more than 6 hours "before" its date.
+// THE OPEN DEPOT is not read from the cloud: _SALE_LIST, _RET_LIST and _shiftEv already hold everything this phone has, including records not uploaded yet. Its older days are the ledger's day digests (_digest), exactly as Sales History sees them.
+// FAILURE: one depot failing never stops the others. A depot's result is { ok:true, ... } or { ok:false, why } with why = 'denied' (HTTP 401/403: this sign-in is not a member there), 'noauth' (no cloud session), 'network', 'timeout' or 'error'.
+//   Sales and returns must both be read for the depot to count as read; shift closes are optional (a failure leaves closes:null and closesWhy). A kind that stops early is flagged in `partial` ('capped' = too many records, 'stalled' = a full page that cannot move on), never dropped silently.
+const SITE_RPT_PAGE      = 300;                 // records per request (the page size sales.js pull() uses)
+const SITE_RPT_MAX_PAGES = 60;                  // requests per kind per depot: 18 000 records, then 'capped'
+const SITE_RPT_PARALLEL  = 3;                   // depots read at the same time
+const SITE_RPT_DEPOT_MS  = 60000;               // the longest one depot may take, checked between requests (one request itself gives up after 12 s, see Gate.restCloud)
+const SITE_RPT_MARGIN_MS = 24 * 3600 * 1000;
+const SITE_RPT_KINDS = [
+  { key: 'sales',   path: 'sales',       must: true,  make: (id, o) => Sales.fromCloud(id, o) },
+  { key: 'returns', path: 'returns',     must: true,  make: (id, o) => Returns.fromCloud(id, o) },
+  { key: 'closes',  path: 'shiftCloses', must: false, make: (id, o) => Shifts.fromCloud('close', id, o) }
+];
+function siteReportWhy(e) {
+  const c = String((e && e.code) || '');
+  if (c === 'HTTP_401' || c === 'HTTP_403') return 'denied';
+  if (c === 'NO_AUTH') return 'noauth';
+  if (c === 'NETWORK' || c === 'OFFLINE') return 'network';
+  if (c === 'TIMEOUT') return 'timeout';
+  return 'error';
+}
+// Where the query starts: the first day of the window at 00:00 on this phone, minus the one-day margin.
+function siteReportFloorMs(w) {
+  const t = new Date(w.from + 'T00:00:00').getTime();
+  return isFinite(t) ? Math.max(0, t - SITE_RPT_MARGIN_MS) : 0;
+}
+// One request, tried a second time when the network drops it (a phone on mobile data loses one now and then). Any other error is final.
+async function siteReportQuery(cloud, path, qs) {
+  try { return await cloud.query(path, qs); }
+  catch (e) { if (e && e.code === 'NETWORK') return await cloud.query(path, qs); throw e; }
+}
+// One kind of one depot, page by page. Returns { recs (valid, dated inside the window), bad, outside, pages, partial }. Throws when a request fails, the time is up (TIMEOUT) or the run was replaced (CANCELLED).
+async function siteReportReadKind(cloud, depotId, spec, w, opt) {
+  opt = opt || {};
+  const nowFn = opt.now || Date.now, recs = [], seen = new Set();
+  let start = siteReportFloorMs(w), bad = 0, outside = 0, pages = 0, partial = '';
+  const stop = code => { const e = new Error(code); e.code = code; return e; };
+  for (let page = 0; page < SITE_RPT_MAX_PAGES; page++) {
+    if (opt.cancelled && opt.cancelled()) throw stop('CANCELLED');
+    if (opt.deadline && nowFn() > opt.deadline) throw stop('TIMEOUT');
+    const res = await siteReportQuery(cloud, 'depots/' + depotId + '/' + spec.path, 'orderBy=' + encodeURIComponent('"createdAt"') + '&startAt=' + start + '&limitToFirst=' + SITE_RPT_PAGE);
+    pages++;
+    const ids = res && typeof res === 'object' ? Object.keys(res) : [];
+    if (!ids.length) break;
+    let maxC = start;
+    ids.forEach(id => {
+      const x = spec.make(id, res[id]);
+      if (x.createdAt > maxC) maxC = x.createdAt;
+      if (seen.has(id)) return;                         // startAt is inclusive: the last record of a page comes again at the top of the next
+      seen.add(id);
+      if (!x.rec) { bad++; return; }
+      const d = x.rec.date;
+      if (d >= w.from && d <= w.to) recs.push(x.rec); else outside++;
+    });
+    if (ids.length < SITE_RPT_PAGE) break;              // the last page
+    if (maxC <= start) { partial = 'stalled'; break; }  // a full page whose records all share one createdAt: asking again would loop
+    start = maxC;
+    if (page === SITE_RPT_MAX_PAGES - 1) partial = 'capped';
+  }
+  return { recs, bad, outside, pages, partial };
+}
+// The result row of a depot that could not be read.
+function siteReportFail(d, why) { return { installId: d.installId, name: d.name, role: d.role, current: d.current === true, ok: false, why, source: 'cloud' }; }
+// How many sales a list stands for: a day digest (older days of the open depot) stands for n of them.
+function siteReportCount(list) { let n = 0; (list || []).forEach(x => { if (x) n += x._digest ? (Math.floor(Number(x.n)) > 0 ? Math.floor(Number(x.n)) : 1) : 1; }); return n; }
+// A whole depot from the cloud: sales, then returns, then shift closes, one request at a time. Never throws.
+async function siteReportReadDepot(cloud, d, w, opt) {
+  const out = { installId: d.installId, name: d.name, role: d.role, current: d.current === true, ok: true, source: 'cloud', sales: [], returns: [], closes: null, closesWhy: '', bad: 0, outside: 0, pages: 0, partial: {} };
+  try {
+    for (const spec of SITE_RPT_KINDS) {
+      let r;
+      try { r = await siteReportReadKind(cloud, d.installId, spec, w, opt); }
+      catch (e) {
+        if (spec.must || (e && (e.code === 'CANCELLED' || e.code === 'TIMEOUT'))) throw e;
+        out.closesWhy = siteReportWhy(e); continue;       // shift closes are optional: the row still counts as read
+      }
+      out[spec.key] = r.recs; out.bad += r.bad; out.outside += r.outside; out.pages += r.pages;
+      if (r.partial) out.partial[spec.key] = r.partial;
+    }
+  } catch (e) { return siteReportFail(d, siteReportWhy(e)); }
+  return out;
+}
+// The depot that is open on this phone: what the phone already holds, no request at all.
+function siteReportReadLocal(d, w) {
+  const inWin = x => !!x && typeof x.date === 'string' && x.date >= w.from && x.date <= w.to;
+  const sales = (typeof _SALE_LIST !== 'undefined' && Array.isArray(_SALE_LIST) ? _SALE_LIST : []).filter(inWin);
+  const returns = (typeof _RET_LIST !== 'undefined' && Array.isArray(_RET_LIST) ? _RET_LIST : []).filter(inWin);
+  const closes = (typeof _shiftEv !== 'undefined' && Array.isArray(_shiftEv) ? _shiftEv : []).filter(e => e && e.type === 'close' && inWin(e));
+  return { installId: d.installId, name: d.name, role: d.role, current: true, ok: true, source: 'phone', sales, returns, closes, closesWhy: '', bad: 0, outside: 0, pages: 0, partial: {} };
+}
+// Every depot of the report for one window: the open depot from the phone at once, the others from the cloud three at a time. onDepot(result) fires as each depot finishes.
+// A newer call (or siteReportReset, or the report page being closed) makes this one stale: it stops asking and its results are not reported. Returns { run, stale, w, at, results } with results in the order of siteReportDepots().
+let SITE_RPT_RUN = 0;
+// Is the All sites report on screen? closeModal() only hides the overlay and leaves its HTML in place, so the page counts as open only while the overlay is showing AND still holds the report (another page replaces it).
+function siteReportPageOpen() {
+  if (typeof document === 'undefined') return true;
+  const b = document.getElementById('sites-report-body'), o = document.getElementById('modal-ovl');
+  return !!(b && o && o.style.display === 'flex' && o.contains(b));
+}
+async function siteReportLoad(w, onDepot) {
+  const run = ++SITE_RPT_RUN;
+  const cancelled = () => run !== SITE_RPT_RUN || !siteReportPageOpen();
+  const depots = siteReportDepots(), results = new Array(depots.length), remote = [];
+  const emit = (i, r) => { results[i] = r; if (!cancelled() && onDepot) { try { onDepot(r, i, run); } catch (e) { console.warn('site report: onDepot failed', e); } } };
+  depots.forEach((d, i) => { if (d.current) emit(i, siteReportReadLocal(d, w)); else remote.push(i); });
+  if (remote.length) {
+    if (!(navigator.onLine && isFbConfigured())) remote.forEach(i => emit(i, siteReportFail(depots[i], 'network')));
+    else {
+      const cloud = _salesCloud();
+      let next = 0;
+      const worker = async () => {
+        while (!cancelled()) {
+          const k = next++;
+          if (k >= remote.length) return;
+          const i = remote[k];
+          emit(i, await siteReportReadDepot(cloud, depots[i], w, { cancelled, deadline: Date.now() + SITE_RPT_DEPOT_MS }));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(SITE_RPT_PARALLEL, remote.length) }, worker));
+    }
+  }
+  return { run, stale: cancelled(), w, at: Date.now(), results };
+}
+// What the page holds: the window it last read, when, and each depot's result by installId. Replaced by every new run; emptied by siteReportReset.
+let SITE_RPT_STATE = { w: null, at: 0, loading: false, byId: {} };
+function siteReportReset() { SITE_RPT_RUN++; clearTimeout(_siteRptTimer); SITE_RPT_STATE = { w: null, at: 0, loading: false, byId: {} }; }
+let _siteRptTimer = 0;
+// Read the period now (or in a moment: the From and To pickers fire twice in a row), then redraw the depot list as each depot answers.
+function siteReportStart(delayMs) {
+  clearTimeout(_siteRptTimer);
+  if (delayMs > 0) { SITE_RPT_RUN++; SITE_RPT_STATE = { w: siteReportWindow(), at: 0, loading: true, byId: {} }; _sitesReportStatusPaint(); _siteRptTimer = setTimeout(siteReportRun, delayMs); }   // the old counts are for the old period: drop them and stop any read still running
+  else siteReportRun();
+}
+async function siteReportRun() {
+  const w = siteReportWindow();
+  if (w.state !== 'ok') { SITE_RPT_RUN++; SITE_RPT_STATE = { w, at: 0, loading: false, byId: {} }; _sitesReportStatusPaint(); return; }   // nothing to read: stop any read still running
+  const st = SITE_RPT_STATE = { w, at: 0, loading: true, byId: {} };
+  _sitesReportStatusPaint();
+  const r = await siteReportLoad(w, res => { if (SITE_RPT_STATE === st) { st.byId[res.installId] = res; _sitesReportStatusPaint(); } });
+  if (r.stale || SITE_RPT_STATE !== st) { if (SITE_RPT_STATE === st && !siteReportPageOpen()) siteReportReset(); return; }   // the page was closed while reading: keep nothing
+  st.loading = false; st.at = r.at; _sitesReportStatusPaint();
+}
 
 // ── licence status of each depot in the list ─────────────────────────────────────────────────────────────────────────────
 function siteStatusFrom(lic) {
@@ -6093,6 +6328,7 @@ function siteSwapLocalDepot(targetId, fetched, opts) {
   // 3. caches that a sign-out and login never had to clear, because they are keyed by DATA._v (two depots can share a _v) or hold the other depot's rows
   _renderCache.key = null; _memo.clear();
   _SALE_LIST = []; _RET_LIST = []; _salesSig = ''; _shiftEv = []; _shiftSig = null;   // salesSync / shiftsSync read this depot's own records next
+  try { siteReportReset(); } catch (e) {}                          // v0.3.229: and the all-sites report's records of the depot being left
   return true;
 }
 // v0.3.222 (switching without a password, step 4): forget the licence of the depot being left.
@@ -6425,6 +6661,12 @@ async function siteSwitchPrepare(targetId) {
 // ── EXTRA SITES: the screens (Settings > My Sites, Add a site, the switcher, the header chip) ──────────────────────────────
 // All text is built with esc() or textContent. Buttons carry an install id in data-id (never inside an inline handler string).
 function _siteAdminOnly() { return !!USER && USER.role === 'admin' && sitesVisible(); }
+// v0.3.226 (all-sites report, step 8): who may open the report across every site. Only the MAIN depot's Admin (a site's own Admin never sees other sites' figures),
+// and only when there is at least one site to report on. Every entry point asks this, and openSitesReport asks it again, so a stale button cannot open the page.
+function siteReportAllowed() { return _siteAdminOnly() && !isSiteDepot() && siteList().length > 0; }
+function _siteReportBtn(top) {
+  return siteReportAllowed() ? '<button class="btn bo" style="width:100%;margin-top:' + top + 'px" onclick="openSitesReport()">\uD83D\uDCCA Report: all sites</button>' : '';
+}
 // v0.3.223 (switching while offline): one short line on whether a depot can be opened right now with no signal. '' for the depot you are in.
 // The index of saved copies loads once, in the background, and the screens repaint when it arrives.
 let _siteNoteLoading = false;
@@ -6464,6 +6706,7 @@ function _mySitesInner() {
   } else {
     h += '<div style="font-size:17px;color:var(--muted);line-height:1.7;margin-bottom:10px">Add another shop or branch as a <strong style="color:var(--text)">site</strong>. Each site is its own depot: its own stock, till, staff and plan, starting on a free 30-day trial. You switch between them from here.</div>';
     h += siteList().length ? dir.map(row).join('') : '<div style="text-align:center;padding:14px 0;color:var(--muted);font-size:17px">No sites yet</div>';
+    h += _siteReportBtn(12);
     if (canAddSite()) h += '<button class="btn bg" style="width:100%;margin-top:12px" onclick="openAddSite()">\u2795 Add a site</button>';
     else if (siteList().length >= MAX_SITES) h += '<div class="warn" style="margin-top:12px">You have reached the limit of ' + MAX_SITES + ' sites.</div>';
   }
@@ -6509,7 +6752,7 @@ function _siteSwitcherInner() {
       '<div style="font-size:15px;color:' + (warn || (_siteCopyDirty(e)) ? 'var(--amber)' : 'var(--muted)') + '">' + esc(parts.join(' \u00B7 ')) + '</div></div>' +
       (e.current ? '' : '<button class="btn bg bsm" style="width:auto" data-id="' + esc(e.installId) + '" onclick="siteSwitchTo(this.dataset.id)">Open</button>') + '</div>';
   }).join('');
-  return rows + (p ? '<button class="btn bo" style="width:100%;margin-top:4px" data-id="' + esc(p.installId) + '" onclick="siteSwitchTo(this.dataset.id)">\u2B05 Back to main depot</button>' : '');
+  return rows + _siteReportBtn(4) + (p ? '<button class="btn bo" style="width:100%;margin-top:4px" data-id="' + esc(p.installId) + '" onclick="siteSwitchTo(this.dataset.id)">\u2B05 Back to main depot</button>' : '');
 }
 function openSiteSwitcher() {
   if (!_siteAdminOnly()) return;
@@ -6519,6 +6762,76 @@ function openSiteSwitcher() {
     '<div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>');
   refreshSiteStatuses(true).then(() => { _siteRepaint(); });
   siteSnapRefreshOthers().then(() => { try { _siteRepaint(); } catch (e) {} }).catch(() => {});   // v0.3.223: keep the copies for switching with no signal up to date
+}
+// v0.3.226-v0.3.229 (all-sites report, steps 8-11): the page. It shows the period chosen (step 10), the depots it covers (step 9) and, under each, what was read for it (step 11); the figures
+// (totals, layout) are added in the next steps into #sites-report-body.
+function _sitesReportDepotsHtml(depots) {
+  return '<div id="sites-report-depots" style="margin-top:10px">' + depots.map(d =>
+    '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">' +
+      '<div style="flex:1;min-width:0"><div style="font-weight:700;color:var(--white);overflow:hidden;text-overflow:ellipsis">' + (d.role === 'main' ? '\uD83C\uDFE2 ' : '\uD83C\uDFEC ') + esc(d.name) + '</div>' +
+      '<div style="font-size:15px;color:var(--muted)">' + (d.role === 'main' ? 'main depot' : 'site') + (d.current ? ' \u00B7 you are here' : '') + '</div>' + _sitesReportStatusHtml(d) + '</div></div>'
+  ).join('') + '</div>';
+}
+// What the chosen period covers, in words, and whether to colour it as a warning. Dates go through fmtDate.
+function _sitesReportWindowText(w) {
+  const dd = fmtDate;
+  if (w.state === 'incomplete') return { warn: true, text: 'Pick the From date. The To date is optional and means today.' };
+  if (w.state === 'swapped') return { warn: true, text: 'The From date is after the To date. Change one of them.' };
+  if (w.state === 'outside') return { warn: true, text: 'Your plan keeps the last ' + w.capDays + ' days of history (back to ' + dd(w.capFrom) + '), so nothing from this period can be shown.' };
+  const span = w.from === w.to ? dd(w.from) : dd(w.from) + ' \u2013 ' + dd(w.to);
+  let text = w.label + ' \u00B7 ' + span;
+  if (w.trimmed) text += '. Your plan keeps the last ' + w.capDays + ' days of history, so the report starts on ' + dd(w.capFrom) + '.';
+  return { warn: w.trimmed, text };
+}
+// The same buttons as the Dashboard and Staff tabs (.prow / .pb, the From and To pickers of _pRangeInputs), without "All", and the line saying what they cover.
+function _sitesReportPeriodHtml() {
+  const w = siteReportWindow(), t = _sitesReportWindowText(w);
+  const btns = SITE_RPT_PERIODS.map(p => '<button type="button" class="pb' + (w.period === p ? ' act' : '') + '" aria-pressed="' + (w.period === p) + '" data-p="' + p + '" onclick="setPeriod(\'sitesRpt\',this.dataset.p)">' +
+    (p === 'range' ? '\uD83D\uDCC5 Range' : p.charAt(0).toUpperCase() + p.slice(1)) + '</button>').join('');
+  return '<div class="prow" style="margin-top:10px;margin-bottom:8px">' + btns + _pRangeInputs(SITE_RPT_TAB) + '</div>' +
+    '<div style="font-size:16px;line-height:1.6;margin-bottom:8px;color:var(--' + (t.warn ? 'amber' : 'muted') + ')">' + esc(t.text) + '</div>';
+}
+// v0.3.229 (step 11): under each depot's name, what was read for it. Counts only: the figures come in the next steps. null = nothing to say yet.
+const _SITE_RPT_WHY_TEXT = { denied: 'No access: this sign-in is not a member of this site', noauth: 'Not signed in to the cloud', network: 'No internet', timeout: 'Took too long to read', error: 'Could not be read' };
+function _sitesReportStatusText(d) {
+  const st = SITE_RPT_STATE;
+  if (!st || !st.w || st.w.state !== 'ok') return null;
+  const r = st.byId[d.installId];
+  if (!r) return st.loading ? { warn: false, text: 'Reading\u2026' } : null;
+  if (!r.ok) return { warn: true, text: _SITE_RPT_WHY_TEXT[r.why] || _SITE_RPT_WHY_TEXT.error };
+  const n = siteReportCount(r.sales), m = r.returns.length, c = r.closes ? r.closes.length : -1;
+  let t = n + (n === 1 ? ' sale' : ' sales') + ' \u00B7 ' + m + (m === 1 ? ' return' : ' returns') + (c >= 0 ? ' \u00B7 ' + c + (c === 1 ? ' shift close' : ' shift closes') : '');
+  let warn = false;
+  if (Object.keys(r.partial || {}).length) { t += ' \u00B7 incomplete: too many records, choose a shorter period'; warn = true; }
+  if (r.bad) { t += ' \u00B7 ' + r.bad + (r.bad === 1 ? ' record' : ' records') + ' could not be read and ' + (r.bad === 1 ? 'is' : 'are') + ' left out'; warn = true; }
+  if (r.source === 'phone') t += ' \u00B7 from this phone';
+  return { warn, text: t };
+}
+function _sitesReportStatusHtml(d) {
+  const s = _sitesReportStatusText(d);
+  return s ? '<div style="font-size:15px;margin-top:2px;color:var(--' + (s.warn ? 'amber' : 'muted') + ')">' + esc(s.text) + '</div>' : '';
+}
+function _sitesReportStatusPaint() {
+  const el = document.getElementById('sites-report-depots');
+  if (el) el.outerHTML = _sitesReportDepotsHtml(siteReportDepots());
+}
+// A new period (setPeriod / setDateRange) lands here. The period block is redrawn and the new period is read again (after a short wait, because the From and To pickers fire twice in a row). Later steps draw the figures from here.
+function _sitesReportPaint() {
+  const el = document.getElementById('sites-report-period');
+  if (el) { el.innerHTML = _sitesReportPeriodHtml(); siteReportStart(350); }
+}
+function openSitesReport() {
+  if (!siteReportAllowed()) return;
+  siteReportPeriodInit();
+  siteReportReset();                                  // v0.3.229: what an earlier look read is not shown again; this one reads afresh
+  const depots = siteReportDepots();
+  const n = depots.filter(d => d.role === 'site').length;
+  openModal('<div class="mtitle">\uD83D\uDCCA All sites report</div>' +
+    '<div id="sites-report-body"><div id="sites-report-period">' + _sitesReportPeriodHtml() + '</div>' +
+    '<div style="font-size:17px;color:var(--muted);line-height:1.7">Sales, returns, money taken and credit owed for your main depot and its ' + n + (n === 1 ? ' site' : ' sites') + ', side by side. The figures will appear here soon.</div>' +
+    _sitesReportDepotsHtml(depots) + '</div>' +
+    '<div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>');
+  siteReportStart();                                  // v0.3.229: read the period for every depot
 }
 async function siteSwitchTo(targetId) {
   if (!_siteAdminOnly()) return;
@@ -7523,7 +7836,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.225';
+const SW_VERSION  = 'v0.3.229';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -8098,10 +8411,10 @@ let STAFF_MODAL_PIN=false; // when true, staff profile modal stays open across a
 let TAB='dashboard';
 let SETTINGS_VIEW='menu'; // 'menu' or a category id — which Settings sub-page is showing
 let ONLINE=navigator.onLine;
-let PERIOD={dashboard:'monthly',general:'monthly',maize:'monthly',staff:'monthly',roleHistory:'all',productivity:'monthly',paysum:'all'};
+let PERIOD={dashboard:'monthly',general:'monthly',maize:'monthly',staff:'monthly',roleHistory:'all',productivity:'monthly',paysum:'all',sitesRpt:'monthly'};
 let STAFF_LIST_Q=''; // search text of the Staff view
 let STAFF_LIST_ROLE_FILTER='all'; // which registered role to show in the Staff List (or 'all')
-let DATE_RANGE={general:{from:'',to:''},maize:{from:'',to:''},staff:{from:'',to:''},dashboard:{from:'',to:''},roleHistory:{from:'',to:''},productivity:{from:'',to:''},paysum:{from:'',to:'',date:''}};
+let DATE_RANGE={general:{from:'',to:''},maize:{from:'',to:''},staff:{from:'',to:''},dashboard:{from:'',to:''},roleHistory:{from:'',to:''},productivity:{from:'',to:''},paysum:{from:'',to:'',date:''},sitesRpt:{from:'',to:''}};
 let STAB='logs'; // staff subtab
 let STAFF_LOG_TASK_FILTER='all'; // work logs task filter: 'all' or a specific task name
 let MTAB='received'; // commodity subtab
@@ -8648,6 +8961,7 @@ function pBtns(tab){
   }).join('')+rangeInputs;
 }
 function setPeriod(tab,p){
+  if(tab==='sitesRpt'){PERIOD[tab]=p;_sitesReportPaint();return;}   // v0.3.228: the all-sites report is a page of its own: repaint that, not the screen behind it
   if(tab==='paysum'&&_pxSel.size){_pxSel.clear();_pxSelOn=false;}   // v0.3.184: no payment stays ticked out of sight
   PERIOD[tab]=p;
   render();
@@ -8658,6 +8972,7 @@ function setPeriod(tab,p){
   if(tab==='productivity') openProductivity();
 }
 function setDateRange(tab,key,val){
+  if(tab==='sitesRpt'){DATE_RANGE[tab]=Object.assign({},DATE_RANGE[tab]||{},{[key]:val});_sitesReportPaint();return;}   // v0.3.228: same as setPeriod
   if(tab==='paysum'&&_pxSel.size){_pxSel.clear();_pxSelOn=false;}
   DATE_RANGE[tab]=Object.assign({},DATE_RANGE[tab]||{},{[key]:val});
   render();
@@ -10472,6 +10787,7 @@ function _doLogoutNow(){
   USER=null; TAB='dashboard';
   _bkTabReset();   // v0.3.211: the next login starts with an empty tab trail
   _idleClear(); // stop idle timers on explicit logout
+  try{siteReportReset();}catch(e){}   // v0.3.229: the all-sites report's records are not kept after a sign-out
   fbAuthSignOutSilently(); // Phase 2: clear the Auth SDK session too — fire-and-forget, non-blocking
   NOTIFS=[]; _refreshNotifBadge(); // clear notifications cache/badge — next account starts fresh
   clearTimeout(_copilotSaveTimer); _copilotHistory=[]; _copilotHistoryLoaded=false; // next account's Assistant chat starts fresh (their own gets hydrated on their login)
@@ -11827,7 +12143,12 @@ function dbIc(n){
     phone:'<rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>',
     message:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     copy:'<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-    pin:'<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"/>'
+    pin:'<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24z"/>',
+    // v0.3.226 (Settings menu): shop front, palette, database, help circle
+    store:'<path d="M3 9l2-5h14l2 5"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M5 12v8h14v-8"/><path d="M10 20v-5h4v5"/>',
+    palette:'<circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+    database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>',
+    help:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>'
   };
   return '<svg class="dbi" viewBox="0 0 24 24" aria-hidden="true">'+(P[n]||P.box)+'</svg>';
 }
@@ -26720,54 +27041,164 @@ function saveCompanyDetails(){
 // or re-deriving any of the section markup/logic.
 const SETTINGS_CATS = {
   admin: [
-    {id:'account-security', icon:'🔐', label:'Account & Security', desc:'Password, PIN, till discounts, recovery, users & permissions',
+    {id:'account-security', group:'Account', icon:'lock', label:'Account & Security', desc:'Password, PIN, till discounts, recovery, users & permissions',
       match:['Change Password','Manager PIN','Till discounts','Wholesale prices','Login History','Recovery PIN','Recovery Email','User Accounts','Role Permissions','Fingerprint Login','Stay Signed In']},
-    {id:'company-billing', icon:'🏢', label:'Company & Billing', desc:'Plan, license, company info, branding & policies',
-      match:['My Plan','License & Connection','Company Information','Branding','Staff & Records Policy']},
-    {id:'my-sites', icon:'🏬', label:'My Sites', desc:'Add a site, switch between your depots, see each one\'s plan',
+    {id:'my-sites', group:'Account', icon:'store', label:'My Sites', desc:'Add a site, switch between your depots, see each one\'s plan',
       match:['My Sites']},
-    {id:'promotions', icon:'🏷️', label:'Promotions', desc:'Offers the till gives by itself: % off, special price, 3 for K20, buy 2 get 1 free',
+    {id:'company-billing', group:'Business', icon:'bank', label:'Company & Billing', desc:'Plan, license, company info, branding & policies',
+      match:['My Plan','License & Connection','Company Information','Branding','Staff & Records Policy']},
+    {id:'promotions', group:'Business', icon:'tag', label:'Promotions', desc:'Offers the till gives by itself: % off, special price, 3 for K20, buy 2 get 1 free',
       match:['Promotions']},
-    {id:'appearance', icon:'🎨', label:'Appearance', desc:'Theme, text size, currency & dashboard widgets',
+    {id:'appearance', group:'This device', icon:'palette', label:'Appearance', desc:'Theme, text size, currency & dashboard widgets',
       match:['Display Preferences','Dashboard Widgets']},
-    {id:'printer', icon:'🖨️', label:'Printer', desc:'Built-in printer, paper and print size (this device)',
+    {id:'printer', group:'This device', icon:'printer', label:'Printer', desc:'Built-in printer, paper and print size (this device)',
       match:['Printer']},
-    {id:'data-backup', icon:'💾', label:'Data & Backup', desc:'Backup, audit log, cloud sync & account deletion',
+    {id:'data-backup', group:'Data & support', icon:'database', label:'Data & Backup', desc:'Backup, audit log, cloud sync & account deletion',
       match:['Data Management','Cloud Data Protection','My Account']},
-    {id:'help-about', icon:'❓', label:'Help & About', desc:'Install app, docs, support & legal',
+    {id:'help-about', group:'Data & support', icon:'help', label:'Help & About', desc:'Install app, docs, support & legal',
       match:['Contact & Support','Install on This Phone','Help & Documentation','Legal']},
   ],
   staff: [
-    {id:'preferences', icon:'🎨', label:'Preferences', desc:'Text size, theme, currency & dashboard',
+    {id:'preferences', icon:'palette', label:'Preferences', desc:'Text size, theme, currency & dashboard',
       match:['Company Information','Display Preferences','Dashboard Widgets']},
-    {id:'printer', icon:'🖨️', label:'Printer', desc:'Built-in printer, paper and print size (this device)',
+    {id:'printer', icon:'printer', label:'Printer', desc:'Built-in printer, paper and print size (this device)',
       match:['Printer']},
-    {id:'account-help', icon:'🔐', label:'Account & Help', desc:'Password, fingerprint, install, support & legal',
+    {id:'account-help', icon:'lock', label:'Account & Help', desc:'Password, fingerprint, install, support & legal',
       match:['Recovery Email','Fingerprint Login','Stay Signed In','Change Password','Manager PIN','Login History','Install on This Phone','Help & Documentation','Contact & Support','Legal']},
   ],
 };
 
 function renderSettings(){
   const role = (USER && USER.role !== 'admin') ? 'staff' : 'admin';
-  if (SETTINGS_VIEW === 'menu') return _renderSettingsMenu(role);
-  return _renderSettingsCategoryPage(role, SETTINGS_VIEW);
+  // v0.3.226: .stgx gives the whole page (menu and every sub-page) the --db-* design tokens
+  return '<div class="stgx">' + (SETTINGS_VIEW === 'menu' ? _renderSettingsMenu(role) : _renderSettingsCategoryPage(role, SETTINGS_VIEW)) + '</div>';
+}
+
+// v0.3.226 (Settings step 3): the account card under the "Settings" title. It only reads what the app already knows:
+// DATA.depotInfo.name, USER, the same licence fields the Plan card uses, and the same sync flags updateLastSyncDisplay() uses.
+// The plan line is Admin-only (Manager and Staff Settings deliberately carry no subscription information).
+function _stgxPlanLine(){
+  const eff  = (LICENSE && (LICENSE.effectiveStatus || LICENSE.status)) || 'active';
+  const tier = currentTier();
+  const lbl  = (TIER_META[tier] || TIER_META.free).label;
+  const fmt  = ts => new Date(ts).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+  if (eff === 'active') {
+    if (tier === 'lifetime') return 'Lifetime plan · never expires';
+    return lbl + ' plan' + (LICENSE.activeUntil ? ' · expires ' + fmt(LICENSE.activeUntil) : '');
+  }
+  if (eff === 'trial' || eff === 'trial_grace') {
+    const d = LICENSE.trialDaysLeft || trialDaysRemaining(LICENSE.trialStart || 0);
+    return 'Free trial · ' + d + ' day' + (d === 1 ? '' : 's') + ' left';
+  }
+  if (eff === 'trial_expired') return 'Free plan · trial ended';
+  if (eff === 'expired' || eff === 'expired_grace') return 'Free plan · lapsed';
+  if (eff === 'suspended') return 'Suspended';
+  return 'Checking plan…';
+}
+function _stgxSync(){   // txt = the account card's line, short = the same state in a few words for a menu row
+  if (!ONLINE) return { tone: 'amber', txt: 'Offline · working on this phone', short: 'offline' };
+  if (_fbAuthorizationDenied || _fbAuthSessionLost) return { tone: 'red', txt: 'Cloud sync needs attention', short: 'needs attention' };
+  if (_fbSyncFailCount >= 3) return { tone: 'red', txt: 'Cloud sync is failing', short: 'failing' };
+  const t = (DATA && DATA._lastFbSync) || 0;
+  if (!t) return { tone: 'amber', txt: 'Not yet synced to the cloud', short: 'not synced yet' };
+  const age = Date.now() - t;
+  if (age < 60 * 1000) return { tone: 'green', txt: 'Synced just now', short: 'synced just now' };
+  if (age < 10 * 60 * 1000) return { tone: 'green', txt: 'Synced ' + fmtAgo(age) + ' ago', short: 'synced ' + fmtAgo(age) + ' ago' };
+  return { tone: 'muted', txt: 'Last synced ' + fmtAgo(age) + ' ago', short: 'last synced ' + fmtAgo(age) + ' ago' };
+}
+function _stgxSyncRefresh(){   // called from updateLastSyncDisplay(), so the dot follows every sync, failure and recovery
+  const d = document.getElementById('stgx-sync-dot'), t = document.getElementById('stgx-sync-txt');
+  if (!d || !t) return;
+  const sy = _stgxSync();
+  d.className = 'stgx-dot ' + sy.tone;
+  t.textContent = sy.txt;
+}
+function _stgxAccountCard(role){
+  const co   = String((DATA.depotInfo || {}).name || '').trim() || 'Your company';
+  const who  = String((USER && USER.username) || '').trim();
+  const rl   = _dbSentence(roleLabel(USER && USER.role));
+  const plan = role === 'admin' ? _stgxPlanLine() : '';
+  const sy   = _stgxSync();
+  return `<div class="card stgx-acct">
+      <div class="stgx-co">${esc(co)}</div>
+      <div class="stgx-meta">${who ? esc(who) + ' · ' : ''}${esc(rl)}</div>
+      ${plan ? `<div class="stgx-meta">${esc(plan)}</div>` : ''}
+      <div class="stgx-sync"><span class="stgx-dot ${sy.tone}" id="stgx-sync-dot" aria-hidden="true"></span><span id="stgx-sync-txt">${esc(sy.txt)}</span></div>
+    </div>`;
+}
+
+// v0.3.226 (Settings step 5): each menu row shows the state of what is behind it instead of a fixed description. Everything is read from
+// what the app already keeps (licence, prefs on this phone, DATA); the one new thing is _STGX_EXPORT_KEY, stamped by exportJSON() so
+// "File backup" can say when the last export was made on this phone. A row whose status cannot be worked out falls back to its description.
+const _STGX_EXPORT_KEY = 'mdm_last_export_ts';
+function _stgxWhen(ts){
+  const d = new Date(ts), now = new Date(), y = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const hhmm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return 'today ' + hhmm;
+  if (d.toDateString() === y.toDateString()) return 'yesterday ' + hhmm;
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function _stgxStatus(id){
+  try {
+    switch (id) {
+      case 'account-security':
+      case 'account-help': {
+        const st = getStaySignedInPref();
+        return 'Fingerprint: ' + (bioIsRegistered(USER && USER.username) ? 'On' : 'Off') + ' · Stay signed in: ' + (st.enabled ? st.days + ' day' + (st.days === 1 ? '' : 's') : 'Off');
+      }
+      case 'my-sites': {
+        if (isSiteDepot()) return 'A site of ' + String(parentSite().name || 'your main depot');
+        const n = siteList().length;
+        return n ? n + ' extra site' + (n === 1 ? '' : 's') : 'No extra sites yet';
+      }
+      case 'company-billing': return _stgxPlanLine();
+      case 'promotions': {
+        const all = Array.isArray(DATA.promotions) ? DATA.promotions.filter(Boolean) : [];
+        if (!all.length) return 'No offers yet';
+        const on = all.filter(p => p.on).length;
+        return on + ' of ' + all.length + ' offer' + (all.length === 1 ? '' : 's') + ' on';
+      }
+      case 'appearance':
+      case 'preferences': {
+        const th = getThemePref();
+        return 'Theme: ' + (th === 'dark' ? 'Dark' : th === 'light' ? 'Light' : 'Auto') + ' · Text size: ' + _fsLabel(getFontSize()) + ' · ' + (DATA.currency || 'No currency set');
+      }
+      case 'printer': {
+        const pf = _prnPrefs();
+        if (pf.mode !== 'rawbt') return 'Built-in printer: Off';
+        return 'Built-in printer: On · ' + (pf.cols === 32 ? '58 mm' : pf.cols === 48 ? '80 mm' : 'paper auto');
+      }
+      case 'data-backup': {
+        let ts = 0; try { ts = Number(localStorage.getItem(_STGX_EXPORT_KEY)) || 0; } catch (e) {}
+        return 'Cloud: ' + _stgxSync().short + ' · File backup: ' + (ts ? _stgxWhen(ts) : 'none yet');
+      }
+      case 'help-about': return typeof SW_VERSION !== 'undefined' ? 'App version ' + SW_VERSION : '';
+    }
+  } catch (e) { console.warn('[MDM] settings status', id, e); }
+  return '';
 }
 
 function _renderSettingsMenu(role){
   const cats = (SETTINGS_CATS[role]||[]).filter(c => c.id !== 'my-sites' || (role === 'admin' && sitesVisible()));   // My Sites exists only where sites are on
+  // v0.3.226 (Settings step 4): the rows sit under small group headings (the .group of each category). A list whose
+  // categories have no group (Staff for now) shows no headings, and a group left empty (My Sites off) shows none either.
+  const groups = [];
+  cats.forEach(c => { const name = c.group || ''; let g = groups.find(x => x.name === name); if (!g) { g = { name, items: [] }; groups.push(g); } g.items.push(c); });
+  const rowHtml = c => { const st = _stgxStatus(c.id); return `
+      <div class="card stgx-row" onclick="openSettingsCategory('${c.id}')">
+        <div class="stgx-ic">${dbIc(c.icon)}</div>
+        <div class="stgx-tx">
+          <div class="stgx-t">${c.label}</div>
+          <div class="stgx-d">${st ? esc(st) : c.desc}</div>
+        </div>
+        <div class="stgx-go">›</div>
+      </div>`; };
   return `
     ${statusBanner()}
     ${!DATA.currency&&USER.role==='admin'?`<div class="warn" style="margin-bottom:12px">⚠️ No currency set. Open <strong>${role==='admin'?'Appearance':'Display Preferences'}</strong> below to set your currency (e.g. ZMW, USD, KES).</div>`:''}
-    <div class="sh">Settings</div>
-    ${cats.map(c=>`
-      <div class="card" style="display:flex;align-items:center;gap:14px;cursor:pointer;margin-bottom:10px;padding:16px" onclick="openSettingsCategory('${c.id}')">
-        <div style="font-size:28px;line-height:1">${c.icon}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font-weight:700;font-size:18px;color:var(--white)">${c.label}</div>
-          <div style="font-size:15px;color:var(--muted);margin-top:2px">${c.desc}</div>
-        </div>
-        <div style="color:var(--muted);font-size:22px;flex-shrink:0">›</div>
-      </div>`).join('')}
+    <div class="stgx-h" role="heading" aria-level="1">Settings</div>
+    ${_stgxAccountCard(role)}
+    ${groups.map(g => (g.name ? `<div class="stgx-gl" role="heading" aria-level="2">${g.name}</div>` : '') + g.items.map(rowHtml).join('')).join('')}
     <div style="text-align:center;padding:12px 0 4px;font-size:16px;color:var(--muted)">Shop Inventory & Sales Manager · <a href="https://nexlitedigitalsolutionslimited.digital/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">© ${new Date().getFullYear()} NEXLITE DIGITAL SOLUTIONS LIMITED</a> · General Purpose Business Management Software</div>
     <div style="height:60px"></div>`;
 }
@@ -26780,7 +27211,7 @@ function _renderSettingsCategoryPage(role, catId){
   return `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer;user-select:none" onclick="backToSettingsMenu()">
       <span style="font-size:22px">←</span>
-      <span style="font-family:var(--fh);font-weight:700;font-size:20px">${cat.icon} ${cat.label}</span>
+      <span style="font-family:var(--fh);font-weight:700;font-size:20px"><span style="color:var(--green)">${dbIc(cat.icon)}</span> ${cat.label}</span>
     </div>
     ${statusBanner()}
     ${body}
@@ -28628,6 +29059,7 @@ async function exportJSON(){
   a.href=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:'application/json'}));
   a.download=`mdm_backup_${today()}.json`;
   document.body.appendChild(a);a.click();document.body.removeChild(a);
+  try { localStorage.setItem(_STGX_EXPORT_KEY, String(Date.now())); } catch (e) {}   // v0.3.226: Settings > Data & Backup shows when this phone last made a file backup
 }
 
 // ── The log as shown and exported = DATA.auditLog (what logAuditEvent wrote) + the till's own lines (till roadmap step 20) ──────────

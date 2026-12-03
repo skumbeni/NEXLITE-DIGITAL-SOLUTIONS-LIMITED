@@ -25,7 +25,64 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.225 (2026-12-02) — Item names: add several items at once, one admin password for all (index.html, sw.js; NO rules change)
+// Current version: v0.3.229 (2026-12-03) — All-sites report, step 11: read each site's till records from the cloud (index.html, sw.js; NO rules change)
+//   - WHY: the report needs each depot's sales, returns and shift closes for the chosen period before it can add anything up.
+//   - WHAT: when the All sites report opens, and each time the period changes, the page now reads the period for every depot. Under each depot's name it says what came back, e.g. "142 sales · 3 returns · 5 shift closes", or why that depot could not be read
+//     ("No access: this sign-in is not a member of this site", "No internet", "Took too long to read"). Counts only: the totals and the layout are the next steps.
+//   - READ, NOT IMPORTED: the records come straight from depots/<id>/sales, returns and shiftCloses, are checked with Sales.fromCloud / Returns.fromCloud / Shifts.fromCloud (a record the till would refuse is left out and counted), kept in memory for the report and dropped.
+//     pull() is NOT used: it would copy each site's whole history into this phone's IndexedDB and mix it into the main depot's ledger.
+//   - THE QUERY: the database index is createdAt (upload time), not the sale date. So: createdAt >= first day of the period minus 1 day, no end bound (a sale can upload days after it was taken), 300 records a page like pull(), the last record of a page dropped when the next page repeats it,
+//     then each record is kept only if its own `date` is inside the period. The one-day margin is safe because the till refuses to sell when the phone clock is 6 hours or more off. A request the network drops is tried once more.
+//   - THE OPEN DEPOT is read from the phone, not the cloud: _SALE_LIST, _RET_LIST and the close records in _shiftEv already hold what this phone has, including records not uploaded yet. Its older days are the ledger's day digests, counted by the sales each stands for.
+//   - SHAPE OF A RESULT (index.html, sites block): siteReportLoad(w, onDepot) -> { run, stale, w, at, results[] } in the order of siteReportDepots(); each result is { installId, name, role, current, ok, source:'cloud'|'phone', sales[], returns[], closes[]|null, closesWhy, bad, outside, pages, partial{} }
+//     or { ok:false, why:'denied'|'noauth'|'network'|'timeout'|'error' }. Sales and returns must both be read for a depot to count as read; shift closes are optional (a failure leaves closes:null and closesWhy). The page keeps the last read in SITE_RPT_STATE.
+//   - LIMITS (named in the code): three depots at a time (SITE_RPT_PARALLEL), at most 60 requests (18 000 records) per kind per depot (SITE_RPT_MAX_PAGES) and 60 seconds per depot (SITE_RPT_DEPOT_MS). A kind that stops early is flagged in `partial` and the row says "incomplete"; nothing is dropped silently.
+//     A full page whose records all share one createdAt cannot move on: flagged 'stalled' (pull() just stops there).
+//   - STALE READS: a new period, closing the page, signing out or switching depot makes a read in flight stale: it stops asking and its answers are not shown. siteReportReset() empties what the page holds; sign-out and the in-place depot switch call it.
+//     "Closing the page" is checked with siteReportPageOpen(): closeModal() only hides the overlay and leaves the report's HTML in place, so the page counts as open only while the overlay is showing and still holds the report. A read that finishes after the page was closed keeps nothing.
+//   - NOT CHANGED: who may open the report, the depot list, the period logic, switching, login, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json (every member may already read sales, returns and shiftCloses, and createdAt is indexed on all three), anything stored or synced.
+//   - TESTS: test_sitesreport11.js (paging and boundary duplicates against a fake database that orders like Firebase, the window filter and the 1-day margin, late uploads, invalid records, every failure and its `why`, optional closes, the caps, the open depot from the phone, three at a time, stale runs, the status line, version stamps, that every script block still parses).
+//   - STILL TO DO: the figures, the layout, exports, and Retry / "as of" / the not-uploaded note (steps 12 to 16 of the list).
+//   - Ships on top of v0.3.228 (index.html + sw.js).
+//
+// Previous version: v0.3.228 (2026-12-03) — All-sites report, step 10: choose the period (index.html, sw.js; NO rules change)
+//   - WHY: the report has to know which days to add up before it reads any site.
+//   - WHAT: the All sites report page now starts with the same period buttons as the Dashboard and Staff tabs: Daily, Weekly, Monthly, Yearly and Range (with the From and To pickers). There is no "All": it would read every site's whole history.
+//     Under the buttons one line says what is covered, e.g. "This month · 01 Dec 2026 – 31 Dec 2026". It opens on Monthly. No figures yet.
+//   - SAME DAYS AS SALES HISTORY: the window follows filterPeriod(), which each site's own Sales History uses, so a day is inside it exactly when Sales History would show it. Weekly is today and the 6 days before (the line says "Last 7 days").
+//     Weekly and an open-ended range stop at today. A range needs a From date; the To date is optional and means today. A From date after the To date, or a range with no From date, shows a message and is not read.
+//   - PLAN LIMIT: the plan's history limit (Free 30 days, Starter 90, higher plans none; the number _historyClamp uses) moves the start up when it cuts the window, and the line says so ("Your plan keeps the last 90 days of history, so the report starts on ...").
+//     A period that is wholly older than the plan keeps says nothing can be shown. The limit is the main depot's plan, as a site on a smaller plan would show less in its own Sales History.
+//   - HOW (index.html): PERIOD.sitesRpt ('monthly') and DATE_RANGE.sitesRpt added; in the sites block: SITE_RPT_TAB / SITE_RPT_PERIODS / SITE_RPT_LABEL, siteReportPeriodInit(), siteReportWindow(now) (pure, returns { period, label, from, to, state, capDays, capFrom, trimmed, today });
+//     screens: _sitesReportWindowText, _sitesReportPeriodHtml, _sitesReportPaint (redraws only #sites-report-period); openSitesReport shows the block. setPeriod and setDateRange repaint just the report for this tab and do not call render() on the screen behind it.
+//   - FOUND, NOT CHANGED: _periodBounds('weekly') starts 7 days back (8 days counting today) while filterPeriod's weekly is 7 days. Salary proration and anything using _periodBounds for Weekly differ from the lists by one day. Left alone: not part of this feature.
+//   - NOT CHANGED: who may open the report, the depot list, switching, login, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, anything stored or synced. The page still reads nothing from the cloud.
+//   - TESTS: test_sitesreport10.js (every period against the real filterPeriod and _historyClamp over many clock times, the plan limits, ranges, the buttons, the repaint, setPeriod / setDateRange for this tab and the others, version stamps, that every script block still parses); tests 8 and 9 still pass.
+//   - STILL TO DO: reading each site's sales, the figures, the layout, exports and error handling (steps 11 to 16 of the list). The PDF print period (step 15) is where openDateRangeModal fits; it is a pop-up that would replace this page.
+//   - Ships on top of v0.3.227 (index.html + sw.js).
+//
+// Previous version: v0.3.227 (2026-12-03) — All-sites report, step 9: the page lists the depots it covers (index.html, sw.js; NO rules change)
+//   - WHY: before any figures, the report needs to know exactly WHICH depots it adds up: the main depot and every site, each once, main first.
+//   - WHAT: the All sites report page now shows one row per depot under its introduction: the main depot (🏢, "main depot · you are here") and then each site (🏬, "site") in the order they were added. No figures yet.
+//   - HOW (index.html): new siteReportDepots() in the sites block (right after siteDirectory): it takes siteDirectory(), keeps each installId once, drops entries with no id, gives a blank name 'Main depot' / 'Site', keeps the main depot first,
+//     and returns only { installId, name, role, current } (the site owners' login names are left out). New _sitesReportDepotsHtml(depots) draws the rows (names go through esc()); openSitesReport uses both and counts the sites from the list.
+//   - NOT CHANGED: who may open the report (step 8), switching, login, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, anything stored or synced. The page still reads nothing from the cloud.
+//   - TESTS: test_sitesreport9.js (the list for every shape of site list, names with markup, order, the page rows, version stamps, that every script block still parses); test_sitesreport8.js still passes (its page and version checks were widened to follow this step).
+//   - STILL TO DO: the period, reading each site's sales, the figures, the layout, exports and error handling (steps 10 to 16 of the list).
+//   - Ships on top of v0.3.226 (index.html + sw.js).
+//
+// Previous version: v0.3.226 (2026-12-03) — All-sites report, step 8: who may open it and where the button is (index.html, sw.js; NO rules change)
+//   - WHY: the main owner wants one report across the main depot and every site. This is the first step: the way in. The figures come in the next steps.
+//   - WHAT: Settings > My Sites and the Switch depot page each get a "Report: all sites" button, under the list of depots. It opens a full page called "All sites report".
+//     For now the page says what it will hold (sales, returns, money taken, credit owed, per site) and shows no figures yet; its body is #sites-report-body, where the next steps put them.
+//   - WHO: only the main depot's Admin, and only when there is at least one site (siteReportAllowed). A site's own Admin, staff and a depot with no sites never see the button, and openSitesReport checks the rule again when it runs.
+//   - HOW (index.html): new siteReportAllowed(), _siteReportBtn(top) (next to _siteAdminOnly), openSitesReport() (before siteSwitchTo); the button is added in _mySitesInner (main-depot branch only) and _siteSwitcherInner.
+//   - NOT CHANGED: switching, login, the licence checks, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, anything stored or synced. The page reads and writes nothing yet.
+//   - TESTS: test_sitesreport8.js (the access rule for every kind of person and depot, the two buttons, the page, version stamps, that every script block still parses); not part of the app and not precached.
+//   - STILL TO DO: the site list, the period, reading each site's sales, the figures, the layout, exports and error handling (steps 9 to 16 of the list).
+//   - Ships on top of v0.3.225 (index.html + sw.js).
+//
+// Previous version: v0.3.225 (2026-12-02) — Item names: add several items at once, one admin password for all (index.html, sw.js; NO rules change)
 //   - WHY: General > Item names took one name at a time and asked for the admin password after every one.
 //   - WHAT: the add box is now a few lines tall. Type one name per line (or pick items already recorded in stock; each pick is added to the box) and tap "+ Add N items": the password is asked once and every name is added together.
 //     Blank lines are ignored; names already in the list and repeats in the box are skipped; if the plan's item limit leaves room for fewer than typed, it asks before adding the first ones that fit.
@@ -3590,7 +3647,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.225';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.229';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
