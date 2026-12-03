@@ -25,7 +25,80 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.229 (2026-12-03) — All-sites report, step 11: read each site's till records from the cloud (index.html, sw.js; NO rules change)
+// Current version: v0.3.233 (2026-12-03) — All-sites report, step 14: the layout (index.html, sw.js; NO rules change)
+//   - WHY: steps 11 to 13 read each depot and work out the figures, but the page still only listed the depots. This step draws the figures.
+//   - ON THE PAGE (Report: all sites, under the period buttons):
+//       1. One line saying how many depots were read (while reading: "Reading 2 of 4 depots"), and the currency. If a depot could not be read, a warning says the totals leave it out.
+//       2. Five totals cards: Sales (receipts), Revenue (after voids and refunds), Paid, Credit owed, Voids and refunds (value and number).
+//       3. Sites: one row per depot (main depot first) with Sales, Revenue, Paid, Credit owed, Voids and refunds, its Share of the total revenue and its Plan chip, then a Total row. The chip comes from SITE_STATUS (refreshSiteStatuses,
+//          called when the page opens) and reads like the My Sites card ("Growth · 12 days left", "Trial · 5 days left", "View-only", "Not found"). A depot that could not be read keeps its row, with dashes and the reason under its name.
+//          On a phone each depot is a card (the same cells), on a wide screen it is a table.
+//       4. Paid by way of payment (Cash, MTN Money, Airtel Money, Card: money taken less money handed back, with a bar for each one's part).
+//       5. Cash control (the figures of step 13): per depot the shifts closed, the cash difference (a minus = short; when a short and an over cancel out both are shown), forced closes and shifts still open, with a total; then the shifts still open, longest first
+//          (till, cashier, depot, when opened, float, how long ago; amber after a day), eight at a time. Notes appear when open shifts could not be checked or a shift listed as open may already be closed.
+//       6. Top items merged by name over the depots (ten, "Show all N items" for the rest) and By day (the newest fourteen days, "Show all N days"), each with a bar.
+//       7. A note that till sales and voids/refunds only are counted: priced Issue Item rows of the main app are in no depot's figures, so the open depot can show a little less than its own Sales History (step 12's promise).
+//   - HOW (index.html): _sitesReportFigHtml() draws everything from siteReportSnapshot() and changes nothing; it replaces _sitesReportDepotsHtml(), and _sitesReportStatusPaint() now repaints #sites-report-fig each time a depot answers.
+//     Names from data (depot, item, cashier, till) go through esc(). Colours are the design tokens only (no hex). The page is wrapped in .srx, which joins .invx and .stx for the iv-* classes and the dashboard's five text sizes and two radii
+//     (the iv-* rules and the --db-* tokens were extended with .srx; the new iv-cards, iv-card, iv-wide / iv-narrow, iv-kv, iv-list, iv-bar and iv-tot classes are scoped to .srx), so no other screen changes.
+//   - CREDIT OWED is shown as 0 or more, like Sales History and Books do (a return can clear a customer's balance from an earlier period).
+//   - NOT CHANGED: what is read and how (steps 11 and 13), the figures (step 12), the period, who may open the report, switching, login, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json.
+//   - STILL TO DO: exports (15) and Retry / "as of" / the not-uploaded note (16).
+//   - NOT CHECKED: the page was not opened in a browser; the layout code was run against sample data (hand-worked totals, shares, cash control, empty period, still reading, all depots failing, long lists) and every script block still parses.
+//   - Ships on top of v0.3.232 (index.html + sw.js).
+//
+// Previous version: v0.3.232 (2026-12-03) — Extra shops start with the job roles MANAGER and CASHIER (index.html, sw.js; NO rules change)
+//   - WHY: a depot made at sign-up is offered the ready-made job roles MANAGER and CASHIER (v0.3.176), so Add staff has them to tick and Create login gives the matching sign-in level. An extra shop did not have them: it was built from the empty defaults, so its owner started with no roles at all.
+//   - WHAT: a new extra shop now starts with the same two roles as any depot: MANAGER (Login type Manager) and CASHIER (Login type Cashier; not offered in the Play build). They are ordinary job roles: no tasks, no rate, and they can be renamed, edited or deleted in Roles & rates.
+//   - HOW (index.html): siteCreate passes the new shop's data through withLoginRoles() before it is saved, the same function the sign-up uses (same fixed ids role_default_manager / role_default_cashier, same "done once" flag loginRolesDone, so a role the shop's Admin deletes never comes back).
+//   - SHOPS MADE BEFORE THIS VERSION: they get the two roles once, the first time they are opened: when the main depot's owner switches to them (siteSwapLocalDepot) or when they are opened from the sign-in screen (the switchingDepot branch of doLogin). A shop already loaded at start gets them from migrateLoginRoles as before.
+//     A role with the same name (any capitals) or the same id that the shop already has is kept exactly as it is, Login type included. Nothing else in the shop's data is changed.
+//   - NOT CHANGED: the main depot (it already has them), what the roles mean, Add staff, Create login, the sign-in rules, the all-sites report, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, anything else stored or synced.
+//   - TESTS: test_siteroles.js (the real siteCreate run against a fake cloud: the saved data of a new shop has one MANAGER and one CASHIER with the right ids and Login types, loginRolesDone is set, the rest of the shop's data is as before, the Play build leaves out CASHIER; the real withLoginRoles on an old shop, on one that already has the roles or its own role with the same name, and run twice; the two opening paths; version stamps; every script block still parses).
+//   - Ships on top of v0.3.231 (index.html + sw.js).
+//
+// Previous version: v0.3.231 (2026-12-03) — All-sites report, step 13: cash control, and the report also reads open shifts (index.html, sw.js; NO rules change)
+//   - WHY: the owner wants, per site, how the cash counts went (shifts closed, how far out, forced closes) and any shift still open, so a forgotten till or a short drawer shows up without opening each site.
+//   - READS ONE MORE KIND: depots/<id>/shifts (the open records), through Shifts.fromCloud('open', ...), the same check the till uses. A shift is STILL OPEN when it has an open record and no close record with the same shiftId. Nothing is imported; same paging, caps and failure handling as step 11.
+//   - NOT TIED TO THE PERIOD: "still open" is a statement about now, so a shift forgotten yesterday shows on a "today" report. The cloud is searched for opens made in the last 62 days (SITE_RPT_OPEN_DAYS); an older open shift is not looked for.
+//     The closes are read from the earlier of that look-back (less a one-day margin, in case a close reached the server before its open) and the period's start, in ONE read: the caller keeps the closes dated inside the period for the figures and matches every close
+//     read against the opens, so a shift opened in the period and closed after it is not wrongly called open.
+//   - THE OPEN DEPOT is read from the phone: Shifts.shiftsOf(_shiftEv), the open ones, whatever their date (the phone knows all of its own, so nothing is hidden there; the 62 days apply to the cloud only).
+//   - FAILS ON ITS OWN, like the closes: closes unreadable -> closes null AND openShifts null (without the closes nobody can say which opens are still open, so the opens are not even requested); opens unreadable -> openShifts null, closes still there.
+//     The depot still counts as read. closesWhy / opensWhy say why. A read that stops early is flagged in `partial` (partial.closes / partial.opens) and the figures say `opensUnsure`.
+//   - THE RESULT OF A DEPOT gains openShifts (open records still open, oldest first, or null) and opensWhy. closes keeps its meaning (the closes dated inside the period). Steps 11 and 12 read nothing new from it.
+//   - THE FIGURES (siteReportCash(result, now), siteReportCashTotals(list), pure like step 12): closes { n, forced, off (closed with a cash difference), variance (counted - expected added up, negative = short), short, over };
+//     open [{ shiftId, till, cashier, cashierRole, at, date, time, float, ageMin }]; openN; opensUnsure. A net variance of 0 can hide a short and an over cancelling out, so both are given. Totals add the depots whose closes were read (read / unread)
+//     and list every open shift with its depot's name, oldest first (openUnread = depots whose open shifts could not be told). siteReportSnapshot() now also returns cash (the totals) and a cash figure on every row.
+//   - ON THE PAGE: only the line under each depot changes: "... · 5 shift closes · 1 shift still open" (nothing when none). The cash control block itself goes in with the layout (step 14).
+//   - NOT CHANGED: the period, who may open the report, switching, login, licences, the figures of step 12 (compared before and after on the same records), pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json
+//     (every member may already read shifts and shiftCloses, and createdAt is indexed on both).
+//   - TESTS: test_sitesreport13.js (a fake database that orders like Firebase; open and close pairs, a close after the period, a close that reached the server before its open, a shift opened before the period, one outside the 62 days, invalid records; the query starts;
+//     each failure on its own; the phone's own open shifts; a hand-worked cash control; the totals; the snapshot; the status line; step 12's figures unchanged; version stamps; that every script block still parses).
+//   - CHANGED CHECK IN test_sitesreport11.js: "only sales, returns and shiftCloses are read" is now also shifts, by design.
+//   - STILL TO DO: the layout (14), exports (15), Retry / "as of" / the not-uploaded note (16).
+//   - Ships on top of v0.3.230 (index.html + sw.js).
+//
+// Previous version: v0.3.230 (2026-12-03) — All-sites report, step 12: add up what was read (index.html, sw.js; NO rules change)
+//   - WHY: step 11 reads each depot's till records and counts them. Before the page can show anything, the report has to turn those records into figures: sales, returns, money taken, credit owed, per way of paying, per day, per item.
+//   - NO VISIBLE CHANGE: nothing on the page uses the figures yet; the layout is step 14. This step is the sums, held to the standard "a depot's row equals what its own Sales History shows for the same days".
+//   - SAME CODE AS SALES HISTORY AND BOOKS: siteReportFigures(result) turns a depot's records into the same { k:'sale'|'ret', r } documents _salesDocs() builds and adds them with _salesSum(), so n, revenue, paid and credit are computed by the code Sales History uses.
+//     The days are exactly the ones Sales History would show (the window of step 10 is filterPeriod's). The open depot's older days arrive as day digests and count as the sales they stand for, exactly as in Sales History.
+//   - ONE DIFFERENCE, KEPT ON PURPOSE: the main app's own priced Issue Item rows (DATA.generalIssued) are in no depot's figures. They are not in the till ledger, and a site's are in its data blob, which the report does not read. Counting them for the open depot only would make it look bigger than the sites.
+//     So every depot, the open one too, is till sales and voids/refunds only, and the open depot's row can be a little lower than its own Sales History if it has Issue Item rows with a price. The layout step should say so on the page.
+//   - WHAT A FIGURES OBJECT HOLDS (siteReportFigures): n receipts, retN voids and refunds, sold (value of the receipts), returned (value of the voids/refunds), rev = sold - returned, paid = money taken less money handed back, credit = still owed, refunded = money handed back;
+//     methods = paid / refunded / net for Cash, MTN Money, Airtel Money and Card (the till's names and order; the nets add up to paid, `unsplit` would show any difference and is 0 for every record the till accepts);
+//     days = the same per day, oldest first; items = [name, net sales] biggest first; bad (records the till would refuse, left out by step 11), partial / incomplete (a kind of record stopped early). Always rev = paid + credit. null for a depot that was not read.
+//   - TOTALS (siteReportTotals(list of figures)): the same figures added over the depots that were read; methods and days merged, items merged by name (biggest first, then A to Z). Money is added as whole cents, so a total is exactly the sum of its rows (no 0.1 + 0.2 dust).
+//   - ONE CALL FOR THE PAGE (siteReportSnapshot(state)): a row per depot in report order { depot, result, figures }, the totals, and read / of / waiting / failed[{ installId, name, why }], so the layout can say "totals cover 3 of 4 depots (1 could not be read)".
+//   - HOW (index.html, sites block, after siteReportRun): SITE_RPT_METHODS, _siteR2, siteReportFigures, siteReportTotals, siteReportSnapshot. Nothing existing was edited. Pure: no request, nothing stored.
+//   - NOT CHANGED: step 11's reading, the period, who may open the report, switching, login, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json, anything stored or synced.
+//   - TESTS: test_sitesreport12.js (records built and checked with the real sales.js and returns.js validate; a hand-worked depot; digests; 300 random depots against the invariants rev = paid + credit, the method nets = paid, the days and items = the totals;
+//     each period against Sales History's own filterPeriod + _salesSum at several clock times and plan limits; failed and partial depots; totals, merging and rounding; the snapshot; version stamps; that every script block still parses).
+//   - STILL TO DO: cash control from the shift closes (13), the layout (14), exports (15), Retry / "as of" / the not-uploaded note (16).
+//   - Ships on top of v0.3.229 (index.html + sw.js).
+//
+// Previous version: v0.3.229 (2026-12-03) — All-sites report, step 11: read each site's till records from the cloud (index.html, sw.js; NO rules change)
 //   - WHY: the report needs each depot's sales, returns and shift closes for the chosen period before it can add anything up.
 //   - WHAT: when the All sites report opens, and each time the period changes, the page now reads the period for every depot. Under each depot's name it says what came back, e.g. "142 sales · 3 returns · 5 shift closes", or why that depot could not be read
 //     ("No access: this sign-in is not a member of this site", "No internet", "Took too long to read"). Counts only: the totals and the layout are the next steps.
@@ -3647,7 +3720,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.229';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.233';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
