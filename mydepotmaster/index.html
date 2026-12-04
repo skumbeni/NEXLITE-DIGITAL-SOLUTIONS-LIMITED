@@ -7153,9 +7153,201 @@ function openSitesReport() {
   openModal('<div class="mtitle">\uD83D\uDCCA All sites report</div>' +
     '<div id="sites-report-body"><div id="sites-report-period">' + _sitesReportPeriodHtml() + '</div>' +
     '<div id="sites-report-fig" class="srx">' + _sitesReportFigHtml() + '</div></div>' +
-    '<div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>');
+    '<div class="mact">' + _siteReportExportBtns() + '<button class="btn bo" style="width:auto;flex:1" onclick="closeModal()">Close</button></div>');
   siteReportStart();                                  // v0.3.229: read the period for every depot
   if (navigator.onLine && isFbConfigured()) refreshSiteStatuses().then(() => { if (siteReportPageOpen()) _sitesReportStatusPaint(); }).catch(() => {});   // v0.3.233: the plan chip of each depot
+}
+// ── EXPORTS (all-sites report, step 15) ───────────────────────────────────────────────────────────────────────────────────
+// v0.3.236. The report as a CSV file and as a printed PDF. Both are made from ONE list of tables, siteReportExportModel(), which is worked out from siteReportSnapshot() (the figures of steps 11 to 13).
+// Nothing is read from the cloud again and nothing is added up again, so the file, the printout and the page show the same numbers. Unlike the page, an export is not folded: every item, every day and every open shift is in it
+// (the PDF stops the item list at SITE_RPT_PDF_ITEMS and says so; the CSV has them all). It follows the page's own rules for a depot that could not be read: its row stays, with no figures and the reason in the Note column.
+// Gates, as everywhere in the app: the CSV needs export_csv and the PDF needs export_pdf_summary (both Growth and up). An export waits until every depot has answered, because a total taken half way would be wrong.
+// The CSV is a real file (like the item list's), not _csvDownload(), which only opens the table as a PDF. A cell that a spreadsheet could take for a formula (starts with = + - @) is written with a ' in front: item, cashier and depot names
+// come from the sites, so a site's owner could otherwise put a formula into the main owner's file.
+// The pure functions (siteReportExportModel, siteReportCsvText, siteReportPdfHtml) read the snapshot and change nothing.
+//   A table is { key, title, cap, cols: [{ h, t, hc?, opt? }], rows: [[cell]], foot: [cell] | null, pdfOnly?, notes?: [text] }. A cell is a number, a text, or null (nothing to show).
+//   Column types t: 't' text, 'i' whole number, 'm' money, 'ms' money with a + or - sign, 'p' percent (a number from 0 to 100), 'd' a date (YYYY-MM-DD), 'dt' a date and a time ([date, time]).
+//   hc = the heading in the CSV when it differs from the PDF's. opt = the column is left out of the PDF when it is empty all the way down (the Note columns).
+const SITE_RPT_PDF_ITEMS = 50;
+const _SITE_RPT_NOTE_SCOPE = 'Till sales and voids and refunds only. Priced Issue Item rows entered in the main app are in no depot\u2019s figures, so the open depot can show a little less than its own Sales History.';
+const _SITE_RPT_NOTE_PHONE = 'Sales still waiting on a till phone to be uploaded are not included, except those waiting on this phone.';
+// The plan of a depot as the Plan chip says it, as plain text. '' when the plan has not been fetched.
+function _srPlanText(id) {
+  const st = SITE_STATUS[id];
+  if (!st) return '';
+  if (st.missing) return 'Not found';
+  let txt = siteStatusText(st);
+  const tm = TIER_META[st.tier];
+  if (st.eff === 'active' && tm) txt = txt.replace(/^Active/, tm.label);
+  return txt;
+}
+// What the page says under a depot's name, as plain text: why it has no figures, or what is missing from the ones it has. '' for a depot that was read cleanly.
+function _srDepotNote(rs) {
+  if (!rs) return 'Not read';
+  if (rs.ok !== true) return _SITE_RPT_WHY_TEXT[rs.why] || _SITE_RPT_WHY_TEXT.error;
+  const w = [], nb = Math.floor(Number(rs.bad)) || 0;
+  if (Object.keys(rs.partial || {}).length) w.push('Incomplete: too many records, choose a shorter period');
+  if (nb) w.push(nb + (nb === 1 ? ' record' : ' records') + ' could not be read and ' + (nb === 1 ? 'is' : 'are') + ' left out');
+  return w.join('; ');
+}
+function _srWhen(ms) {
+  const d = new Date(Number(ms) > 0 ? Number(ms) : Date.now());
+  return fmtDate(localYMD(d)) + ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+function siteReportExportModel(S) {
+  const T = S.totals, C = S.cash, w = S.w, cur = _srCur();
+  const col = (h, t, o) => Object.assign({ h, t: t || 't' }, o || {});
+  const pos = v => Math.max(0, Number(v) || 0);                       // credit owed is shown as 0 or more, like the page (and Sales History) does
+  const sections = [];
+
+  const meta = [['Period', _sitesReportWindowText(w).text], ['Figures read', _srWhen(S.at)], ['Depots read', S.read + ' of ' + S.of]];
+  if (cur) meta.push(['Amounts in', cur]);
+
+  // the headline figures: the page's five cards (PDF only: in the CSV they are the Total row of the Sites table)
+  sections.push({ key: 'totals', title: 'Totals', pdfOnly: true,
+    cols: [col('Sales (receipts)', 'i'), col('Revenue', 'm'), col('Paid', 'm'), col('Credit owed', 'm'), col('Voids and refunds', 'm'), col('Void and refund records', 'i')],
+    rows: [[T.n, T.rev, T.paid, pos(T.credit), T.returned, T.retN]], foot: null,
+    cap: 'Revenue is sales less voids and refunds. Paid is money taken less money handed back.' });
+
+  // one row per depot, and the total
+  const share = v => (T.rev > 0 && v >= 0) ? v / T.rev * 100 : null;
+  sections.push({ key: 'sites', title: 'Sites', cap: 'Revenue is sales less voids and refunds. Share is each depot\u2019s part of the total revenue.',
+    cols: [col('Depot'), col('Type'), col('Sales', 'i'), col('Revenue', 'm'), col('Paid', 'm'), col('Credit owed', 'm'), col('Voids and refunds', 'm'), col('Share', 'p', { hc: 'Share of revenue (%)' }), col('Plan'), col('Note', 't', { opt: true })],
+    rows: S.rows.map(r => {
+      const d = r.depot, f = r.figures;
+      return [d.name, d.role === 'main' ? 'Main depot' : 'Site'].concat(
+        f ? [f.n, f.rev, f.paid, pos(f.credit), f.returned, share(f.rev)] : [null, null, null, null, null, null],
+        [_srPlanText(d.installId), _srDepotNote(r.result)]);
+    }),
+    foot: ['Total', '', T.n, T.rev, T.paid, pos(T.credit), T.returned, T.rev > 0 ? 100 : null, '', S.read < S.of ? S.read + ' of ' + S.of + ' depots read' : ''] });
+
+  // way of paying, all depots together
+  const meths = T.methods.filter(m => m.paid || m.refunded);
+  if (meths.length) sections.push({ key: 'methods', title: 'Paid by way of payment', cap: 'Money taken less money handed back, all depots together.',
+    cols: [col('Way of payment'), col('Paid', 'm'), col('Handed back', 'm'), col('Net', 'm')], rows: meths.map(m => [m.label, m.paid, m.refunded, m.net]), foot: null });
+
+  // cash control
+  if (C && (C.read > 0 || C.openN > 0)) {
+    sections.push({ key: 'cash', title: 'Cash control', cap: 'Shifts closed in this period and how far the counted cash was from the expected cash (a minus is cash short), then the shifts still open now.',
+      cols: [col('Depot'), col('Shifts closed', 'i'), col('Cash difference', 'ms'), col('Short', 'm'), col('Over', 'm'), col('Forced closes', 'i'), col('Still open', 'i'), col('Note', 't', { opt: true })],
+      rows: S.rows.filter(r => r.cash).map(r => {
+        const c = r.cash, cl = c.closes;
+        return [r.depot.name, cl ? cl.n : null, cl ? cl.variance : null, cl ? cl.short : null, cl ? cl.over : null, cl ? cl.forced : null, c.open ? c.openN : null,
+          !cl && c.closesWhy ? (_SITE_RPT_WHY_TEXT[c.closesWhy] || _SITE_RPT_WHY_TEXT.error) : ''];
+      }),
+      foot: C.read > 0 ? ['Total', C.n, C.variance, C.short, C.over, C.forced, C.openN, C.unread ? C.unread + ' of ' + C.depots + ' depots not read' : ''] : null });
+    if (C.open.length) sections.push({ key: 'open', title: 'Shifts still open', cap: 'Longest open first.',
+      cols: [col('Depot'), col('Till'), col('Cashier'), col('Role'), col('Opened', 'dt'), col('Float', 'm'), col('Open for')],
+      rows: C.open.map(o => [o.depot, o.till || '', o.cashier || '', o.cashierRole || '', [o.date, o.time], o.float, _srAge(o.ageMin)]), foot: null });
+    const cn = [];
+    if (!C.open.length && !C.openUnread) cn.push('No shift is open right now.');
+    if (C.openUnread) cn.push('Open shifts could not be checked for ' + (C.openUnread === 1 ? '1 depot' : C.openUnread + ' depots') + '.');
+    if (C.unsure) cn.push('Not every shift record could be read, so a shift listed as open may already be closed.');
+    if (cn.length) { const s = sections[sections.length - 1]; s.notes = (s.notes || []).concat(cn); }
+  }
+
+  // top items, merged by name over the depots
+  if (T.items.length) sections.push({ key: 'items', title: 'Top items', cap: 'Sales after returns, items with the same name added together over the depots.',
+    cols: [col('#', 'i'), col('Item'), col('Sales after returns', 'm')], rows: T.items.map((e, i) => [i + 1, e[0], e[1]]), foot: null });
+
+  // by day, newest first (the page's order)
+  if (T.days.length) sections.push({ key: 'days', title: 'By day', cap: 'Per day, all depots together, newest first.',
+    cols: [col('Date', 'd'), col('Sales', 'i'), col('Voids and refunds (records)', 'i'), col('Revenue', 'm'), col('Paid', 'm')],
+    rows: T.days.slice().reverse().map(d => [d.date, d.n, d.retN, d.rev, d.paid]), foot: null });
+
+  const notes = [];
+  if (S.failed.length) notes.push('Not in the totals: ' + S.failed.map(f => f.name + ' (' + (_SITE_RPT_WHY_TEXT[f.why] || _SITE_RPT_WHY_TEXT.error) + ')').join('; ') + '.');
+  notes.push(_SITE_RPT_NOTE_SCOPE, _SITE_RPT_NOTE_PHONE);
+  return { title: 'All sites report', company: String((DATA.depotInfo || {}).name || ''), meta, sections, notes, from: w.from, to: w.to };
+}
+// One cell as text. out = 'csv' (plain, numbers with a full stop and two places, no thousands marks, so a spreadsheet reads them as numbers) or 'pdf' (as the page shows them).
+function _srCsvGuard(s) { s = String(s == null ? '' : s); return /^[=+\-@\t\r]/.test(s) ? '\'' + s : s; }
+function _srFmtCell(v, t, out) {
+  const pdf = out === 'pdf';
+  if (v === null || v === undefined || v === '') return (pdf && t !== 't') ? '\u2014' : '';
+  const n = Number(v), r2 = x => Math.round(x * 100) / 100;
+  switch (t) {
+    case 'i': { const k = Math.floor(n) > 0 ? Math.floor(n) : 0; return pdf ? k.toLocaleString('en-GB') : String(k); }
+    case 'm': return pdf ? _btFmt(n || 0) : r2(n || 0).toFixed(2);
+    case 'ms': return pdf ? _srSigned(r2(n || 0)) : r2(n || 0).toFixed(2);
+    case 'p': return (n || 0).toFixed(1) + (pdf ? '%' : '');
+    case 'd': return pdf ? fmtDate(v) : String(v);
+    case 'dt': { const a = Array.isArray(v) ? v : [v, '']; return pdf ? fmtDateTime(a[0], a[1]) : ((a[0] || '') + ' ' + (a[1] || '')).trim(); }
+    default: return pdf ? String(v) : _srCsvGuard(v);
+  }
+}
+// The CSV text (without the byte-order mark the download adds). Rows are not all the same length: a title or a note is one cell, a table row has as many as its table has columns.
+function siteReportCsvText(M) {
+  const line = a => a.map(_csvEscape).join(',');
+  const out = [line([M.title])];
+  if (M.company) out.push(line([_srCsvGuard(M.company)]));
+  M.meta.forEach(m => out.push(line([m[0], _srCsvGuard(m[1])])));
+  M.sections.forEach(s => {
+    if (s.pdfOnly) return;
+    out.push('', line([s.title]), line(s.cols.map(c => c.hc || c.h)));
+    s.rows.forEach(r => out.push(line(s.cols.map((c, i) => _srFmtCell(r[i], c.t, 'csv')))));
+    if (s.foot) out.push(line(s.cols.map((c, i) => _srFmtCell(s.foot[i], c.t, 'csv'))));
+    (s.notes || []).forEach(x => out.push(line([_srCsvGuard(x)])));
+  });
+  out.push('', line(['Notes']));
+  M.notes.forEach(x => out.push(line([_srCsvGuard(x)])));
+  return out.join('\r\n') + '\r\n';
+}
+// The printout, for _pdfPrint(). Every piece of text from data goes through esc(). A4 landscape, because the Sites table has ten columns.
+function siteReportPdfHtml(M) {
+  const num = t => t === 'i' || t === 'm' || t === 'ms' || t === 'p';
+  const table = (s) => {
+    let rows = s.rows, extra = '';
+    if (s.key === 'items' && rows.length > SITE_RPT_PDF_ITEMS) { extra = 'The first ' + SITE_RPT_PDF_ITEMS + ' of ' + rows.length + ' items are listed here. The CSV file has every item.'; rows = rows.slice(0, SITE_RPT_PDF_ITEMS); }
+    const keep = s.cols.map((c, i) => i).filter(i => !s.cols[i].opt || rows.some(r => r[i]) || (s.foot && s.foot[i]));
+    const td = (r, i) => '<td' + (num(s.cols[i].t) ? ' class="num"' : '') + '>' + esc(_srFmtCell(r[i], s.cols[i].t, 'pdf')) + '</td>';
+    const th = i => '<th' + (num(s.cols[i].t) ? ' class="num"' : '') + '>' + esc(s.cols[i].h) + '</th>';
+    return '<div class="pay-section-title">' + esc(s.title) + '</div>' + (s.cap ? '<div class="sr-cap">' + esc(s.cap) + '</div>' : '') +
+      '<table><thead><tr>' + keep.map(th).join('') + '</tr></thead><tbody>' + rows.map(r => '<tr>' + keep.map(i => td(r, i)).join('') + '</tr>').join('') +
+      (s.foot ? '<tr class="total-row">' + keep.map(i => td(s.foot, i)).join('') + '</tr>' : '') + '</tbody></table>' +
+      [extra].concat(s.notes || []).filter(Boolean).map(x => '<div class="sr-cap">' + esc(x) + '</div>').join('');
+  };
+  return '<style>@page{size:A4 landscape}.srp table{font-size:8.5pt}.srp th,.srp td{padding:5px 6px}.srp tr{page-break-inside:avoid}.srp .pay-section-title{page-break-after:avoid}' +
+    '.srp .sr-cap{font-size:9pt;color:#555;margin:2px 0 8px}.srp .sr-meta{font-size:10pt;color:#333;margin:-6px 0 12px;line-height:1.6}</style><div class="srp">' +
+    _getBrandedHeader(M.title) +
+    '<div class="sr-meta">' + M.meta.map(m => '<b>' + esc(m[0]) + ':</b> ' + esc(m[1])).join('<br>') + '</div>' +
+    M.sections.map(table).join('') +
+    '<div class="pay-section-title">Notes</div>' + M.notes.map(x => '<div class="sr-cap">' + esc(x) + '</div>').join('') +
+    _pdfFooter('') + '</div>';
+}
+// The snapshot an export is made from, or null (with a toast saying why). Ready = the period can be read, every depot has answered, and at least one was read.
+function _siteReportExportReady() {
+  if (!siteReportAllowed()) return null;                    // a stale button: the report is for the main depot's Admin only
+  const st = SITE_RPT_STATE;
+  if (!st || !st.w || st.w.state !== 'ok') { showToast('Choose the period to report on first.'); return null; }
+  if (st.loading) { showToast('Still reading the depots. Try again when it has finished.'); return null; }
+  const S = siteReportSnapshot();
+  if (!S.read) { showToast('Nothing to export: no depot could be read.'); return null; }
+  return S;
+}
+function siteReportExportCsv() {
+  if (!hasFeature('export_csv')) { showUpgradePrompt('export_csv'); return; }
+  const S = _siteReportExportReady(); if (!S) return;
+  let csv;
+  try { csv = siteReportCsvText(siteReportExportModel(S)); } catch (e) { showToast('Could not make the CSV file.'); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = _csvFilename('All_Sites_Report_' + S.w.from + '_to_' + S.w.to);
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  showToast('\u2B07 CSV downloaded');
+}
+function siteReportExportPdf() {
+  if (!hasFeature('export_pdf_summary')) { showUpgradePrompt('export_pdf_summary'); return; }
+  const S = _siteReportExportReady(); if (!S) return;
+  let html;
+  try { html = siteReportPdfHtml(siteReportExportModel(S)); } catch (e) { showToast('Could not make the PDF.'); return; }
+  _pdfPrint(html, _beSafeTitle('All sites report ' + S.w.from + ' to ' + S.w.to), 'All_sites_report_' + S.w.from + '_to_' + S.w.to);   // the title is written into the print window as it is: _beSafeTitle
+  showToast('\uD83D\uDDA8\uFE0F Opening the PDF \u2014 use the print dialog to save');
+}
+function _siteReportExportBtns() {
+  return '<button class="btn bo" style="width:auto;flex:1" onclick="siteReportExportCsv()">' + dbIc('download') + ' CSV</button>' +
+    '<button class="btn bo" style="width:auto;flex:1" onclick="siteReportExportPdf()">' + dbIc('printer') + ' PDF</button>';
 }
 async function siteSwitchTo(targetId) {
   if (!_siteAdminOnly()) return;
@@ -8160,7 +8352,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.235';
+const SW_VERSION  = 'v0.3.236';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
