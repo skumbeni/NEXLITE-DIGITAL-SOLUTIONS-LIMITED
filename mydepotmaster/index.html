@@ -1613,6 +1613,15 @@ select.be-tb-btn{max-width:150px;min-height:36px;}
 .be-grid tr.frz td{position:sticky;top:var(--bs-hh,30px);z-index:1;background:var(--bg);box-shadow:0 1px 0 var(--border);}
 .be-grid tr.frz td.row-hdr-cell{z-index:2;background:var(--table-th-bg);}
 .be-grid tr.frz td.row-hdr-cell.bs-on{background:var(--blue-soft);}
+/* v0.3.235 (Books step 12): errors, the filter bar, hidden rows, the filter box */
+.be-grid td input.formula-err{color:var(--red);}
+.be-grid td input.has-bg.formula-err{color:#b42318;}
+.be-grid tr.bs-fh{display:none;}
+.be-fbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 6px;padding:6px 10px;border:1px solid var(--blue);background:var(--blue-soft);border-radius:8px;font-size:15px;color:var(--text);}
+.be-fbar[hidden]{display:none;}
+.be-ff{display:block;margin:8px 0;font-size:15px;}
+.be-ff .fi{display:block;width:100%;margin-top:4px;box-sizing:border-box;}
+.be-ffc{display:flex;align-items:center;gap:8px;}
 .be-sws{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:10px 0 14px;}
 .be-swb{height:44px;border-radius:8px;border:1px solid var(--border);cursor:pointer;touch-action:manipulation;}
 .be-swb:focus-visible{outline:3px solid var(--green);outline-offset:2px;}
@@ -2677,6 +2686,8 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
 <!-- The shift ledger (till roadmap steps 16-17): open/close records and the X / Z / day report maths. Same file pos.html loads. Keep shifts.js in the sw.js precache list. -->
 <script src="shifts.js"></script>
 <script src="returns.js"></script>
+<!-- The spreadsheet engine (Books step 12): formulas, error values, how a number or date looks. Same file pos.html loads for the till's Documents reader. Plain synchronous script. If it is missing the app still starts; only sheets say so. Keep sheet.js in the sw.js precache list. -->
+<script src="sheet.js"></script>
 <!-- LOAD GUARD (v0.3.97). gate.js, sales.js, shifts.js and returns.js are the files this page cannot start without. If one did not load (weak signal, or a service worker that
      answered with the wrong file), the page used to stay BLANK or half-working ("Sales is not defined"). Now: one automatic reload, then a plain message that names the missing file.
      The "clear" button removes only the saved app files (service worker + caches), never the shop's data. v0.3.95 checked gate.js only. Retry flag: _gate_retry (pos.html uses _pos_retry). -->
@@ -6340,7 +6351,7 @@ async function siteCreate(rawName, password, onStep) {
     fresh.installId = newId;
     fresh.trialStart = now;
     fresh._v = 1;
-    fresh = withLoginRoles(fresh);   // v0.3.232: a new shop starts with the job roles MANAGER and CASHIER, like a depot made at sign-up (installId is set above, which withLoginRoles needs)
+    fresh = withLoginRoles(fresh);   // v0.3.232: a new shop starts with the job roles MANAGER, CASHIER and STAFF (STAFF from v0.3.234), like a depot made at sign-up (installId is set above, which withLoginRoles needs)
     fresh.parentSite = { installId: DATA.installId, username: String(me.username).toLowerCase(), name: String(di.name || ''), siteName: chk.name, sites: siteList().concat([siteRow]) };
     const payload = JSON.parse(JSON.stringify(fresh));
     delete payload.gdrive;
@@ -6488,7 +6499,7 @@ function siteSwapLocalDepot(targetId, fetched, opts) {
   }
   _persistInstallId(id);
   DATA = _stampItemIds(DATA);
-  DATA = withLoginRoles(DATA);   // v0.3.232: a shop made before this version is offered MANAGER and CASHIER once, when it is opened (nothing already there is changed)
+  DATA = withLoginRoles(DATA);   // v0.3.232: a shop made before this version is offered MANAGER and CASHIER once, when it is opened; v0.3.234: and STAFF once (nothing already there is changed)
   sv(DATA);
   try { if (opts && opts.baseline && opts.baseline.v === 2 && opts.baseline.key === id) _fbBaselineSet(opts.baseline); } catch (e) {}
   // 2. what _doLogoutNow clears, so the next depot starts fresh
@@ -8149,7 +8160,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.233';
+const SW_VERSION  = 'v0.3.235';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -8570,6 +8581,7 @@ const DEFAULT={
   stockGapActions:[],   // stock-check gap write-offs / holds {id,gapKey,kind:'writeoff'|'hold',task,dir,stockRef,month,qty,reason,note,date,undoneAt}
   staffRoles:[],
   loginRolesDone:false, // v0.3.176: the ready-made job roles MANAGER and CASHIER have been offered once (withLoginRoles); deleting one never brings it back
+  loginRolesStaffDone:false, // v0.3.234: the ready-made job role STAFF has been offered once (withLoginRoles); deleting it never brings it back
   deductionReasons:['Damaged bags','Late arrival','Misconduct','Short count'],
   depotInfo:{name:'',district:'',province:'',country:'',setupDone:false},
   currency:'',    // depot-wide currency ISO code — admin must define (e.g. ZMW, USD, KES)
@@ -10796,7 +10808,7 @@ async function doLogin(){
               DATA._lastFbSync = Date.now();
               if (DATA.installId) _persistInstallId(DATA.installId);
               DATA = _stampItemIds(DATA);
-              DATA = withLoginRoles(DATA);   // v0.3.232: same as the in-place switch: MANAGER and CASHIER are offered once to a shop that does not have them yet
+              DATA = withLoginRoles(DATA);   // v0.3.232: same as the in-place switch: MANAGER and CASHIER (v0.3.234: and STAFF) are offered once to a shop that does not have them yet
               sv(DATA);
             }
           } else {
@@ -18173,23 +18185,29 @@ function migrateItemIds(){
     if(n!==DATA){DATA=n;try{localStorage.setItem(LK,JSON.stringify(DATA));}catch{}}
   }catch(e){console.warn('[MDM] item-id migration skipped',e);}
 }
-// ── READY-MADE JOB ROLES: MANAGER AND CASHIER (v0.3.176, login-link step 3) ────
-// Every depot, the main one and every extra shop, is offered two job roles once, so Add staff has them to tick and Create login gives the matching sign-in level (loginType 'data_entry' = Manager, 'cashier'):
-//   MANAGER (Login type Manager) and CASHIER (Login type Cashier; not offered in the Play build, where Cashier does not exist).
+// ── READY-MADE JOB ROLES: MANAGER, CASHIER AND STAFF (v0.3.176, login-link step 3; STAFF added v0.3.234) ────
+// Every depot, the main one and every extra shop, is offered three job roles once, so Add staff has them to tick and Create login gives the matching sign-in level (loginType 'data_entry' = Manager, 'cashier', 'staff'):
+//   MANAGER (Login type Manager), CASHIER (Login type Cashier; not offered in the Play build, where Cashier does not exist) and STAFF (Login type Staff).
 // They are ordinary job roles in every other way (no tasks, no rate; rename, edit or delete them in Roles & rates). Rules:
 //   - a depot with no real ID yet (before sign-up) is left alone; the sign-up adds them to the new depot, and so does siteCreate for an extra shop (v0.3.232);
 //   - an extra shop made before v0.3.232 gets them the first time it is opened (siteSwapLocalDepot, the sign-in switch) or loaded at start (migrateLoginRoles), like any other depot;
 //   - a role that already has that name (any capitals) is kept exactly as it is, Login type included: nothing the Admin set up is changed;
-//   - done once: loginRolesDone is saved with the data, so a role the Admin deletes does not come back;
-//   - the ids are fixed (role_default_manager / role_default_cashier), so two phones that add them separately end up with one of each after a sync.
+//   - done once: loginRolesDone (MANAGER and CASHIER) and loginRolesStaffDone (STAFF) are saved with the data, so a role the Admin deletes does not come back;
+//   - STAFF came a version after the other two (v0.3.234), so it has its own flag. A depot that has never been offered anything gets all three at once. A depot that already had the first two gets STAFF later only when it is an extra shop (it carries
+//     parentSite): the main depots that were set up before v0.3.234 keep what they have, and an Admin can add a STAFF role there by hand in Roles & rates;
+//   - the ids are fixed (role_default_manager / role_default_cashier / role_default_staff), so two phones that add them separately end up with one of each after a sync.
 // withLoginRoles(d) returns d itself when there is nothing to do. Declared inside a function body only: it runs at load, before the rest of this script has executed.
 function withLoginRoles(d){
-  if(!d||typeof d!=='object'||!d.installId||String(d.installId).indexOf('?')>=0||d.loginRolesDone)return d;   // no real depot id yet (empty, or the "MDM-????" placeholder), or already offered
-  const want=[{id:'role_default_manager',name:'MANAGER',loginType:'data_entry'}];
-  if(!window.PLAY_MODE)want.push({id:'role_default_cashier',name:'CASHIER',loginType:'cashier'});
+  if(!d||typeof d!=='object'||!d.installId||String(d.installId).indexOf('?')>=0)return d;   // no real depot id yet (empty, or the "MDM-????" placeholder)
+  const first=!d.loginRolesDone;                                   // MANAGER and CASHIER not offered yet
+  const staffDue=!d.loginRolesStaffDone&&(first||!!d.parentSite);   // STAFF not offered yet: along with the first two, or later to an extra shop that already had those
+  if(!first&&!staffDue)return d;
+  const want=[];
+  if(first){want.push({id:'role_default_manager',name:'MANAGER',loginType:'data_entry'});if(!window.PLAY_MODE)want.push({id:'role_default_cashier',name:'CASHIER',loginType:'cashier'});}
+  if(staffDue)want.push({id:'role_default_staff',name:'STAFF',loginType:'staff'});
   const have=Array.isArray(d.staffRoles)?d.staffRoles:[];
   const add=want.filter(w=>!have.some(r=>r&&(r.id===w.id||String(r.name||'').trim().toUpperCase()===w.name))).map(w=>({id:w.id,name:w.name,tasks:[],loginType:w.loginType}));
-  return{...d,staffRoles:have.concat(add),loginRolesDone:true};
+  return{...d,staffRoles:have.concat(add),loginRolesDone:true,loginRolesStaffDone:true};
 }
 function migrateLoginRoles(){
   try{
@@ -18197,7 +18215,7 @@ function migrateLoginRoles(){
     if(n!==DATA){DATA=n;try{localStorage.setItem(LK,JSON.stringify(DATA));}catch{}}
   }catch(e){console.warn('[MDM] job-role defaults skipped',e);}
 }
-// True when at least one job role has a task: the forms that log work need that, not just a role (the two ready-made roles have no tasks).
+// True when at least one job role has a task: the forms that log work need that, not just a role (the ready-made roles have no tasks).
 function hasTaskRoles(){return(DATA.staffRoles||[]).some(r=>r&&Array.isArray(r.tasks)&&r.tasks.length>0);}
 
 // Small read-only summary line shown under an item's name.
@@ -32476,6 +32494,8 @@ function _openEditorScreen(name, type, htmlContent='') {
   const badge   = document.getElementById('be-type-badge');
   const toolbar = document.getElementById('be-toolbar');
   const docArea = document.getElementById('be-doc-area');
+  if(type==='xlsx' && _bsNoSheet()) return;   // v0.3.235: sheet.js did not load: say so, do not half-open
+  if(typeof _bsDropFocus === 'function') _bsDropFocus();   // v0.3.235: a cell of the document just left must not write into this one when its blur runs
 
   if(titleEl) titleEl.value = name;
   if(badge)   badge.textContent = type==='xlsx'?'📊 SPREADSHEET':'📄 WORD DOC';
@@ -32532,14 +32552,15 @@ function _openEditorScreen(name, type, htmlContent='') {
         }
       };
     }
-    // Spreadsheet toolbar (v0.3.224, Books step 11: the formatting buttons come from _bsToolbar())
+    // Spreadsheet toolbar (v0.3.224, Books step 11; v0.3.235: Undo and Redo, the Edit and Data menus)
     toolbar.className = 'be-toolbar be-tb-word';   // one row that scrolls sideways on a phone, wraps from 900 px
     toolbar.setAttribute('role', 'toolbar'); toolbar.setAttribute('aria-label', 'Spreadsheet tools');
     toolbar.onmousedown = e=>{ if(e.target.closest && e.target.closest('button')) e.preventDefault(); };   // a button must not take the cursor out of the cell
     toolbar.innerHTML = _bsToolbar();
-    _bsSel = null; _bsAnchor = null; _bsExtend = false; _beActiveCell = null;   // nothing is chosen in a sheet just opened
+    _bsSel = null; _bsAnchor = null; _bsExtend = false; _beActiveCell = null; _bsFilt = null; _bsHistReset();   // nothing is chosen, no filter, an empty undo history
     docArea.classList.add('be-sheet-mode');
-    docArea.innerHTML = `<div class="be-grid-wrap">${_renderGrid()}</div>`;
+    docArea.innerHTML = `<div class="be-fbar" id="be-fbar" role="status" hidden></div><div class="be-grid-wrap">${_renderGrid()}</div>`;
+    _bsWire();
     const printBtn = document.getElementById('book-print-btn');
     if(printBtn) printBtn.style.display = 'block';
     const pageBadge = document.getElementById('be-page-badge');
@@ -32553,6 +32574,7 @@ function _openEditorScreen(name, type, htmlContent='') {
   _beDirty = false; _beDraftWarned = false;
   _beBaseline = _beSnapshot();
   _beApplyLock();   // v0.3.191: a document past its edit window opens for reading only
+  if(type==='xlsx') _bsHistSync();   // v0.3.235: Undo and Redo start greyed out
   beFindClose(true); _beSavedRange = null; _bePendingPt = 0;   // v0.3.216: no search, no remembered cursor, no pending size from the last document
   if(type==='docx'){ _beHistInit(); const fb = document.getElementById('be-t-find'); if(fb) fb.disabled = false; }   // v0.3.216: undo and redo start empty; find also works on a locked document
   _beSetState();
@@ -32587,20 +32609,23 @@ function printBookPDF() {
   const book = (DATA.books||[]).find(b=>b.id===_beBookId);
   if(!book){alert('Save the document first.');return;}
   // v0.3.224 (Books step 11): the sheet prints as it looks: bold, alignment, fill, lines, number formats and column widths. Row 1 repeats on every page when it is frozen.
-  const F = _beFmt, numCols = _beGrid[0]?.length || BE_COLS;
+  // v0.3.235: with a filter on, only the rows shown are printed and the page says so; an error prints as its code.
+  const F = _beFmt, numCols = _beGrid[0]?.length || BE_COLS, E = _bsEv();
   const colHdrs = Array.from({length:numCols},(_,i)=>_colLabel(i));
   const fx = Object.keys(F.cw).length > 0;
   const cg = fx ? '<colgroup>'+colHdrs.map((_,c)=>'<col style="width:'+_bsWidthOf(F,c)+'px">').join('')+'</colgroup>' : '';
   const cellsOf = ri=>Array.from({length:numCols},(_,ci)=>{
     const s = _bsCell(F, ri, ci), st = _bsTdStyle(s,'#222')+_bsInStyle(s);
-    return `<td${st?` style="${st}"`:''}>${esc(String(_bsCellText(ri,ci)))}</td>`;
+    return `<td${st?` style="${st}"`:''}>${esc(String(_bsCellText(ri,ci,E)))}</td>`;
   }).join('');
   const boxed = ri=>{ for(let c=0;c<numCols;c++){ const s = _bsCell(F,ri,c); if(s && (s.bg || s.bd)) return true; } return false; };   // a row with only a fill or lines still prints
-  const keep = ri=>_beGrid[ri].some(c=>c!=='') || boxed(ri);
+  const fl = _bsFilt ? _bsFiltRows(E) : null;
+  const keep = ri=>(_beGrid[ri].some(c=>c!=='') || boxed(ri)) && !(fl && fl.hidden.has(ri));
   const frz = !!F.fz && keep(0);
   const thead = `<tr>${colHdrs.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>`+(frz ? `<tr>${cellsOf(0)}</tr>` : '');
   const rows = _beGrid.map((_,ri)=>ri).filter(ri=>keep(ri) && !(frz && ri===0)).map(ri=>`<tr>${cellsOf(ri)}</tr>`).join('');
-  const html = _bkLH(book.name)+`<div style="-webkit-print-color-adjust:exact;print-color-adjust:exact"><table>${cg}<thead>${thead}</thead><tbody>${rows}</tbody></table></div>`;   // v0.3.195: the header carries the title
+  const note = fl ? `<p style="font-size:11px;color:#444;margin:4px 0 8px">Filtered: ${esc(_bsFiltDesc())}. Showing ${fl.shown} of ${fl.total} rows.</p>` : '';
+  const html = _bkLH(book.name)+note+`<div style="-webkit-print-color-adjust:exact;print-color-adjust:exact"><table>${cg}<thead>${thead}</thead><tbody>${rows}</tbody></table></div>`;   // v0.3.195: the header carries the title
   _pdfPrint(html, _beSafeTitle(book.name), undefined, false, _bkPgState('xlsx'));   // v0.3.189: _pdfPrint writes the title into HTML and into a script block as it is
 }
 
@@ -33209,6 +33234,7 @@ function beInsertSheetTable() {
   const rows = parseInt(prompt('Number of data rows:', '5'));
   if(!rows||rows<1||isNaN(rows)){alert('Enter a valid number of rows (1 or more).');return;}
 
+  _bsMark();   // v0.3.235: undo
   // Ensure grid is big enough
   while(_beGrid.length < startRow + rows + 2) _beGrid.push(Array(_beGrid[0]?.length||BE_COLS).fill(''));
   _beGrid.forEach(r=>{while(r.length<Math.max(BE_COLS,cols))r.push('');});
@@ -33235,144 +33261,20 @@ function beInsertSheetTable() {
 }
 
 // ── FORMULA ENGINE ────────────────────────────────────────
-// Supported: SUM, AVERAGE/AVG, MIN, MAX, COUNT, IF, ROUND, ABS
-// Cell refs: A1, B3 | Ranges: A1:C5 | Arithmetic: +−×÷^
-// Usage: =SUM(A1:A10), =A1+B1*2, =IF(A1>0,"Yes","No")
-
-// Convert column label (A→0, Z→25, AA→26, AB→27, ...) to 0-based index
-function _colIndex(label) {
-  const s = label.toUpperCase();
-  let n = 0;
-  for (let i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
-  return n - 1;
+// v0.3.235 (Books step 12): the engine is sheet.js, the same file the till's Documents reader loads, so both show the same figures. It reads a formula with a real parser (no eval), keeps real error
+// values (#DIV/0!, #REF!, #NAME?, #VALUE!, #N/A, #CIRC!, #ERROR!, #NUM!) instead of blanks, and knows SUM, AVERAGE/AVG, MIN, MAX, COUNT, COUNTA, ROUND, ABS, IF, IFERROR, SUMIF, COUNTIF, VLOOKUP, TODAY.
+// Cells: A1 and $A$1; ranges A1:C5; + - * / ^ % & = <> < > <= >=. Usage: =SUM(B2:B9), =IF(B2>0,"Yes","No"), =SUMIF(A2:A9,"Maize",C2:C9), =VLOOKUP(A2,F2:G9,2,FALSE), =TODAY()-D2
+function _colIndex(label){ return Sheet.colIndex(label); }
+function _bsEv(){   // a new evaluator for one pass over the sheet: it keeps what it has worked out, so make a new one after any change
+  if(typeof Sheet === 'undefined') return {value:(r,c)=>(_beGrid[r]||[])[c]||'', raw:(r,c)=>(_beGrid[r]||[])[c]||''};
+  return Sheet.make((r,c)=>(_beGrid[r]||[])[c]);
 }
-
-function _resolveRange(ref, selfR, selfC) {
-  // Range: A1:C5
-  const m = ref.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i);
-  if (!m) return null;
-  const c1=_colIndex(m[1]), r1=parseInt(m[2])-1, c2=_colIndex(m[3]), r2=parseInt(m[4])-1;
-  const vals=[];
-  for(let r=Math.min(r1,r2);r<=Math.max(r1,r2);r++){
-    for(let c=Math.min(c1,c2);c<=Math.max(c1,c2);c++){
-      if(r===selfR&&c===selfC){vals.push(0);continue;} // prevent circular
-      const raw=(_beGrid[r]||[])[c]||'';
-      vals.push(_evalCellRaw(r,c,raw,new Set([selfR+','+selfC])));
-    }
-  }
-  return vals;
+function _evalCell(ri, ci, E){   // what a cell is worth: its text as typed, or a formula's result (a number, text, TRUE or FALSE, or an error such as #DIV/0!)
+  const raw = (_beGrid[ri]||[])[ci] || '';
+  if(!raw || String(raw).charAt(0) !== '=') return raw;
+  return (E || _bsEv()).value(ri, ci);
 }
-
-function _resolveCell(ref, selfR, selfC) {
-  const m = ref.match(/^([A-Z]+)(\d+)$/i);
-  if(!m) return null;
-  const c=_colIndex(m[1]), r=parseInt(m[2])-1;
-  if(r===selfR&&c===selfC) return 0;
-  const raw=(_beGrid[r]||[])[c]||'';
-  return _evalCellRaw(r,c,raw,new Set([selfR+','+selfC]));
-}
-
-function _evalCellRaw(r, c, raw, visited) {
-  if(!raw||!String(raw).startsWith('=')) return isNaN(Number(raw))||raw===''?raw:Number(raw);
-  const key=r+','+c;
-  if(visited&&visited.has(key)) return '#CIRC';
-  const newVisited=new Set(visited||[]);
-  newVisited.add(key);
-  try { return _computeFormula(String(raw).slice(1).trim(), r, c, newVisited); }
-  catch(e){ return '#ERR'; }
-}
-
-function _computeFormula(expr, ri, ci, visited) {
-  const up = expr.toUpperCase().trim();
-
-  // Replace functions
-  let processed = expr;
-  processed = processed.replace(/\b(SUM|AVERAGE|AVG|MIN|MAX|COUNT|COUNTA)\s*\(([^)]*)\)/gi, (_, fn, args) => {
-    const fnUp = fn.toUpperCase();
-    const allVals = [];
-    args.split(',').forEach(arg => {
-      arg = arg.trim();
-      const rangeVals = _resolveRange(arg, ri, ci);
-      if(rangeVals) { allVals.push(...rangeVals); return; }
-      const cellVal = _resolveCell(arg, ri, ci);
-      if(cellVal !== null) { allVals.push(cellVal); return; }
-      if(!isNaN(Number(arg))) allVals.push(Number(arg));
-    });
-    const nums = allVals.map(Number).filter(v=>!isNaN(v));
-    switch(fnUp){
-      case 'SUM':     return nums.length ? nums.reduce((a,b)=>a+b,0) : 0;
-      case 'AVERAGE': case 'AVG': return nums.length ? nums.reduce((a,b)=>a+b,0)/nums.length : 0;
-      case 'MIN':     return nums.length ? Math.min(...nums) : 0;
-      case 'MAX':     return nums.length ? Math.max(...nums) : 0;
-      case 'COUNT':   return nums.length;
-      case 'COUNTA':  return allVals.filter(v=>v!==''&&v!==null&&v!==undefined).length;
-      default: return 0;
-    }
-  });
-
-  // ROUND(val, digits)
-  processed = processed.replace(/\bROUND\s*\(([^,)]+),\s*([^)]+)\)/gi, (_, val, dig) => {
-    const v=Number(_computeFormula(val.trim(),ri,ci,visited));
-    const d=parseInt(dig.trim())||0;
-    return isNaN(v)?'#ERR':Number(v.toFixed(d));
-  });
-
-  // ABS(val)
-  processed = processed.replace(/\bABS\s*\(([^)]+)\)/gi, (_, val) => {
-    const v=Number(_computeFormula(val.trim(),ri,ci,visited));
-    return isNaN(v)?'#ERR':Math.abs(v);
-  });
-
-  // IF(cond, true_val, false_val)
-  processed = processed.replace(/\bIF\s*\(([^,)]+),\s*([^,)]+),\s*([^)]+)\)/gi, (_, cond, tv, fv) => {
-    let condResult;
-    try{ condResult = _computeFormula(cond.trim(),ri,ci,visited); }
-    catch(e){ condResult=false; }
-    if(condResult===true||condResult===1||condResult==='TRUE') return _computeFormula(tv.trim(),ri,ci,visited);
-    return _computeFormula(fv.trim(),ri,ci,visited);
-  });
-
-  // Replace standalone cell refs A1, B2 etc
-  processed = processed.replace(/\b([A-Z]+)(\d+)\b/gi, (match, col, row) => {
-    const c=_colIndex(col), r=parseInt(row)-1;
-    if(c<0||r<0) return match;
-    if(r===ri&&c===ci) return 0;
-    const raw=(_beGrid[r]||[])[c]||'';
-    const val=_evalCellRaw(r,c,raw,visited);
-    if(typeof val==='string'&&!/^-?\d/.test(val)) return JSON.stringify(val);
-    return val===''?0:val;
-  });
-
-  // Boolean operators (handle before math)
-  processed = processed.replace(/\b(TRUE|FALSE)\b/gi, m=>m.toUpperCase()==='TRUE'?1:0);
-
-  // Safe numeric eval
-  // Only allow safe chars: digits, operators, dots, whitespace, parens, quotes
-  if(/^[0-9+\-*/^().,\s"'<>=!%]+$/.test(processed)){
-    // Convert ^ to **
-    processed = processed.replace(/\^/g, '**');
-    // eslint-disable-next-line no-new-func
-    const result = Function('"use strict";return ('+processed+')')();
-    return result;
-  }
-  return processed; // return as string if not pure math
-}
-
-function _evalCell(ri, ci) {
-  const raw = (_beGrid[ri]||[])[ci]||'';
-  if(!raw||!String(raw).startsWith('=')) return raw;
-  try{ return _evalCellRaw(ri,ci,raw,new Set()); }
-  catch(e){ return '#ERR'; }
-}
-
-function _fmtCellDisplay(val) {
-  if(val===null||val===undefined||val==='') return '';
-  if(typeof val==='number'){
-    // Show up to 8 significant digits
-    return parseFloat(val.toPrecision(8)).toString();
-  }
-  return String(val);
-}
+function _fmtCellDisplay(val){ return (typeof Sheet === 'undefined') ? (val == null ? '' : String(val)) : Sheet.display(val); }
 
 // Active cell tracking for formula bar
 let _beActiveCell = null;
@@ -33389,21 +33291,24 @@ function _beGridFocus(inp, r, c) {
   const fbar = document.getElementById('be-formula-input');
   if(cellRef) cellRef.textContent = _colLabel(c) + (r+1);
   if(fbar) fbar.value = raw;
+  _bsFbEd = '';   // v0.3.235: the formula bar starts a new undo step for this cell
   _bsSetSel({r1:r, c1:c, r2:r, c2:c}, {r:r, c:c});   // v0.3.224: this one cell is what the formatting buttons work on
 }
 
 function _beGridBlur(inp, r, c) {
-  let val = inp.value;
+  let val = inp.value, typed = false;
   // v0.3.224: what was TYPED into a cell that has a number format is tidied (K1,200 / 1,200 -> 1200; 25% -> 0.25; 1/12/2026 -> 2026-12-01).
   // Only when the person typed: tabbing through a cell must never change what it holds.
   if(inp.dataset.ed === '1'){
-    delete inp.dataset.ed;
+    typed = true; delete inp.dataset.ed;
     const nf = (_bsCell(_beFmt, r, c) || {}).nf;
     if(nf){ const n = _bsEntry(val, nf); if(n !== null && n !== val){ val = n; _beMarkDirty(); } }
   }
+  // v0.3.235: a cell typed as =TODAY() (or =TODAY()+30) takes the Date format, as in Excel, unless it already has one
+  if(typed && /^=\s*TODAY\s*\(\s*\)\s*([+-]\s*\d+)?\s*$/i.test(val) && !(_bsCell(_beFmt, r, c) || {}).nf) _bsSetCell(_beFmt, r, c, s=>{ s.nf = 'date'; });
   _beGrid[r][c] = val;
   inp.classList.remove('formula-editing');
-  _bsPaintValue(inp, r, c, true);   // the result of a formula, or the number / date in its format, or the text as typed
+  _bsPaintCell(inp, r, c, true);   // the result of a formula, or the number / date in its format, or the text as typed
   // Fix 3: debounce formula refresh — rapid Tab/Enter navigation queues many
   // blur events; batching them into one 150 ms pass prevents layout thrashing.
   _scheduleFormulaRefresh();
@@ -33416,18 +33321,20 @@ function _scheduleFormulaRefresh() {
 }
 
 function _refreshFormulaCells(changedR, changedC) {
+  const E = _bsEv();   // v0.3.235: one evaluator for the whole pass
   document.querySelectorAll('#be-doc-area [data-r]').forEach(inp=>{
     const r=Number(inp.dataset.r), c=Number(inp.dataset.c);
     if(inp===document.activeElement) return;
     const raw=_beGrid[r]?.[c]||'';
     // v0.3.224: formulas, cells in a number format and cells already showing one are repainted; plain text cells are left alone
-    if(String(raw).startsWith('=') || (_bsCell(_beFmt,r,c)||{}).nf || inp.classList.contains('formula-cell') || inp.classList.contains('fmt-shown')) _bsPaintValue(inp, r, c, false);
+    if(String(raw).startsWith('=') || (_bsCell(_beFmt,r,c)||{}).nf || inp.classList.contains('formula-cell') || inp.classList.contains('fmt-shown')) _bsPaintValue(inp, r, c, false, E);
   });
 }
 
 function _beFormulaBarInput(val) {
   if(!_beActiveCell) return;
   const {r,c}=_beActiveCell;
+  if(_bsFbEd !== r+','+c){ _bsMark(); _bsFbEd = r+','+c; }   // v0.3.235: one undo step for what is typed in the formula bar for this cell
   _beGrid[r][c]=val;
   _beMarkDirty();
   const inp=document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
@@ -33437,13 +33344,13 @@ function _beFormulaBarInput(val) {
 // ── SPREADSHEET GRID ──────────────────────────────────────
 // v0.3.224 (Books step 11): the grid is drawn from _beGrid (what the cells hold) and _beFmt (how they look: see CELL FORMATTING below).
 function _renderGrid() {
-  const numCols = _beGrid[0]?.length||BE_COLS;
+  const numCols = _beGrid[0]?.length||BE_COLS, E = _bsEv();   // v0.3.235: one evaluator for the whole sheet
   const cg = _bsColgroup(numCols);
   const head = `<thead><tr>
     <th class="col-hdr" role="button" tabindex="0" aria-label="Select all cells" onclick="_bsSelAll()" onkeydown="_bsHdrKey(event,'a',0)" style="background:var(--surface);border:1px solid var(--border);min-width:28px;position:sticky;top:0;left:0;z-index:3"></th>
     ${Array.from({length:numCols},(_,i)=>_bsThHtml(i)).join('')}
   </tr></thead>`;
-  const body = _beGrid.map((row,ri)=>_bsRowHtml(ri,row)).join('');
+  const body = _beGrid.map((row,ri)=>_bsRowHtml(ri,row,E)).join('');
   return `<table class="be-grid${cg?' fx':''}"${cg?` style="width:${cg.sum}px"`:''}>${cg?cg.html:''}${head}<tbody>${body}</tbody></table>`;
 }
 function _bsThHtml(c){
@@ -33451,21 +33358,19 @@ function _bsThHtml(c){
   return '<th class="col-hdr" role="button" tabindex="0" aria-label="Select column '+L+'" onclick="_bsSelCol('+c+')" onkeydown="_bsHdrKey(event,\'c\','+c+')">'+L
     +'<span class="be-rz" aria-hidden="true" onpointerdown="_bsRzDown(event,'+c+')" onclick="event.stopPropagation()"></span></th>';
 }
-function _bsRowHtml(ri,row){
+function _bsRowHtml(ri,row,E){
   return '<tr'+((ri===0 && _beFmt.fz) ? ' class="frz"' : '')+'><td class="row-hdr-cell" role="button" tabindex="0" aria-label="Select row '+(ri+1)+'" onclick="_bsSelRow('+ri+')" onkeydown="_bsHdrKey(event,\'r\','+ri+')">'+(ri+1)+'</td>'
-    + row.map((_,ci)=>_bsCellHtml(ri,ci)).join('') + '</tr>';
+    + row.map((_,ci)=>_bsCellHtml(ri,ci,E)).join('') + '</tr>';
 }
-function _bsCellHtml(ri,ci){
-  const raw = (_beGrid[ri]||[])[ci] || '';
-  const s = _bsCell(_beFmt, ri, ci), isFormula = !!raw && String(raw).startsWith('=');
-  const shown = _bsCellText(ri, ci);   // a formula shows its result; a number or date shows in its format; anything else is the text as typed
-  const cls = [isFormula?'formula-cell':'', (!isFormula && shown!==String(raw))?'fmt-shown':'', (s&&s.bg)?'has-bg':''].filter(Boolean).join(' ');
+function _bsCellHtml(ri,ci,E){
+  const s = _bsCell(_beFmt, ri, ci), info = _bsInfo(ri, ci, E);   // a formula shows its result; a number or date shows in its format; anything else is the text as typed
+  const cls = [info.isF?'formula-cell':'', info.err?'formula-err':'', (!info.isF && info.shown!==info.raw)?'fmt-shown':'', (s&&s.bg)?'has-bg':''].filter(Boolean).join(' ');
   const ts = _bsTdStyle(s,'var(--text)'), is = _bsInStyle(s);
-  return `<td${ts?` style="${ts}"`:''}><input type="text" value="${esc(String(shown))}" data-r="${ri}" data-c="${ci}"
+  return `<td${ts?` style="${ts}"`:''}><input type="text" value="${esc(info.shown)}" data-r="${ri}" data-c="${ci}"${info.err?` title="${esc(info.err+' — '+Sheet.errHint(info.err))}"`:''}
         class="${cls}"${is?` style="${is}"`:''}
         onfocus="_beGridFocus(this,${ri},${ci})"
         onblur="_beGridBlur(this,${ri},${ci})"
-        oninput="_beGridCell(${ri},${ci},this.value);this.dataset.ed='1'"
+        oninput="_bsTyped(this,${ri},${ci})"
         onmousedown="_bsCellDown(event,${ri},${ci})"
         onkeydown="_beGridKey(event,${ri},${ci})"/></td>`;
 }
@@ -33489,6 +33394,7 @@ function _beGridKey(e,r,c){
   }
 }
 function beAddRow(){
+  _bsMark();   // v0.3.235
   const ri = _beGrid.length;
   const cols = _beGrid[0]?.length || BE_COLS;
   _beGrid.push(Array(cols).fill(''));
@@ -33506,6 +33412,7 @@ function beAddRow(){
   tbody.insertAdjacentHTML('beforeend', _bsRowHtml(ri, _beGrid[ri]));
 }
 function beAddCol(){
+  _bsMark();   // v0.3.235
   const newLen = (_beGrid[0]?.length||BE_COLS) + 1;
   _beGrid = _beGrid.map(r=>[...r,'']);
   _beMarkDirty();
@@ -33538,7 +33445,6 @@ const BS_NF_KEYS = ['num','kw','pct','date'];
 const BS_WIDTHS = [['Narrow',70], ['Normal',120], ['Wide',180], ['Extra wide',260]];   // 120 px holds K1,234,567.89 and 01 Dec 2026 at the grid's text size
 const BS_W_MIN = 40, BS_W_MAX = 600, BS_W_DEF = 120, BS_MAX_CELLS = 20000, BS_ROWHDR_W = 44;
 const _BS_HEX = /^#[0-9a-f]{6}$/i;
-const _BS_MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 let _bsSel = null;          // {r1,c1,r2,c2}, inclusive, r1<=r2 and c1<=c2; null = nothing chosen yet
 let _bsAnchor = null;       // {r,c}: where a Shift+click or Select range starts from
 let _bsExtend = false;      // Select range is on: the next tap on a cell sets the far corner
@@ -33629,64 +33535,19 @@ function _bsFillWidths(f, measured){   // before the first width is set, every c
 function _bsWidthOf(f, c){ return f.cw[c] || BS_W_DEF; }
 
 // ── how a cell reads: numbers, Kwacha, percent, dates ──
-function _bsNum(v){   // a number, or text that is only a number -> the number; anything else null
-  if(typeof v === 'number') return isFinite(v) ? v : null;
-  if(typeof v === 'string'){ const t = v.trim(); if(/^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)){ const n = Number(t); return isFinite(n) ? n : null; } }
-  return null;
+// v0.3.235: the rules live in sheet.js (shared with the till's reader); these are the names the editor has always used.
+function _bsNum(v){ return Sheet.numLike(v); }
+function _bsFmtNum(n, dp){ return Sheet.fmtNum(n, dp); }
+function _bsIsoShow(s){ return Sheet.isoShow(s); }
+function _bsParseDate(s){ return Sheet.parseDate(s); }
+function _bsShow(v, nf){ return Sheet.show(v, nf); }
+function _bsEntry(text, nf){ return Sheet.entry(text, nf); }
+function _bsInfo(r, c, E){   // what one cell holds, whether it is a formula, the text it shows, and the error if it shows one
+  const raw = String((_beGrid[r]||[])[c] || ''), s = _bsCell(_beFmt, r, c), isF = raw.charAt(0) === '=';
+  const v = _evalCell(r, c, E);
+  return {raw:raw, isF:isF, err:(isF && Sheet.isErr(v)) ? v : '', shown:_bsShow(v, s && s.nf)};
 }
-function _bsFmtNum(n, dp){
-  const s = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits:dp, maximumFractionDigits:dp});
-  return ((n < 0 && /[1-9]/.test(s)) ? '-' : '') + s;   // no minus sign in front of 0.00
-}
-function _bsIsoOk(y, m, d){
-  if(!(y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return false;
-  const t = new Date(Date.UTC(y, m-1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === m-1 && t.getUTCDate() === d;
-}
-function _bsIso(y, m, d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
-function _bsIsoShow(s){   // 'yyyy-mm-dd' -> '01 Dec 2026'; anything else ''
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s||'').trim()); if(!m) return '';
-  const y = +m[1], mo = +m[2], d = +m[3];
-  return _bsIsoOk(y,mo,d) ? String(d).padStart(2,'0')+' '+_BS_MON[mo-1]+' '+y : '';
-}
-function _bsParseDate(s){   // what a person types -> 'yyyy-mm-dd', or null. Day first, as in Zambia: 1/12/2026 is the 1st of December.
-  s = String(s==null ? '' : s).trim(); let m;
-  if((m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s))){ const y=+m[1], mo=+m[2], d=+m[3]; return _bsIsoOk(y,mo,d) ? _bsIso(y,mo,d) : null; }
-  if((m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2}|\d{4})$/.exec(s))){ const d=+m[1], mo=+m[2], y = m[3].length===2 ? 2000+(+m[3]) : +m[3]; return _bsIsoOk(y,mo,d) ? _bsIso(y,mo,d) : null; }
-  if((m = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/.exec(s))){
-    const mo = _BS_MON.findIndex(x=>x.toLowerCase() === m[2].slice(0,3).toLowerCase()) + 1, d = +m[1], y = +m[3];
-    return (mo && _bsIsoOk(y,mo,d)) ? _bsIso(y,mo,d) : null;
-  }
-  return null;
-}
-function _bsShow(v, nf){   // the text a cell shows: v is what the cell holds (or a formula's result)
-  if(nf === 'date'){ const d = _bsIsoShow(v); return d || _fmtCellDisplay(v); }
-  if(nf === 'num' || nf === 'kw' || nf === 'pct'){
-    const n = _bsNum(v); if(n === null) return _fmtCellDisplay(v);
-    if(nf === 'num') return _bsFmtNum(n, 2);
-    if(nf === 'pct') return _bsFmtNum(n*100, 2) + '%';
-    const t = _bsFmtNum(Math.abs(n), 2);
-    return ((n < 0 && /[1-9]/.test(t)) ? '-' : '') + 'K' + t;
-  }
-  return _fmtCellDisplay(v);
-}
-function _bsEntry(text, nf){   // what was typed into a cell with a number format -> the tidier value to keep, or null (keep it as typed)
-  const s = String(text==null ? '' : text).trim();
-  if(!s || s.charAt(0) === '=') return null;
-  if(nf === 'date') return _bsParseDate(s);
-  if(nf !== 'num' && nf !== 'kw' && nf !== 'pct') return null;
-  let x = s, tidied = false, pct = false;
-  if(nf === 'kw'){ const y = x.replace(/^(-?)\s*(?:ZMW|ZK|K)\s*/i, '$1'); if(y !== x){ x = y; tidied = true; } }
-  if(/%$/.test(x)){ pct = true; x = x.slice(0,-1).trim(); tidied = true; }
-  if(/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(x)){ x = x.replace(/,/g, ''); tidied = true; }   // 1,200.50 -> 1200.50 (a comma in any other place is left alone: it may be a decimal comma)
-  if(!/^-?(\d+\.?\d*|\.\d+)$/.test(x)) return null;
-  let n = Number(x); if(!isFinite(n)) return null;
-  if(nf === 'pct' && !pct && Math.abs(n) >= 1){ n = n/100; tidied = true; }   // in a Percent cell 25 means 25%, as in Excel; 0.25 is already a fraction
-  else if(pct) n = n/100;
-  if(!tidied) return null;
-  return String(parseFloat(n.toPrecision(12)));
-}
-function _bsCellText(r, c){ const s = _bsCell(_beFmt, r, c); return _bsShow(_evalCell(r, c), s && s.nf); }
+function _bsCellText(r, c, E){ return _bsInfo(r, c, E).shown; }
 
 // ── the look: styles are built only from checked values ──
 function _bsTdStyle(s, ink){   // fill and lines (ink = the colour of a line)
@@ -33716,17 +33577,18 @@ function _bsColgroup(numCols){   // null while no width has been set (the grid s
 
 // ── painting what is on screen ──
 function _bsGridEl(){ return document.querySelector('#be-doc-area .be-grid'); }
-function _bsPaintValue(inp, r, c, force){   // the text in a cell and the words-and-colour classes that go with it; a cell being edited is left alone unless force
+function _bsPaintValue(inp, r, c, force, E){   // the text in a cell and the classes that go with it; a cell being edited is left alone unless force
   if(!force && inp === document.activeElement) return;
-  const raw = (_beGrid[r]||[])[c] || '', isF = !!raw && String(raw).startsWith('=');
-  const shown = _bsCellText(r, c);
-  inp.value = shown;
-  inp.classList.toggle('formula-cell', isF);
-  inp.classList.toggle('fmt-shown', !isF && shown !== String(raw));   // display text that differs from what is held: Save must not copy it back
+  const i = _bsInfo(r, c, E);
+  inp.value = i.shown;
+  inp.classList.toggle('formula-cell', i.isF);
+  inp.classList.toggle('formula-err', !!i.err);
+  inp.classList.toggle('fmt-shown', !i.isF && i.shown !== i.raw);   // display text that differs from what is held: Save must not copy it back
+  if(i.err) inp.title = i.err + ' — ' + Sheet.errHint(i.err); else inp.removeAttribute('title');
 }
-function _bsPaintCell(inp, r, c){   // value and look
+function _bsPaintCell(inp, r, c, force){   // value and look
   const s = _bsCell(_beFmt, r, c);
-  _bsPaintValue(inp, r, c, false);
+  _bsPaintValue(inp, r, c, !!force);
   inp.classList.toggle('has-bg', !!(s && s.bg));
   inp.style.cssText = _bsInStyle(s);
   if(inp.parentNode) inp.parentNode.style.cssText = _bsTdStyle(s, 'var(--text)');
@@ -33748,9 +33610,10 @@ function _bsMeasureHdr(){   // the height of the letters row: row 1 sticks just 
 function _bsRerender(){   // draw the grid again (scroll place and selection kept)
   const wrap = document.querySelector('#be-doc-area .be-grid-wrap'); if(!wrap) return;
   const st = wrap.scrollTop, sl = wrap.scrollLeft;
+  _bsDropFocus();   // v0.3.235: the old cell's blur must not write its text into the new grid
   wrap.innerHTML = _renderGrid();
   wrap.scrollTop = st; wrap.scrollLeft = sl;
-  _bsMeasureHdr(); _bsPaintSel(); _bsSync();
+  _bsMeasureHdr(); _bsPaintSel(); _bsSync(); _bsFiltApply();   // v0.3.235: a filter is drawn again with the grid
 }
 function _bsMeasureCols(){ const t = _bsGridEl(); return (t && t.tHead && t.tHead.rows[0]) ? Array.from(t.tHead.rows[0].cells).slice(1).map(th=>th.getBoundingClientRect().width) : []; }
 function _bsApplyWidthsDom(){   // widths changed (a drag, a preset, a new column): no redraw, so the cursor and the scroll stay put
@@ -33806,8 +33669,8 @@ function _bsCellDown(e, r, c){   // a press on a cell: an ordinary one just take
   e.preventDefault();   // the cursor stays where it was
   _bsSetSel(_bsNormSel(from, {r:r, c:c}), from);
 }
-function _bsTarget(quiet){   // the block the buttons work on, kept inside the sheet; null when nothing is chosen or the document is locked
-  if(!_beOpen() || _beType!=='xlsx' || _beLocked) return null;
+function _bsTarget(quiet, allowLocked){   // the block the buttons work on, kept inside the sheet; null when nothing is chosen or the document is locked (copying is allowed in a locked one)
+  if(!_beOpen() || _beType!=='xlsx' || (_beLocked && !allowLocked)) return null;
   const R = _beGrid.length, C = _beGrid[0]?.length || BE_COLS;
   const s = _bsSel || (_beActiveCell ? {r1:_beActiveCell.r, c1:_beActiveCell.c, r2:_beActiveCell.r, c2:_beActiveCell.c} : null);
   if(!s || s.r1 >= R || s.c1 >= C){ if(!quiet) showToast('Tap a cell first, then choose.', 4000); return null; }
@@ -33836,13 +33699,16 @@ function _bsToolbar(){
     left:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="15" y2="12"/><line x1="3" y1="18" x2="18" y2="18"/>',
     center:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="12" x2="18" y2="12"/><line x1="4.5" y1="18" x2="19.5" y2="18"/>',
     right:'<line x1="3" y1="6" x2="21" y2="6"/><line x1="9" y1="12" x2="21" y2="12"/><line x1="6" y1="18" x2="21" y2="18"/>',
-    fill:'<path d="M14.5 4.5l5 5L10 19l-5-5z"/><path d="M5 14l-1.5 5.5L9 18"/>'
+    fill:'<path d="M14.5 4.5l5 5L10 19l-5-5z"/><path d="M5 14l-1.5 5.5L9 18"/>',
+    undo:'<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+    redo:'<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'
   };
   const B = (id, label, inner, fn, x, cls)=>'<button type="button" class="be-tb-btn'+(cls ? ' '+cls : '')+'" id="be-t-'+id+'" onclick="'+fn+'" title="'+label+'" aria-label="'+label+'"'+(x||'')+'>'+inner+'</button>';
   const I = (id, label, inner, fn, x)=>B(id, label, inner, fn, x, 'be-tb-ic');
   const P = ' aria-pressed="false"', M = ' aria-haspopup="dialog" aria-expanded="false"';
   const SEP = '<div class="be-tb-sep" aria-hidden="true"></div>';
   return [
+    I('sundo','Undo',ic(IC.undo),'_bsUndo()',' disabled'), I('sredo','Redo',ic(IC.redo),'_bsRedo()',' disabled'), SEP,
     B('addrow','Add a row','+ Row','beAddRow()'), B('addcol','Add a column','+ Col','beAddCol()'), SEP,
     I('sb','Bold','<b>B</b>','_bsBold()',P),
     I('sal','Align left',ic(IC.left),"_bsDo('al','l')",P), I('sac','Align centre',ic(IC.center),"_bsDo('al','c')",P), I('sar','Align right',ic(IC.right),"_bsDo('al','r')",P),
@@ -33851,6 +33717,7 @@ function _bsToolbar(){
     B('sbd','Borders','Borders','_bsBorderMenu()',M), B('snf','Number format: General, Number, Kwacha, Percent or Date','Format','_bsFormatMenu()',M),
     B('sw','Column width','Width','_bsWidthMenu()',M), B('sfz','Freeze row 1 so it stays in view when you scroll','Freeze row 1','_bsFreeze()',P),
     B('sx','Select a block of cells: tap the first cell, press this, then tap the opposite corner','Select range','_bsExtendToggle()',P), SEP,
+    B('sedit','Edit: copy, paste, fill down, fill right','Edit','_bsEditMenu()',M), B('sdata','Data: sort, filter, totals row','Data','_bsDataMenu()',M), SEP,
     B('stbl','Insert pre-filled table area','⊞ Table','beInsertSheetTable()',' style="color:var(--blue);border-color:var(--blue)"'),
     B('scalc','Recalculate all formulas','⟳ Calc','_refreshFormulaCells()'),
     '<span style="font-size:15px;color:var(--muted);align-self:center;padding:0 4px">= for formulas</span>'
@@ -33858,7 +33725,9 @@ function _bsToolbar(){
 }
 function _bsDo(op, val){   // one choice, applied to the chosen cells; true when it was applied
   const t = _bsTarget(); if(!t) return false;
-  if(_bsApply(_beFmt, t, op, val) < 0){ showToast('That is too many cells to format at once. Choose fewer.', 5000); return false; }
+  if((t.r2-t.r1+1) * (t.c2-t.c1+1) > BS_MAX_CELLS){ showToast('That is too many cells to format at once. Choose fewer.', 5000); return false; }
+  _bsMark();   // v0.3.235: one undo step
+  _bsApply(_beFmt, t, op, val);
   _bsRepaint(t); _beMarkDirty(); _bsSync();
   return true;
 }
@@ -33903,6 +33772,7 @@ function _bsWidthMenu(){
 }
 function _bsSetWidth(w){   // w in px, or null for automatic, for every column of the chosen cells
   const t = _bsTarget(); if(!t) return;
+  _bsMark();   // v0.3.235
   if(w !== null && !Object.keys(_beFmt.cw).length) _bsFillWidths(_beFmt, _bsMeasureCols());   // the other columns keep the width they have now
   for(let c=t.c1;c<=t.c2;c++){ if(w === null) delete _beFmt.cw[c]; else _beFmt.cw[c] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, Math.round(w))); }
   _bsApplyWidthsDom(); _beMarkDirty();
@@ -33916,7 +33786,7 @@ function _bsRzDown(e, c){   // dragging the edge of a column letter (a mouse, a 
   try{ h.setPointerCapture(e.pointerId); }catch(_){}
   const mv = ev=>{
     const dx = ev.clientX - x0;
-    if(!moved){ if(Math.abs(dx) < 3) return; moved = true; if(!Object.keys(_beFmt.cw).length) _bsFillWidths(_beFmt, _bsMeasureCols()); }   // a tap on the edge changes nothing
+    if(!moved){ if(Math.abs(dx) < 3) return; moved = true; _bsMark(); if(!Object.keys(_beFmt.cw).length) _bsFillWidths(_beFmt, _bsMeasureCols()); }   // a tap on the edge changes nothing
     _beFmt.cw[c] = Math.min(BS_W_MAX, Math.max(BS_W_MIN, Math.round(w0 + dx)));
     _bsApplyWidthsDom();
   };
@@ -33925,6 +33795,7 @@ function _bsRzDown(e, c){   // dragging the edge of a column letter (a mouse, a 
 }
 function _bsFreeze(){
   if(!_beOpen() || _beType!=='xlsx' || _beLocked) return;
+  _bsMark();   // v0.3.235
   _beFmt.fz = _beFmt.fz ? 0 : 1;
   const t = _bsGridEl(); if(t && t.tBodies[0] && t.tBodies[0].rows[0]) t.tBodies[0].rows[0].classList.toggle('frz', !!_beFmt.fz);
   _bsMeasureHdr(); _beMarkDirty(); _bsSync();
@@ -33937,6 +33808,347 @@ function _bsExtendToggle(){
   _bsExtend = true; _bsSync();
   showToast('Now tap the opposite corner of the cells.', 4000);
 }
+// ── v0.3.235 (Books step 12): undo, copy and paste, fill, sort, filter, totals ────────────────────────────────────────────
+// UNDO keeps whole-sheet snapshots (what the cells hold and how they look), so it covers everything: typing (one step per cell), formatting, widths, the frozen row, adding a row or column, paste, fill, sort, totals.
+//   The last 60 steps, or 12 MB, whichever comes first. It is not saved with the document and starts empty each time a sheet is opened. Ctrl+Z and Ctrl+Y on a PC, the two buttons on a phone.
+// COPY AND PASTE use one clipboard inside the app (a cell comes with its formula and its formatting) and also put plain tab-separated text on the phone's clipboard, so cells paste into other apps; cells copied in another app
+//   paste in as values. FILL copies the top cell (or the cell above) down, or the first cell (or the cell to the left) right. A formula that is copied or filled moves its references as Excel does: =B2*C2 two rows down is
+//   =B4*C4, $B$1 stays, and a reference pushed off the sheet becomes #REF!.
+// SORT moves whole rows; a formula that moves with its row keeps pointing at its own row. FILTER only HIDES rows on the screen (it is never saved, and never changes the document); Print PDF prints what is shown.
+//   While a filter is on, paste, fill and sort are refused, so that no hidden row is changed by mistake. TOTALS adds (or refreshes) a row of =SUM under every column of numbers.
+const BS_UNDO_MAX = 60, BS_UNDO_BYTES = 12 * 1024 * 1024, BS_MAX_ROWS = 2000, BS_MAX_COLS = 52;
+let _bsUndoStack = [], _bsRedoStack = [], _bsUndoBytes = 0, _bsFbEd = '', _bsRestoring = false, _bsClip = null, _bsFilt = null, _bsWired = false;
+
+function _bsNoSheet(){   // sheet.js is a separate file: if it did not load, say so in words instead of failing in silence
+  if(typeof Sheet !== 'undefined') return false;
+  showToast('The spreadsheet part (sheet.js) did not load. Reload the app. If this stays, sheet.js is missing next to index.html.', 9000);
+  return true;
+}
+
+// ── a cell with the cursor in it, when the grid is about to be rebuilt ──
+// Taking a focused input out of the page makes the browser run its blur, and that blur writes the (old) text of the input into the (new) grid. So before anything rebuilds the grid:
+//   _bsSettle() leaves the cell the normal way (its blur runs now: typing is committed and tidied, THEN the operation starts); _bsDropFocus() is the silent version for a redraw, so a blur
+//   can never write old text over new data, not even when another document is opened while a cell still has the cursor.
+function _bsSettle(){ const a = document.activeElement; if(a && a.matches && (a.matches('#be-doc-area input[data-r]') || a.id === 'be-formula-input')) a.blur(); }
+function _bsDropFocus(){ const a = document.activeElement; if(a && a.matches && a.matches('#be-doc-area input[data-r]')){ a.onblur = null; a.blur(); } }
+
+// ── undo ──
+function _bsSnap(){ return JSON.stringify({g:_beGrid, f:_bsCanon(_beFmt)}); }
+function _bsHistSync(){
+  const u = document.getElementById('be-t-sundo'), r = document.getElementById('be-t-sredo');
+  if(u) u.disabled = !!_beLocked || !_bsUndoStack.length;
+  if(r) r.disabled = !!_beLocked || !_bsRedoStack.length;
+}
+function _bsHistReset(){ _bsUndoStack = []; _bsRedoStack = []; _bsUndoBytes = 0; _bsFbEd = ''; _bsHistSync(); }
+function _bsMark(){   // call BEFORE a change: the sheet as it is now becomes one undo step
+  if(!_beOpen() || _beType !== 'xlsx' || _bsRestoring) return;
+  const s = _bsSnap();
+  if(_bsUndoStack.length && _bsUndoStack[_bsUndoStack.length-1] === s) return;
+  _bsUndoStack.push(s); _bsUndoBytes += s.length;
+  while(_bsUndoStack.length > BS_UNDO_MAX || (_bsUndoBytes > BS_UNDO_BYTES && _bsUndoStack.length > 1)) _bsUndoBytes -= _bsUndoStack.shift().length;
+  _bsRedoStack = []; _bsHistSync();
+}
+function _bsFinePointer(){ return !!(window.matchMedia && window.matchMedia('(pointer:fine)').matches); }
+function _bsFocusCell(r, c){   // a PC puts the cursor back in the cell; a phone does not (that would raise the keyboard again)
+  if(!_bsFinePointer()) return;
+  const inp = document.querySelector('input[data-r="'+r+'"][data-c="'+c+'"]'); if(inp) inp.focus({preventScroll:true});
+}
+function _bsRestore(s){
+  const o = JSON.parse(s), a = _beActiveCell;
+  _bsRestoring = true; try{ _beGrid = o.g; _beFmt = _bsClean(o.f || null); } finally { _bsRestoring = false; }
+  _bsRerender();
+  if(a) _bsFocusCell(a.r, a.c);
+  _beMarkDirty(); _bsHistSync();
+}
+function _bsUndo(){
+  if(!_beOpen() || _beType !== 'xlsx' || _beLocked) return;
+  _bsSettle();
+  if(!_bsUndoStack.length) return;
+  _bsRedoStack.push(_bsSnap());
+  const s = _bsUndoStack.pop(); _bsUndoBytes -= s.length; _bsRestore(s);
+}
+function _bsRedo(){
+  if(!_beOpen() || _beType !== 'xlsx' || _beLocked) return;
+  _bsSettle();
+  if(!_bsRedoStack.length) return;
+  const cur = _bsSnap(); _bsUndoStack.push(cur); _bsUndoBytes += cur.length;
+  _bsRestore(_bsRedoStack.pop());
+}
+function _bsTyped(inp, r, c){   // one undo step for everything typed into a cell before the cursor leaves it
+  if(inp.dataset.ed !== '1') _bsMark();
+  _beGridCell(r, c, inp.value); inp.dataset.ed = '1';
+}
+
+// ── the sheet's rows and edges ──
+function _bsLastRow(){ for(let r=_beGrid.length-1;r>=0;r--) if(_beGrid[r].some(v=>v!=='')) return r; return -1; }
+function _bsHeading(){   // is row 1 a heading? Yes when it is frozen, or when it holds only words
+  if(_beFmt.fz) return true;
+  let any = false;
+  for(const v of (_beGrid[0]||[])){
+    if(v === '') continue;
+    any = true; const s = String(v).trim();
+    if(s.charAt(0) === '=' || typeof Sheet.plain(s) === 'number' || Sheet.isoSerial(s) !== null) return false;
+  }
+  return any;
+}
+function _bsGrow(lastR, lastC){   // make the sheet big enough to hold row lastR and column lastC
+  const C = _beGrid[0]?.length || BE_COLS;
+  while(_beGrid.length <= lastR) _beGrid.push(Array(C).fill(''));
+  if(lastC >= C) _beGrid.forEach(row=>{ while(row.length <= lastC) row.push(''); });
+}
+function _bsPutFmt(r, c, f){ const k = r+','+c; if(f && Object.keys(f).length) _beFmt.cells[k] = Object.assign({}, f); else delete _beFmt.cells[k]; }
+function _bsAfterEdit(sel){   // after a change that rebuilt cells: draw again and keep the chosen block
+  _bsRerender();
+  if(sel){ _bsFocusCell(sel.r1, sel.c1); _bsSetSel(sel, {r:sel.r1, c:sel.c1}); }
+}
+function _bsNoFilter(){   // true (with words) when a filter is on: paste, fill and sort would also change the hidden rows
+  if(!_bsFilt) return false;
+  showToast('Clear the filter first, so that no hidden row is changed.', 5000); return true;
+}
+
+// ── copy and paste ──
+function _bsBlock(){ return _bsTarget(false, true); }   // the chosen cells, also in a document that is locked (copying changes nothing)
+function _bsMakeClip(sel){
+  const E = _bsEv(), rows = [], fmts = [], lines = [];
+  for(let r=sel.r1;r<=sel.r2;r++){
+    const rr = [], ff = [], tt = [];
+    for(let c=sel.c1;c<=sel.c2;c++){
+      rr.push(String((_beGrid[r]||[])[c] || ''));
+      const f = _bsCell(_beFmt, r, c); ff.push(f ? Object.assign({}, f) : null);
+      const v = _evalCell(r, c, E);
+      tt.push((typeof v === 'number' ? String(parseFloat(v.toPrecision(15))) : Sheet.display(v)).replace(/[\t\r\n]+/g, ' '));
+    }
+    rows.push(rr); fmts.push(ff); lines.push(tt.join('\t'));
+  }
+  return {rows:rows, fmts:fmts, tsv:lines.join('\n'), r0:sel.r1, c0:sel.c1};
+}
+function _bsCopy(){
+  const t = _bsBlock(); if(!t) return;
+  _bsClip = _bsMakeClip(t);
+  try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(_bsClip.tsv).catch(()=>{}); }catch(_){}
+  showToast('Copied '+_bsRefLabel(t)+'.');
+}
+function _bsPaste(){
+  if(!_bsClip){ showToast('Copy some cells first. To paste from another app, press and hold in a cell.', 5000); return; }
+  _bsPasteClip(_bsClip);
+}
+function _bsPasteClip(clip){
+  _bsSettle();
+  const t = _bsTarget(); if(!t || _bsNoFilter()) return;
+  const H = clip.rows.length, W = clip.rows[0].length, fillAll = (H === 1 && W === 1) && (t.r2 > t.r1 || t.c2 > t.c1);   // one copied cell fills the whole chosen block
+  let lastR = t.r1 + (fillAll ? t.r2 - t.r1 + 1 : H) - 1, lastC = t.c1 + (fillAll ? t.c2 - t.c1 + 1 : W) - 1, clipped = false;
+  if(lastR >= BS_MAX_ROWS){ lastR = BS_MAX_ROWS - 1; clipped = true; }
+  if(lastC >= BS_MAX_COLS){ lastC = BS_MAX_COLS - 1; clipped = true; }
+  _bsMark(); _bsGrow(lastR, lastC);
+  for(let R=t.r1; R<=lastR; R++) for(let C=t.c1; C<=lastC; C++){
+    const sr = fillAll ? 0 : R - t.r1, sc = fillAll ? 0 : C - t.c1;
+    _beGrid[R][C] = Sheet.shift(clip.rows[sr][sc], R - (clip.r0 + sr), C - (clip.c0 + sc));
+    _bsPutFmt(R, C, clip.fmts[sr][sc]);
+  }
+  _beMarkDirty();
+  const sel = {r1:t.r1, c1:t.c1, r2:lastR, c2:lastC};
+  _bsAfterEdit(sel);
+  showToast('Pasted into '+_bsRefLabel(sel)+(clipped ? '. What did not fit on the sheet was left out.' : '.'), clipped ? 6000 : 3000);
+}
+function _bsPasteText(text){   // cells copied in another app: tab-separated text, pasted as values
+  _bsSettle();
+  const t = _bsTarget(); if(!t || _bsNoFilter()) return;
+  const rows = String(text).replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(l=>l.split('\t'));
+  const W = Math.max.apply(null, rows.map(r=>r.length));
+  let lastR = t.r1 + rows.length - 1, lastC = t.c1 + W - 1, clipped = false;
+  if(lastR >= BS_MAX_ROWS){ lastR = BS_MAX_ROWS - 1; clipped = true; }
+  if(lastC >= BS_MAX_COLS){ lastC = BS_MAX_COLS - 1; clipped = true; }
+  _bsMark(); _bsGrow(lastR, lastC);
+  for(let R=t.r1; R<=lastR; R++) for(let C=t.c1; C<=lastC; C++){
+    const v = (rows[R - t.r1] || [])[C - t.c1] || '', nf = (_bsCell(_beFmt, R, C) || {}).nf, n = nf ? _bsEntry(v, nf) : null;
+    _beGrid[R][C] = (n !== null) ? n : v;
+  }
+  _beMarkDirty();
+  const sel = {r1:t.r1, c1:t.c1, r2:lastR, c2:lastC};
+  _bsAfterEdit(sel);
+  showToast('Pasted into '+_bsRefLabel(sel)+(clipped ? '. What did not fit on the sheet was left out.' : '.'), clipped ? 6000 : 3000);
+}
+function _bsFill(dir){   // 'd' down, 'r' right
+  _bsSettle();
+  const t = _bsTarget(); if(!t || _bsNoFilter()) return;
+  const down = dir === 'd'; let src, from, to;
+  if(down){ if(t.r2 > t.r1){ src = t.r1; from = t.r1 + 1; to = t.r2; } else { if(t.r1 === 0){ showToast('There is no row above to copy.'); return; } src = t.r1 - 1; from = to = t.r1; } }
+  else { if(t.c2 > t.c1){ src = t.c1; from = t.c1 + 1; to = t.c2; } else { if(t.c1 === 0){ showToast('There is no column to the left to copy.'); return; } src = t.c1 - 1; from = to = t.c1; } }
+  _bsMark();
+  if(down){ for(let c=t.c1;c<=t.c2;c++){ const raw = (_beGrid[src]||[])[c] || '', f = _bsCell(_beFmt, src, c); for(let r=from;r<=to;r++){ _beGrid[r][c] = Sheet.shift(raw, r - src, 0); _bsPutFmt(r, c, f); } } }
+  else { for(let r=t.r1;r<=t.r2;r++){ const raw = (_beGrid[r]||[])[src] || '', f = _bsCell(_beFmt, r, src); for(let c=from;c<=to;c++){ _beGrid[r][c] = Sheet.shift(raw, 0, c - src); _bsPutFmt(r, c, f); } } }
+  _beMarkDirty(); _bsAfterEdit(t);
+  showToast(down ? 'Filled down.' : 'Filled right.');
+}
+
+// ── sort ──
+function _bsSortCmp(a, b, asc){   // numbers (and dates) first, then words; errors and blanks always last
+  const rank = v=>(v === '' || v == null) ? 3 : (Sheet.isErr(v) ? 2 : ((typeof v === 'boolean' || typeof Sheet.norm(v) === 'number') ? 0 : 1));
+  const ra = rank(a), rb = rank(b);
+  if(ra >= 2 || rb >= 2) return ra - rb;
+  let d;
+  if(ra !== rb) d = ra - rb;
+  else if(ra === 0){ const x = typeof a === 'boolean' ? (a ? 1 : 0) : Sheet.norm(a), y = typeof b === 'boolean' ? (b ? 1 : 0) : Sheet.norm(b); d = x < y ? -1 : (x > y ? 1 : 0); }
+  else d = String(a).localeCompare(String(b), undefined, {numeric:true, sensitivity:'base'});
+  return asc ? d : -d;
+}
+function _bsSort(dir){   // dir 'asc' or 'desc', by the column of the chosen cell
+  _bsSettle();
+  const t = _bsTarget(); if(!t || _bsNoFilter()) return;
+  const asc = dir === 'asc'; let r1, r2, key;
+  if(t.r2 > t.r1){ r1 = t.r1; r2 = t.r2; const a = _bsAnchorCell(); key = (a && a.c >= t.c1 && a.c <= t.c2) ? a.c : t.c1; }   // several rows chosen: only those rows
+  else { key = t.c1; r1 = _bsHeading() ? 1 : 0; r2 = _bsLastRow(); }                                                          // one cell: every row of data, under the heading
+  if(r2 < r1 + 1){ showToast('There are not enough rows to sort.'); return; }
+  const E = _bsEv(), rows = []; for(let r=r1;r<=r2;r++) rows.push({r:r, v:E.value(r, key)});
+  rows.sort((x, y)=>_bsSortCmp(x.v, y.v, asc));
+  if(rows.every((x, j)=>x.r === r1 + j)){ showToast('Already in that order.'); return; }
+  _bsMark();
+  const moved = rows.map((x, j)=>(_beGrid[x.r]||[]).map(raw=>Sheet.shift(raw, (r1 + j) - x.r, 0)));   // a formula moves with its row and keeps pointing at its own row
+  const stash = {};
+  Object.keys(_beFmt.cells).forEach(k=>{ const p = k.split(','), r = +p[0]; if(r >= r1 && r <= r2){ (stash[r] = stash[r] || []).push([+p[1], _beFmt.cells[k]]); delete _beFmt.cells[k]; } });
+  rows.forEach((x, j)=>{ _beGrid[r1 + j] = moved[j]; (stash[x.r] || []).forEach(e=>{ _beFmt.cells[(r1 + j)+','+e[0]] = e[1]; }); });
+  _beMarkDirty(); _bsAfterEdit(t);
+  showToast('Sorted rows '+(r1+1)+' to '+(r2+1)+' by column '+Sheet.colName(key)+', '+(asc ? 'A to Z' : 'Z to A')+'.');
+}
+
+// ── filter (only hides rows; never saved) ──
+const BS_FOPS = [['eq','is'], ['ne','is not'], ['has','contains'], ['nhas','does not contain'], ['gt','is greater than'], ['lt','is less than'], ['blank','is blank'], ['nblank','is not blank']];
+function _bsFiltTest(cd, v){
+  const empty = (v === '' || v == null);
+  if(cd.op === 'blank') return empty;
+  if(cd.op === 'nblank') return !empty;
+  if(cd.op === 'has') return Sheet.display(v).toLowerCase().indexOf(String(cd.val).toLowerCase()) >= 0;
+  if(cd.op === 'nhas') return Sheet.display(v).toLowerCase().indexOf(String(cd.val).toLowerCase()) < 0;
+  return Sheet.criterion({eq:'=', ne:'<>', gt:'>', lt:'<'}[cd.op] + cd.val)(v);
+}
+function _bsFiltRows(E){   // which rows the filter hides: only the rows of data (the heading, when there is one, always stays; spare rows under the data are left alone)
+  const last = _bsLastRow(), start = _bsFilt.head ? 1 : 0, hidden = new Set(); let shown = 0, total = 0;
+  for(let r=start;r<=last;r++){
+    total++;
+    if(_bsFilt.conds.every(cd=>_bsFiltTest(cd, E.value(r, cd.col)))) shown++; else hidden.add(r);
+  }
+  return {hidden:hidden, shown:shown, total:total};
+}
+function _bsFiltDesc(){ return _bsFilt.conds.map(cd=>'column '+Sheet.colName(cd.col)+' '+BS_FOPS.filter(x=>x[0] === cd.op)[0][1]+((cd.op === 'blank' || cd.op === 'nblank') ? '' : ' "'+cd.val+'"')).join(' and '); }
+function _bsFiltApply(){
+  const t = _bsGridEl(), bar = document.getElementById('be-fbar');
+  if(t && t.tBodies[0]) Array.from(t.tBodies[0].rows).forEach(tr=>tr.classList.remove('bs-fh'));
+  if(!_bsFilt){ if(bar){ bar.hidden = true; bar.innerHTML = ''; } return; }
+  const f = _bsFiltRows(_bsEv());
+  if(t && t.tBodies[0]) f.hidden.forEach(r=>{ const tr = t.tBodies[0].rows[r]; if(tr) tr.classList.add('bs-fh'); });
+  if(bar){ bar.hidden = false; bar.innerHTML = '<span>Showing '+f.shown+' of '+f.total+' rows where '+esc(_bsFiltDesc())+'.</span><button type="button" class="be-tb-btn" onclick="_bsFilterClear()">Clear filter</button>'; }
+}
+function _bsFilterClear(){ if(!_bsFilt){ showToast('No filter is on.'); return; } _bsFilt = null; _bsFiltApply(); showToast('Filter cleared. Every row is shown.'); }
+function _bsFilterOpen(){
+  if(!_beOpen() || _beType !== 'xlsx') return;
+  const C = _beGrid[0]?.length || BE_COLS, a = _bsAnchorCell(), E = _bsEv();
+  const cols = Array.from({length:C}, (_, c)=>{ const h = (_beGrid[0]||[])[c] ? ' — '+Sheet.display(E.value(0, c)).slice(0, 24) : ''; return '<option value="'+c+'"'+((a && a.c === c) ? ' selected' : '')+'>'+esc(Sheet.colName(c)+h)+'</option>'; }).join('');
+  const ops = BS_FOPS.map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
+  openDialog('<div class="be-pk" role="dialog" aria-modal="true" aria-labelledby="be-pk-t">'
+    +'<div class="am-h"><div class="am-t" id="be-pk-t">Show only some rows</div><button type="button" class="am-x" aria-label="Close" onclick="closeModal()">'+dbIc('close')+'</button></div>'
+    +'<label class="be-ff">Column<select class="fi" id="be-ff-col">'+cols+'</select></label>'
+    +'<label class="be-ff">Show rows where the cell<select class="fi" id="be-ff-op" onchange="document.getElementById(\'be-ff-val\').disabled=/blank/.test(this.value)">'+ops+'</select></label>'
+    +'<label class="be-ff">Value<input class="fi" id="be-ff-val" type="text" autocomplete="off" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_bsFilterGo();}"></label>'
+    +'<label class="be-ff be-ffc"><input type="checkbox" id="be-ff-head"'+((_bsFilt ? _bsFilt.head : _bsHeading()) ? ' checked' : '')+'> Row 1 is a heading (it always stays)</label>'
+    +'<div class="mact"><button type="button" class="btn bo" onclick="closeModal()">Cancel</button><button type="button" class="btn bg" onclick="_bsFilterGo()">Show rows</button></div></div>');
+  const v = document.getElementById('be-ff-val'); if(v) v.focus();
+}
+function _bsFilterGo(){
+  const col = +document.getElementById('be-ff-col').value, op = document.getElementById('be-ff-op').value, val = document.getElementById('be-ff-val').value.trim();
+  if(!/blank/.test(op) && val === ''){ showToast('Type the value to look for.', 4000); return; }
+  const head = !!document.getElementById('be-ff-head').checked;
+  if(!_bsFilt) _bsFilt = {conds:[], head:head}; else _bsFilt.head = head;   // a second filter narrows the first
+  _bsFilt.conds.push({col:col, op:op, val:val});
+  closeModal(); _bsFiltApply();
+}
+
+// ── totals ──
+function _bsTotals(){   // adds a row of =SUM under every column of numbers; run again, it refreshes that row to cover the rows now above it
+  if(!_beOpen() || _beType !== 'xlsx' || _beLocked) return;
+  _bsSettle();
+  const last = _bsLastRow(); if(last < 0){ showToast('Type some numbers first.'); return; }
+  const C = _beGrid[0]?.length || BE_COLS, start = _bsHeading() ? 1 : 0;
+  const isTot = r=>(_beGrid[r]||[]).some(v=>/^total$/i.test(String(v).trim())) && (_beGrid[r]||[]).some(v=>/^=\s*SUM\(/i.test(String(v)));
+  const tr = isTot(last) ? last : last + 1, lastData = tr - 1;
+  if(lastData < start){ showToast('There are no rows to add up.'); return; }
+  const E = _bsEv(), numCols = [];
+  for(let c=0;c<C;c++) for(let r=start;r<=lastData;r++) if(typeof E.value(r, c) === 'number'){ numCols.push(c); break; }
+  if(!numCols.length){ showToast('There are no numbers to add up in rows '+(start+1)+' to '+(lastData+1)+'.'); return; }
+  if(tr >= BS_MAX_ROWS){ showToast('The sheet is full.'); return; }
+  let width = 0; for(let r=0;r<=lastData;r++) for(let c=C-1;c>width;c--) if(_beGrid[r][c] !== ''){ width = c; break; }   // the last column that holds anything
+  _bsMark(); _bsGrow(tr, C - 1);
+  numCols.forEach(c=>{
+    const L = Sheet.colName(c);
+    _beGrid[tr][c] = '=SUM('+L+(start+1)+':'+L+(lastData+1)+')';
+    const above = _bsCell(_beFmt, lastData, c);
+    _bsSetCell(_beFmt, tr, c, s=>{ s.b = 1; s.bd = 't'; s.nf = above && above.nf ? above.nf : ''; if(above && above.al) s.al = above.al; });
+  });
+  for(let c=0;c<=width;c++){
+    if(numCols.indexOf(c) >= 0 || (_beGrid[tr][c] !== '' && !/^total$/i.test(String(_beGrid[tr][c]).trim()))) continue;
+    _beGrid[tr][c] = 'Total'; _bsSetCell(_beFmt, tr, c, s=>{ s.b = 1; s.bd = 't'; }); break;   // the label goes in the first column of the data that is not a column of numbers
+  }
+  _beMarkDirty(); _bsAfterEdit({r1:tr, c1:0, r2:tr, c2:C-1});
+  showToast('Totals are in row '+(tr+1)+'.');
+}
+
+// ── the Edit and Data menus ──
+function _bsEditMenu(){
+  _amShow('Edit', [{label:'The chosen cells', rows:[
+    {t:'Copy', h:'With formulas and formatting (Ctrl+C)', fn:_bsCopy},
+    {t:'Paste', h:'At the chosen cell (Ctrl+V). Cells copied in another app paste with Ctrl+V', fn:_bsPaste},
+    {t:'Fill down', h:'Copy the top cell down, or the cell above (Ctrl+D)', fn:()=>_bsFill('d')},
+    {t:'Fill right', h:'Copy the first cell to the right, or the cell on the left', fn:()=>_bsFill('r')}
+  ]}], 'be-t-sedit');
+}
+function _bsDataMenu(){
+  _amShow('Data', [{label:'Rows', rows:[
+    {t:'Sort A to Z', h:'Rows move whole, by the column of the chosen cell. Row 1 stays on top when it is a heading', fn:()=>_bsSort('asc')},
+    {t:'Sort Z to A', h:'Several rows chosen: only those rows are sorted', fn:()=>_bsSort('desc')},
+    {t:'Filter…', h:'Show only the rows that match. Nothing is deleted and nothing is saved', fn:_bsFilterOpen},
+    {t:'Clear filter', h:'Show every row again', fn:_bsFilterClear},
+    {t:'Totals row', h:'A =SUM under every column of numbers. Run again to refresh it', fn:_bsTotals}
+  ]}], 'be-t-sdata');
+}
+
+// ── a PC: Ctrl+Z, Ctrl+Y, Ctrl+D, and copy and paste of blocks ──
+function _bsWire(){   // once: the editor's own element stays, only its contents are replaced
+  const da = document.getElementById('be-doc-area'); if(!da || _bsWired) return;
+  _bsWired = true;
+  const inGrid = t=>!!(t && t.closest && t.closest('#be-doc-area .be-grid'));
+  da.addEventListener('copy', e=>{
+    if(!_beOpen() || _beType !== 'xlsx' || !inGrid(e.target)) return;
+    const s = _bsSel, multi = !!s && (s.r2 > s.r1 || s.c2 > s.c1), inp = e.target.tagName === 'INPUT' ? e.target : null;
+    if(!multi && inp && inp.selectionStart !== inp.selectionEnd) return;   // some text inside the cell is chosen: the browser copies that text
+    const t = _bsBlock(); if(!t) return;
+    e.preventDefault(); _bsClip = _bsMakeClip(t); e.clipboardData.setData('text/plain', _bsClip.tsv);
+    showToast('Copied '+_bsRefLabel(t)+'.');
+  });
+  da.addEventListener('paste', e=>{
+    if(!_beOpen() || _beType !== 'xlsx' || _beLocked || !inGrid(e.target)) return;
+    const text = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+    const internal = !!_bsClip && text === _bsClip.tsv, many = /[\t\n]/.test(text.replace(/\r?\n$/, ''));
+    if(!internal && !many) return;   // one value for one cell: the browser does it
+    e.preventDefault();
+    if(internal) _bsPasteClip(_bsClip); else _bsPasteText(text);
+  });
+  da.addEventListener('beforeinput', e=>{   // the browser's own Undo (the Edit menu, shaking an iPhone) goes to the sheet's history
+    if(!_beOpen() || _beType !== 'xlsx') return;
+    if(e.inputType === 'historyUndo'){ e.preventDefault(); _bsUndo(); }
+    else if(e.inputType === 'historyRedo'){ e.preventDefault(); _bsRedo(); }
+  });
+  document.addEventListener('keydown', e=>{
+    if(!_beOpen() || _beType !== 'xlsx') return;
+    const mod = e.ctrlKey || e.metaKey; if(!mod || e.altKey) return;
+    const k = String(e.key || '').toLowerCase(), t = e.target;
+    const m = document.getElementById('modal-ovl');
+    if((m && m.style.display === 'flex') || _beDlgOpen()) return;
+    if(!(inGrid(t) || (t && t.id === 'be-formula-input') || t === document.body)) return;   // in the title box the browser's own undo stays
+    if(k === 'z' && !e.shiftKey){ e.preventDefault(); _bsUndo(); }
+    else if(k === 'y' || (k === 'z' && e.shiftKey)){ e.preventDefault(); _bsRedo(); }
+    else if(k === 'd' && !e.shiftKey && !e.metaKey){ e.preventDefault(); _bsFill('d'); }
+  });
+}
+
 // ── END CELL FORMATTING ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 // ── SAVE ──────────────────────────────────────────────────
@@ -34195,6 +34407,7 @@ function _beRestoreDraft(d){
     const ed = document.getElementById('be-word-editor'); if(ed) ed.innerHTML = _beCleanHtml(d.html);   // v0.3.189: a draft is cleaned like a saved document
     _beUpdateWordPageCount();
   } else {
+    _bsMark();   // v0.3.235: coming back from a draft can be undone
     _beGrid = d.grid; _beFmt = d.fmt || _bsBlank();   // v0.3.224: the draft's formatting comes back with its cells
     _bsRerender();
   }
@@ -34252,6 +34465,7 @@ function _beReallyClose() {
   clearTimeout(_beDraftTimer); clearTimeout(_beSizeTimer);
   beFindClose(true); clearTimeout(_beHistTimer); _beHist = []; _beHistAt = -1; _beSavedRange = null;   // v0.3.216
   _beTpl = null;   // v0.3.196
+  _bsHistReset(); _bsFilt = null; _bsExtend = false;   // v0.3.235: no undo history, filter or Select range carried to the next document (the copied cells stay: they can be pasted into another sheet)
   _beDlgClose();
   _beDirty = false;
   document.getElementById('book-editor-screen').style.display='none';
@@ -36756,6 +36970,7 @@ const CHAPTERS=[
   P('**From template** (top of Books) starts a new document from a ready-made one: invoice, quotation, delivery note, purchase order, a business letter, a payment reminder, an employment confirmation letter, and the spreadsheets price list, stock count sheet and payroll sheet. The invoice, quotation, delivery note and purchase order get a number (INV-0001, QUO-0001, DN-0001, PO-0001). The number is used when you first **Save**, so going back without saving uses none, and a number stays used even if you delete the document. **Duplicate** gives the copy the next number. If two phones saved the same number at the same time, the later document is marked **DUPLICATE NO.** and its ⋮ menu has **New number**. Your company name, address and phone are not typed into a template: the letterhead prints them. In a Word document type the quantities and unit prices, then tap **Σ Totals**: it works out each amount, the subtotal and the total. Write the rate in the VAT label (for example VAT 16%) to have VAT worked out too. The spreadsheet templates work out the difference, gross pay, net pay and totals for you.'),
   P('**⊕ Insert** (in a Word document) puts things from the app into the text: your company name, address and phone, today\'s date, and a customer\'s or supplier\'s name, address and phone. If the document has an empty customer box (Bill to, Deliver to, Supplier or To) the details go into it, otherwise they go where the cursor is. It also inserts a table of **Stock balances**, **Low stock**, a **Sales summary** (today, the last 7 days, this month, last month, this year or all time) or the **Staff list**. The stock, sales and staff tables are for an Admin or a Manager; a Cashier can insert the company details, the date and a customer. A table shows the figures as they are at that moment and is not updated afterwards: to refresh it, delete it and insert it again. The staff list shows names, roles, phones and status, never pay. Customer balances are never inserted.'),
   P('**Formatting a spreadsheet:** tap a cell, then use the buttons above the sheet: **B** for bold, the three alignment buttons, the fill colour, **Borders**, **Format** (General, Number, Kwacha, Percent or Date), **Width** for the columns and **Freeze row 1** to keep the top row in view while you scroll. **Clear** takes the bold, alignment, fill, lines and format off the chosen cells. To format more than one cell, tap a column letter or a row number (the empty corner gives the whole sheet), or tap a cell, press **Select range** and tap the opposite corner; on a computer, hold Shift and click. Number, Kwacha and Percent change only how a cell looks, not what it holds. In a Percent cell type 25 or 25%. In a Date cell type the day first, for example 1/12/2026. On a computer you can also drag the edge of a column letter to change the width. The formatting prints in **🖨 Print PDF** and is kept when you copy or send the sheet. A downloaded **.csv** file holds the values only, because that kind of file cannot carry formatting.'),
+  P('**Working with the numbers in a spreadsheet:** the **Edit** button has Copy, Paste, Fill down and Fill right (a formula moves with the cells, so =B2*C2 filled down becomes =B3*C3; write $B$1 to keep a cell fixed). **Undo** and **Redo** are the first two buttons (Ctrl+Z and Ctrl+Y on a computer). The **Data** button has Sort A to Z and Z to A (whole rows move together; row 1 stays on top when it is frozen or holds only words), **Filter** (shows only the rows that match; nothing is deleted or saved, and Print PDF prints the rows shown) and **Totals row** (a =SUM under every column of numbers). New formulas: **SUMIF**(range, "Maize", sum range), **COUNTIF**(range, ">100"), **VLOOKUP**(what to find, table, column number, FALSE) and **TODAY**(), for example =TODAY()-D2 for the days since a date; **IFERROR**(formula, "none") shows your words instead of an error. A mistake now shows its name in red (#DIV/0! divided by zero, #N/A nothing found, #REF! a cell that does not exist, #NAME? a function the sheet does not know, #VALUE! words where a number is needed); press and hold or point at it for the meaning.'),
   GO('saleshist','books')
 ]},
 {id:'contacts',part:2,icon:'👥',title:'Contacts, credit and suppliers',sum:'Customers, who owes what, supplier records',r:'am',blocks:[

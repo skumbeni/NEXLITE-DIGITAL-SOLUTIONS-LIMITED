@@ -436,6 +436,8 @@ document.documentElement.setAttribute('data-theme',l?'light':'dark');var m=docum
 <script src="sales.js"></script>
 <script src="shifts.js"></script>
 <script src="returns.js"></script>
+<!-- The spreadsheet engine (Books step 12), shared with index.html: it works out the formulas of a sheet shown in Documents. Plain synchronous script; if it is missing the till still starts and sheets show as typed. Keep sheet.js in the sw.js precache list. -->
+<script src="sheet.js"></script>
 <!-- LOAD GUARD (v0.3.96). gate.js, sales.js, shifts.js and returns.js are the files the till cannot start without. If one did not load (weak signal, or a service worker that
      answered with the wrong file), this page used to stay BLANK ("Gate is not defined"). Now: one automatic reload, then a plain message that names the missing file.
      The "clear" button removes only the saved app files (service worker + caches), never the shop's data. Same idea as the guard in index.html (its flag is _gate_retry; this one is _pos_retry). -->
@@ -1680,108 +1682,20 @@ function _beTrimGrid(g){
 function docColIdx(s){let n=0;s=String(s).toUpperCase();for(let i=0;i<s.length;i++)n=n*26+(s.charCodeAt(i)-64);return n-1;}
 function docColName(i){let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;}
 function docSheetValues(grid){
-  const cache=new Map(),busy=new Set(),ERR={code:'#ERR'};
-  const isErr=v=>typeof v==='string'&&/^#(?:ERR|CIRC|DIV\/0!|NAME\?)$/.test(v);
-  const TOK=/\d+\.?\d*|\.\d+|"[^"]*"|[A-Za-z_][A-Za-z0-9_]*|<>|<=|>=|[-+*\/^%(),:<>=]/g;
-  function cell(r,c){
-    if(r<0||c<0)return '';
-    const key=r+','+c;
-    if(cache.has(key))return cache.get(key);
-    const raw=(grid[r]||[])[c];
-    let v;
-    if(raw==null||raw==='')v='';
-    else if(String(raw).charAt(0)!=='=')v=!isNaN(Number(raw))?Number(raw):String(raw);
-    else{
-      if(busy.has(key))return '#CIRC';
-      busy.add(key);
-      try{v=calc(String(raw).slice(1));}catch(e){v=(e&&e.code)||'#ERR';}
-      busy.delete(key);
-    }
-    cache.set(key,v);return v;
-  }
-  const scalar=v=>{if(isErr(v))throw{code:v};return v;};
-  const n=v=>{if(typeof v==='number')return v;if(v===''||v==null)return 0;if(isErr(v))throw{code:v};const x=Number(v);if(isNaN(x))throw ERR;return x;};
-  function cmpv(a,b,o){
-    let x=a,y=b;
-    if(typeof x==='number'||typeof y==='number'){x=(x===''?0:x);y=(y===''?0:y);if(isNaN(Number(x))||isNaN(Number(y)))throw ERR;x=Number(x);y=Number(y);}
-    else{x=String(x).toLowerCase();y=String(y).toLowerCase();}
-    return (o==='='?x===y:o==='<>'?x!==y:o==='<'?x<y:o==='>'?x>y:o==='<='?x<=y:x>=y)?1:0;
-  }
-  function calc(expr){
-    const s=String(expr);
-    if(s.replace(TOK,'').replace(/\s+/g,'').length)throw ERR;
-    const T=s.match(TOK)||[];let i=0;
-    const peek=()=>T[i],next=()=>T[i++];
-    const REF=/^[A-Za-z]+\d+$/;
-    function range(a,b){
-      const A=/^([A-Za-z]+)(\d+)$/.exec(a),B=/^([A-Za-z]+)(\d+)$/.exec(b);
-      const c1=docColIdx(A[1]),r1=+A[2]-1,c2=docColIdx(B[1]),r2=+B[2]-1;
-      if((Math.abs(r2-r1)+1)*(Math.abs(c2-c1)+1)>10000)throw ERR;
-      const out=[];
-      for(let r=Math.min(r1,r2);r<=Math.max(r1,r2);r++)for(let c=Math.min(c1,c2);c<=Math.max(c1,c2);c++){const v=cell(r,c);if(isErr(v))throw{code:v};out.push(v);}
-      return out;
-    }
-    function arg(){
-      if(REF.test(T[i]||'')&&T[i+1]===':'&&REF.test(T[i+2]||'')){const a=T[i],b=T[i+2];i+=3;return {range:range(a,b)};}
-      return {v:cmp()};
-    }
-    function fn(name,args){
-      const nums=[],all=[];
-      const gather=()=>args.forEach(a=>{if(a.range)a.range.forEach(v=>{all.push(v);if(typeof v==='number')nums.push(v);});else{all.push(a.v);nums.push(n(a.v));}});
-      switch(name){
-        case 'SUM':gather();return nums.reduce((p,q)=>p+q,0);
-        case 'AVERAGE':case 'AVG':gather();return nums.length?nums.reduce((p,q)=>p+q,0)/nums.length:0;
-        case 'MIN':gather();return nums.length?Math.min.apply(null,nums):0;
-        case 'MAX':gather();return nums.length?Math.max.apply(null,nums):0;
-        case 'COUNT':gather();return nums.length;
-        case 'COUNTA':gather();return all.filter(v=>v!==''&&v!=null).length;
-        case 'ROUND':{if(args.length<1||args[0].range)throw ERR;const d=args[1]&&!args[1].range?Math.trunc(n(args[1].v)):0;const k=Math.pow(10,d);return Math.round(n(args[0].v)*k)/k;}
-        case 'ABS':if(args.length!==1||args[0].range)throw ERR;return Math.abs(n(args[0].v));
-        case 'IF':{
-          if(args.length<2||args.length>3||args.some(a=>a.range))throw ERR;
-          const c=args[0].v,t=(typeof c==='number')?c!==0:String(c).toUpperCase()==='TRUE';
-          return t?args[1].v:(args[2]?args[2].v:0);
-        }
-        default:throw{code:'#NAME?'};
-      }
-    }
-    function prim(){
-      const t=next();
-      if(t===undefined)throw ERR;
-      if(t==='('){const v=cmp();if(next()!==')')throw ERR;return v;}
-      if(t.charAt(0)==='"')return t.slice(1,-1);
-      if(/^[\d.]/.test(t))return Number(t);
-      if(/^[A-Za-z_]/.test(t)){
-        if(peek()==='('){
-          next();const args=[];
-          if(peek()!==')'){for(;;){args.push(arg());if(peek()===','){next();continue;}break;}}
-          if(next()!==')')throw ERR;
-          return fn(t.toUpperCase(),args);
-        }
-        const u=t.toUpperCase();
-        if(u==='TRUE')return 1;if(u==='FALSE')return 0;
-        const m=/^([A-Z]+)(\d+)$/.exec(u);if(!m)throw ERR;
-        return scalar(cell(+m[2]-1,docColIdx(m[1])));
-      }
-      throw ERR;
-    }
-    function post(){let a=prim();while(peek()==='%'){next();a=n(a)/100;}return a;}
-    function un(){if(peek()==='-'){next();return -n(un());}if(peek()==='+'){next();return n(un());}return post();}
-    function pow(){let a=un();if(peek()==='^'){next();const b=pow();a=Math.pow(n(a),n(b));}return a;}
-    function mul(){let a=pow();while(peek()==='*'||peek()==='/'){const o=next(),b=pow();if(o==='*')a=n(a)*n(b);else{const d=n(b);if(d===0)throw{code:'#DIV/0!'};a=n(a)/d;}}return a;}
-    function add(){let a=mul();while(peek()==='+'||peek()==='-'){const o=next(),b=mul();a=o==='+'?n(a)+n(b):n(a)-n(b);}return a;}
-    function cmp(){let a=add();while(['=','<>','<','>','<=','>='].indexOf(peek())>-1){const o=next(),b=add();a=cmpv(a,b,o);}return a;}
-    const v=cmp();
-    if(i<T.length)throw ERR;
-    if(typeof v==='number'&&!isFinite(v))throw ERR;
-    return v;
-  }
-  return {value:cell,raw:(r,c)=>(grid[r]||[])[c]};
+  // v0.3.235 (Books step 12): the formulas are worked out by sheet.js, the same engine the Books editor uses, so the till and Books always show the same figures
+  // (SUMIF, COUNTIF, VLOOKUP, TODAY, IFERROR, $A$1, & and real error values such as #DIV/0!). If sheet.js did not load, the cells show as typed.
+  if(typeof Sheet==='undefined')return {value:(r,c)=>{const v=(grid[r]||[])[c];return v==null?'':v;},raw:(r,c)=>(grid[r]||[])[c]};
+  const E=Sheet.make((r,c)=>(grid[r]||[])[c]);
+  return {value:E.value,raw:E.raw};
 }
 function docShow(v){
-  if(v===''||v==null)return '';
-  if(typeof v==='number')return parseFloat(v.toPrecision(8)).toString();
-  return String(v);
+  if(typeof Sheet==='undefined')return v==null?'':String(v);
+  return Sheet.display(v);
+}
+// How a cell looks, from the number format the sheet was saved with (Number, Kwacha, Percent, Date): only these four are read here, anything else in gridFmt is ignored.
+function docNf(b,r,c){
+  const f=b&&b.gridFmt&&b.gridFmt.cells&&typeof b.gridFmt.cells==='object'?b.gridFmt.cells[r+','+c]:null;
+  return f&&['num','kw','pct','date'].indexOf(f.nf)>=0?f.nf:'';
 }
 let DOCOVL=null,DOCBOX=null,DOCVIEW=null,DOCLIST=[];
 function docOwner(b){return String(b&&(b.owner||b.createdBy)||'').toLowerCase();}
@@ -1879,8 +1793,8 @@ function docSheetEl(b){
   for(let r=0;r<R;r++){
     const tr=el('tr');tr.append(el('th','',String(r+1)));
     for(let c=0;c<C;c++){
-      const v=S.value(r,c);
-      const td=el('td',typeof v==='number'?'n':'',v==='#NAME?'?String(S.raw(r,c)):docShow(v));
+      const v=S.value(r,c),nf=docNf(b,r,c),bad=typeof Sheet!=='undefined'&&Sheet.isErr(v);
+      const td=el('td',(typeof v==='number'||nf)?'n':'',typeof Sheet==='undefined'?docShow(v):Sheet.show(v,nf),bad?{title:v+' \u2014 '+Sheet.errHint(v)}:undefined);
       tr.append(td);
     }
     t.append(tr);

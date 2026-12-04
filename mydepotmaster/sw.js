@@ -25,7 +25,60 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.233 (2026-12-03) — All-sites report, step 14: the layout (index.html, sw.js; NO rules change)
+// Current version: v0.3.235 (2026-12-04) — Books step 12: a stronger spreadsheet engine (index.html, pos.html, sw.js and the NEW file sheet.js; NO rules change)
+//   - WHY: the sheet's formulas were worked out by a text-replace trick that could not nest functions, gave a blank for most mistakes and knew eight functions. And a sheet had no undo, no copy and paste, no sort, no filter and no totals.
+//   - NEW FILE sheet.js: the spreadsheet engine, shared like gate.js and sales.js. UPLOAD IT next to index.html and pos.html. It reads a formula with a real parser (no eval, no Function) and is the ONLY place formulas are worked out, so the
+//     Books editor and the till's Documents reader show the same figures. It also holds how a number or date LOOKS in a cell with a format (moved here from index.html so the till can use it). If it is missing the app still starts: a sheet says
+//     "the spreadsheet part (sheet.js) did not load" and does not open (other Books documents are not affected), and the till shows a sheet's cells as typed. It is a "soft" precache file like barcode.js and has the same offline rule in the fetch handler below.
+//   - FORMULAS: + - * / ^ % & = <> < > <= >=, cells A1 and $A$1, ranges A1:C5, numbers, "text", TRUE and FALSE, nested functions. Functions: SUM, AVERAGE (AVG), MIN, MAX, COUNT, COUNTA, ROUND, ABS, IF and now IFERROR, SUMIF, COUNTIF, VLOOKUP, TODAY.
+//     * SUMIF(range, criteria, [sum range]) and COUNTIF(range, criteria): criteria like "Maize", "Ma*" (wildcards * and ?), ">100", "<>Maize", "" (blank), ">="&B1; words are not case sensitive.
+//     * VLOOKUP(what to find, table, column number, [FALSE]): EXACT match unless TRUE is given as the fourth argument (a deliberate difference from Excel, whose default is approximate: on an unsorted list that gives a wrong answer without warning).
+//     * TODAY() is today's date on this phone (not UTC). A date cell holds 'yyyy-mm-dd' and counts as a date NUMBER in sums, comparisons, lookups and arithmetic: =TODAY()-D2 is the days since D2, =D2+30 is 30 days later, =IF(D2<TODAY(),"Late","ok").
+//       A cell typed as =TODAY() or =TODAY()+30 takes the Date format by itself (as in Excel); a formula result that is a day number shows as a date in a Date cell.
+//     * ERRORS ARE REAL VALUES that travel through formulas and show in red with their meaning on press-and-hold or hover: #DIV/0! divided by zero, #REF! a cell that does not exist, #NAME? a function the sheet does not know, #VALUE! words where a number is needed,
+//       #N/A a lookup found nothing, #CIRC! a formula that depends on itself, #ERROR! a formula that cannot be read, #NUM! a number too big. IFERROR(formula, "words") shows your words instead. Changes from before: AVERAGE of nothing is #DIV/0! (it was 0),
+//       a cell that points at itself is #CIRC! (it was 0), a comparison shows TRUE or FALSE (it was 1 or 0 in the till, "true" in Books), and the old blank results are gone.
+//   - EDITOR (index.html): two new buttons at the start of the sheet toolbar, Undo and Redo (Ctrl+Z, Ctrl+Y; the last 60 steps; typing in a cell is one step; formatting, widths, the frozen row, added rows and columns, paste, fill, sort and totals are all steps;
+//     not saved with the document, empty each time a sheet opens), and two menus before Table:
+//     * EDIT: Copy, Paste, Fill down (Ctrl+D), Fill right. A copied cell brings its formula and its formatting; a formula that moves keeps pointing the way Excel does (=B2*C2 two rows down is =B4*C4, $B$1 stays, a reference pushed off the sheet is #REF!).
+//       One copied cell fills the whole chosen block. Ctrl+C and Ctrl+V on a block also use the phone's clipboard (tab-separated text), so cells paste into and out of other apps (cells from another app paste as values, tidied for a Kwacha, Percent or Date cell).
+//       A sheet grows to hold a paste (to row 2000 and column AZ). Some text chosen inside a cell is copied as text by the browser, as before.
+//     * DATA: Sort A to Z and Z to A (whole rows move together, formulas move with their row and keep pointing at their own row, formatting moves too; numbers and dates first, then words, errors and blanks always last; row 1 stays on top when it is
+//       frozen or holds only words; with several rows chosen only those rows are sorted, by the column of the cell with the cursor), Filter (column, "is / is not / contains / does not contain / is greater than / is less than / is blank / is not blank", a value,
+//       a second filter narrows the first; it only HIDES rows on the screen, a bar says "Showing 2 of 5 rows where ..." with Clear filter, it is never saved and never changes the document), Clear filter, and Totals row (a "Total" label and a =SUM under every column
+//       of numbers, bold with a line above and the column's own number format; run again it refreshes that row). Print PDF prints only the rows a filter shows and says so under the heading.
+//     * While a filter is on, Paste, Fill and Sort are refused with words, so that no hidden row is changed by mistake.
+//   - FIXED ON THE WAY (found by the tests): taking a cell with the cursor in it out of the page makes the browser run its blur, which would write that cell's OLD text into the NEW grid. Anything that rebuilds the grid (paste, fill, sort, undo, totals,
+//     opening another document while a cell still has the cursor) now leaves the cell first (so typing is committed and tidied), then rebuilds, with the old cell's blur silenced.
+//   - pos.html: the Documents reader works a sheet out with sheet.js (so SUMIF, COUNTIF, VLOOKUP, TODAY, IFERROR, $A$1 and & work there too), shows the number formats a sheet was saved with (Number, Kwacha, Percent, Date), shows an error as its code with its meaning on
+//     press-and-hold, and shows TRUE/FALSE. The till's old evaluator is gone.
+//   - NOT CHANGED: the Word editor, templates, Insert table, formatting and widths of step 11, CSV download and Share (the CSV keeps formulas as typed, as before, so a spreadsheet program works them out when it opens the file), gate.js, sales.js, shifts.js, returns.js,
+//     database_rules.json, anything stored or synced: a sheet is saved exactly as before (gridData and gridFmt); the filter, the clipboard and the undo history are never saved. Sheets saved earlier open as before.
+//   - LIMITS: a sort moves a formula with its row, so a formula that points at ANOTHER row of the sorted block changes meaning (Excel behaves the same). A filter is not saved and is not re-applied by itself when a cell is edited (Clear filter and filter again).
+//     Totals do not skip rows a filter hides. Pasting from another app on a phone is by press-and-hold in a cell (there is no clipboard button that reads the phone's clipboard); copying inside the app works with the Edit menu. Fill copies (it does not continue a
+//     series such as 1, 2, 3). Only these functions exist: a formula with any other name shows #NAME?.
+//   - NOT CHECKED: on a phone (real touch for Select range, the on-screen keyboard with the new menus, press-and-hold paste), in Safari, iPhone or Firefox, or in the installed Android app. Checked in a real desktop Chromium with test_books12.js (338 checks: the
+//     engine on its own with about 190 formulas, the real editor code driven with the real mouse and keyboard, the real index.html started offline with the real editor, once with sheet.js missing, and the till's reader from pos.html) and test_books11.js (304 checks,
+//     updated for the shared engine). test_books11.js and test_books12.js are not part of the app and are not precached.
+//   - Ships on top of v0.3.234 (index.html + pos.html + sw.js + the new sheet.js).
+//
+// Previous version: v0.3.234 (2026-12-03) — The ready-made job roles are MANAGER, CASHIER and STAFF (index.html, sw.js; NO rules change)
+//   - WHAT THE OWNER SEES: an extra shop (and a depot made at sign-up) starts with three job roles to tick in Register Staff: MANAGER (Login type Manager), CASHIER (Login type Cashier; not in the Play build) and STAFF (Login type Staff).
+//     v0.3.232 gave an extra shop the first two; this adds STAFF as the third.
+//   - HOW: withLoginRoles() (the one function that offers them: sign-up, siteCreate, the in-place switch, doLogin's switching branch, the load-time migration) now also offers STAFF, with a fixed id (role_default_staff), no tasks, no rate, Login type Staff.
+//     STAFF has its OWN "offered once" flag, loginRolesStaffDone (new in DEFAULT), because loginRolesDone is already true on every depot that was offered the first two.
+//   - WHO GETS STAFF: a depot that has never been offered roles gets all three together, in this order (MANAGER, CASHIER, STAFF; the topmost ticked role is a person's main role, so Manager still outranks Staff in the list).
+//     A depot that already had the first two gets STAFF later ONLY if it is an extra shop (its data carries parentSite): shops opened under v0.3.232 get it the next time they are opened or loaded.
+//     The main depots that were set up before this version are NOT touched: they keep the roles they have, and an Admin can add a STAFF role there by hand in Roles & rates. (Say if you want it added to those too: it is one condition in withLoginRoles.)
+//   - THE EXISTING RULES STILL HOLD: a role with that name (any capitals) or that id is kept exactly as it is, Login type included, and nothing is added next to it; the roles are offered once, so a role the Admin deletes does not come back;
+//     two phones that add them separately end up with one of each after a sync; _v is not bumped (the next real write sends them).
+//   - NOT CHANGED: staff, logins, licences, the all-sites report, switching, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json (a data key like loginRolesStaffDone needs no rule: depots/<id>/data has only read and write rules).
+//   - TESTS: test_siteroles234.js (withLoginRoles over every case: new depot, Play build, placeholder id, a shop that already had two, a main depot that already had two, existing roles by name and by id, a deleted role, run twice; the real siteCreate seed with stubs;
+//     the real siteSwapLocalDepot; the load-time migration; each change taken out in turn to prove a test notices; version stamps; that every script block still parses).
+//     A test written for v0.3.232 that expects exactly two roles in a new shop must now expect three.
+//   - Ships on top of v0.3.233 (index.html + sw.js).
+//
+// Previous version: v0.3.233 (2026-12-03) — All-sites report, step 14: the layout (index.html, sw.js; NO rules change)
 //   - WHY: steps 11 to 13 read each depot and work out the figures, but the page still only listed the depots. This step draws the figures.
 //   - ON THE PAGE (Report: all sites, under the period buttons):
 //       1. One line saying how many depots were read (while reading: "Reading 2 of 4 depots"), and the currency. If a depot could not be read, a warning says the totals leave it out.
@@ -3720,7 +3773,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.233';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.235';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
@@ -3826,6 +3879,7 @@ self.addEventListener('install', e => {
           soft('returns.js'),    // voids and refunds (step 19): index.html AND pos.html need it to start offline
           soft('qrcode.js'),     // QR drawing for pairing two phones with no internet (v0.3.85): pos.html needs it to start offline
           soft('barcode.js'),    // barcodes (v0.3.78): drawing, labels, and the camera reader for iPhone: index.html AND pos.html need it to start offline
+          soft('sheet.js'),      // the spreadsheet engine (v0.3.235, Books step 12): index.html (Books) AND pos.html (the Documents reader) need it for formulas offline; the app still starts without it
           soft('pos.html'),      // the till page (best-effort; index.html also adds it)
           cache.add(FONTS_CSS).catch(() => {})   // fonts (best-effort, may fail offline)
         ])]))
@@ -3903,8 +3957,8 @@ self.addEventListener('fetch', e => {
   // gate.js — shared licence/tier rules, loaded as a plain <script src> by index.html and pos.html.
   // It is not a navigation, so without this rule it would pass straight to the network and both pages
   // would fail to start offline. Network-first so a deploy is picked up; cache fallback when offline.
-  // sales.js (the append-only sales ledger, step 9), shifts.js (step 16), returns.js (step 19), barcode.js (v0.3.78) and qrcode.js (v0.3.85) are loaded the same way and need the same rule.
-  if (/\/(gate|sales|shifts|returns|barcode|qrcode)\.js(\?|$)/.test(url)) {
+  // sales.js (the append-only sales ledger, step 9), shifts.js (step 16), returns.js (step 19), barcode.js (v0.3.78), qrcode.js (v0.3.85) and sheet.js (v0.3.235) are loaded the same way and need the same rule.
+  if (/\/(gate|sales|shifts|returns|barcode|qrcode|sheet)\.js(\?|$)/.test(url)) {
     e.respondWith(networkFirst(e, req));
     return;
   }
