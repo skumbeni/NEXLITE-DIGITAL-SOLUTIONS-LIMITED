@@ -1805,6 +1805,13 @@ body.light .ug-ghost{color:var(--text);}
 .stgx-dot.red{background:var(--red);}
 /* group headings above the menu rows (same idea as .am-gl in the action sheet) */
 .stgx-gl{font-size:var(--db-cap);font-weight:700;color:var(--muted);margin:18px 2px 8px;}
+/* v0.3.238 (Settings step 6): the bar of a Settings sub-page. It sticks to the top of the scrolling area (.content), so the back button and the page name stay in view while the page scrolls.
+   The back button is the action sheet's .am-x (44px), moved to the left; the page name has no icon. The side margins cancel .content's side padding (16px, the base .content rule next to the nav styles)
+   so the bar runs edge to edge and covers whatever scrolls under it: if that padding ever changes, change the 16px here to match. */
+.stgx-bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:4px;min-height:56px;margin:0 -16px 12px;padding:6px 16px 6px 6px;background:var(--bg);border-bottom:1px solid var(--border);}
+.stgx-back{margin:0;color:var(--white);}
+.stgx-back:active{background:rgba(127,127,127,.14);}
+.stgx-bt{flex:1;min-width:0;font-family:var(--fh);font-size:var(--db-title);font-weight:800;line-height:1.25;letter-spacing:-.2px;color:var(--white);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 /* shared classes used inside the dashboard, brought onto the same scale */
 .dash-pro .sh{text-transform:none;letter-spacing:0;font-size:var(--db-cap);}
 .dash-pro .warn{border-radius:var(--db-rc);font-size:var(--db-body);}
@@ -6096,10 +6103,57 @@ async function siteReportRun() {
   if (w.state !== 'ok') { SITE_RPT_RUN++; SITE_RPT_STATE = { w, at: 0, loading: false, byId: {} }; _sitesReportStatusPaint(); return; }   // nothing to read: stop any read still running
   const st = SITE_RPT_STATE = { w, at: 0, loading: true, byId: {} };
   _sitesReportStatusPaint();
-  const r = await siteReportLoad(w, res => { if (SITE_RPT_STATE === st) { st.byId[res.installId] = res; _sitesReportStatusPaint(); } });
+  const r = await siteReportLoad(w, res => { if (SITE_RPT_STATE === st) { res.readAt = Date.now(); st.byId[res.installId] = res; _sitesReportStatusPaint(); } });   // v0.3.237: readAt = when this depot's figures were read
   if (r.stale || SITE_RPT_STATE !== st) { if (SITE_RPT_STATE === st && !siteReportPageOpen()) siteReportReset(); return; }   // the page was closed while reading: keep nothing
   st.loading = false; st.at = r.at; _sitesReportStatusPaint();
 }
+
+// ── FAILURE, OFFLINE AND STALENESS (all-sites report, step 16) ─────────────────────────────────────────────────────────────
+// v0.3.237. The report needs the internet for every depot except the one open on this phone (that one is read from the phone). With no signal those depots fail with "No internet" and the page says so in one line at the top.
+//   A depot that fails keeps its own row, with the reason and a Retry button; "Retry all" reads every failed depot again (three at a time, like the first read). A retry reads only that depot, for the same period, and leaves the others as they are.
+//   A 401 or 403 from the cloud ("denied") means this phone's sign-in is not a member of that site: Retry asks again (it costs one read) but will not change the answer until the membership does.
+//   Every result carries readAt (when its figures were read). The page and the exports say "as of" the OLDEST readAt among the depots that were read, so no figure is older than the time shown; Refresh reads everything again.
+//   Sales a till has taken but not yet uploaded are not in the cloud, so they are not in the figures of that site, except those waiting on THIS phone (the open depot is read from the phone). The page and the exports say so.
+// A retry belongs to the read it started in: a new period, a refresh, a switch or closing the page makes it stale and its answer is dropped. While anything is being read, Retry, Refresh and the exports wait.
+function siteReportBusy() { const st = SITE_RPT_STATE; return !!(st && (st.loading || (st.retry && Object.keys(st.retry).length > 0))); }
+function siteReportAsOf(S) {
+  const ts = ((S && S.rows) || []).filter(r => r.figures && r.result && Number(r.result.readAt) > 0).map(r => Number(r.result.readAt));
+  return ts.length ? Math.min.apply(null, ts) : (Number(S && S.at) || 0);
+}
+// "14:32" for today, "03 Dec 2026, 14:32" for another day.
+function _srAsOfText(ms) {
+  const d = new Date(Number(ms) > 0 ? Number(ms) : Date.now()), hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit'});
+  return localYMD(d) === today() ? hm : fmtDate(localYMD(d)) + ', ' + hm;
+}
+function siteReportRefresh() { if (!siteReportAllowed() || !siteReportPageOpen() || siteReportBusy()) return; siteReportStart(); }
+async function siteReportRetryMany(ids) {
+  const st = SITE_RPT_STATE;
+  if (!st || !st.w || st.w.state !== 'ok' || siteReportBusy() || !siteReportPageOpen()) return;
+  const depots = siteReportDepots();
+  const todo = (Array.isArray(ids) ? ids : []).filter(id => st.byId[id] && st.byId[id].ok === false && depots.some(d => d.installId === id && !d.current));   // only a depot that failed, and never the open one
+  if (!todo.length) return;
+  const run = SITE_RPT_RUN, cancelled = () => run !== SITE_RPT_RUN || SITE_RPT_STATE !== st || !siteReportPageOpen();
+  st.retry = {}; todo.forEach(id => { st.retry[id] = true; });
+  _sitesReportStatusPaint();
+  const online = () => navigator.onLine && isFbConfigured();
+  let next = 0;
+  const worker = async () => {
+    while (!cancelled()) {
+      const k = next++; if (k >= todo.length) return;
+      const id = todo[k], d = depots.find(x => x.installId === id);
+      let res;
+      if (!online()) res = siteReportFail(d, 'network');
+      else { try { res = await siteReportReadDepot(_salesCloud(), d, st.w, { cancelled, deadline: Date.now() + SITE_RPT_DEPOT_MS }); } catch (e) { res = siteReportFail(d, 'error'); } }
+      if (cancelled()) return;
+      res.readAt = Date.now(); st.byId[id] = res; delete st.retry[id];
+      _sitesReportStatusPaint();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SITE_RPT_PARALLEL, todo.length) }, worker));
+  if (SITE_RPT_STATE === st) { st.retry = {}; if (siteReportPageOpen()) _sitesReportStatusPaint(); }
+}
+function siteReportRetry(id) { return siteReportRetryMany([String(id || '')]); }
+function siteReportRetryAll() { const st = SITE_RPT_STATE; return siteReportRetryMany(st ? Object.keys(st.byId).filter(id => st.byId[id] && st.byId[id].ok === false) : []); }
 
 // ── THE FIGURES (all-sites report, step 12) ───────────────────────────────────────────────────────────────────────────────
 // v0.3.230. What step 11 read for each depot, added up with the same code Sales History and Books use (_salesSum), so a depot's row is what its own Sales History shows for the same days, with ONE difference:
@@ -6743,8 +6797,10 @@ async function siteSnapSaveFetched(id, data, opts) {
     const clone = JSON.parse(JSON.stringify(data));
     clone.installId = id;
     const savedAt = Date.now();
+    // v0.3.237: the login is remembered too (not only the Firebase session). The cloud has just confirmed this session as an admin of that depot, and the person signed in here is who is using it.
+    // A phone started with no signal may have no Firebase session at all (the SDK is not stored by the service worker), and then the login is the only thing that tells siteSnapAllows who may open the copy.
     const entry = { savedAt, dirty: false, cloudTs: typeof clone._syncTs === 'number' ? clone._syncTs : null,
-      uids: _siteCapList(prev && prev.uids, opts.uid || ''), allow: _siteCapList(prev && prev.allow, null), lic: !!licRaw };
+      uids: _siteCapList(prev && prev.uids, opts.uid || ''), allow: _siteCapList(prev && prev.allow, _siteWho(null)), lic: !!licRaw };
     await _siteSnapIdbPut(id, { v: 1, id, savedAt, data: clone, baseline: null, licenseRaw: licRaw }, entry);
     return true;
   } catch (e) { console.warn('site copy: could not keep the copy of ' + id, e); return false; }
@@ -6767,7 +6823,9 @@ async function siteSnapRefreshOthers(force) {
         let ts = null;
         try { ts = await fbGet('depots/' + e.installId + '/data/_syncTs'); } catch (x) { continue; }
         if (typeof ts === 'number' && prev.cloudTs === ts) {
-          if (m.uid && (prev.uids || []).indexOf(m.uid) < 0) await _siteSnapIdbPut(e.installId, null, Object.assign({}, prev, { uids: _siteCapList(prev.uids, m.uid) }));
+          // v0.3.237: also teach an older copy the login (see siteSnapSaveFetched), so a phone that already holds copies gets it without a download
+          const who = _siteWho(null), needUid = !!m.uid && (prev.uids || []).indexOf(m.uid) < 0, needWho = !!who && (prev.allow || []).indexOf(who) < 0;
+          if (needUid || needWho) await _siteSnapIdbPut(e.installId, null, Object.assign({}, prev, { uids: _siteCapList(prev.uids, m.uid), allow: _siteCapList(prev.allow, who) }));
           continue;                                                          // nothing changed in the cloud since the copy was made
         }
       }
@@ -7004,10 +7062,16 @@ function _sitesReportFigHtml() {
   let h = '';
 
   // what was read, and what failed
+  const busy = siteReportBusy(), offline = !(navigator.onLine && isFbConfigured()), nFail = S.failed.length;   // v0.3.237 (step 16)
   const bits = [S.loading ? 'Reading ' + (S.of - S.waiting) + ' of ' + S.of + (S.of === 1 ? ' depot' : ' depots') + '\u2026' : S.read + ' of ' + S.of + (S.of === 1 ? ' depot' : ' depots') + ' read'];
   if (cur) bits.push('amounts in ' + cur);
-  h += '<div class="iv-cap iv-mute iv-mb10">' + esc(bits.join(' \u00B7 ')) + '</div>';
-  if (!S.loading && S.failed.length) h += '<div class="iv-warn">' + (S.failed.length === 1 ? '1 depot' : S.failed.length + ' depots') + ' could not be read, so the totals leave ' + (S.failed.length === 1 ? 'it' : 'them') + ' out. The reason is under ' + (S.failed.length === 1 ? 'its name' : 'each name') + '.</div>';
+  if (anyRead && !S.loading) bits.push('as of ' + _srAsOfText(siteReportAsOf(S)));
+  h += '<div class="iv-cap iv-mute iv-mb10">' + esc(bits.join(' \u00B7 ')) + (busy ? '' : ' <button type="button" class="btn bo bsm" style="width:auto;margin-left:8px" onclick="siteReportRefresh()">Refresh</button>') + '</div>';
+  if (!S.loading && nFail) {
+    const retryAll = (nFail > 1 && !busy) ? '<button type="button" class="btn bo bsm" style="width:auto;display:block;margin-top:8px" onclick="siteReportRetryAll()">Retry all</button>' : '';
+    if (offline && S.failed.some(f => f.why === 'network')) h += '<div class="iv-warn">No internet. The report reads every other depot from the cloud, so only the depot open on this phone is in these figures. Connect to the internet, then tap Retry.' + retryAll + '</div>';
+    else h += '<div class="iv-warn">' + (nFail === 1 ? '1 depot' : nFail + ' depots') + ' could not be read, so the totals leave ' + (nFail === 1 ? 'it' : 'them') + ' out. The reason is under ' + (nFail === 1 ? 'its name' : 'each name') + '.' + retryAll + '</div>';
+  }
 
   // totals cards
   if (anyRead) {
@@ -7027,15 +7091,17 @@ function _sitesReportFigHtml() {
     const role = [d.role === 'main' ? 'Main depot' : 'Site', d.current ? 'you are here' : ''].filter(Boolean).join(' \u00B7 ');
     // Under the name: why a depot has no figures (reading, no access, no internet...) or what is missing from the ones it has. A depot that was read cleanly says nothing more.
     let line = '', warn = true;
+    const retrying = !!(st.retry && st.retry[d.installId]);
     if (!rs) { const x = _sitesReportStatusText(d); line = x ? x.text : ''; warn = false; }
-    else if (!rs.ok) { const x = _sitesReportStatusText(d); line = x ? x.text : ''; }
+    else if (!rs.ok) { const x = _sitesReportStatusText(d); line = retrying ? 'Reading\u2026' : (x ? x.text : ''); if (retrying) warn = false; }
     else {
       const w = [], nb = Math.floor(Number(rs.bad)) || 0;
       if (Object.keys(rs.partial || {}).length) w.push('Incomplete: too many records, choose a shorter period');
       if (nb) w.push(nb + (nb === 1 ? ' record' : ' records') + ' could not be read and ' + (nb === 1 ? 'is' : 'are') + ' left out');
       line = w.join(' \u00B7 ');
     }
-    const sub = '<div class="iv-cap iv-mute">' + esc(role) + '</div>' + (line ? '<div class="iv-cap iv-wn ' + (warn ? 'iv-amb' : 'iv-mute') + '">' + esc(line) + '</div>' : '');
+    const retryBtn = (rs && !rs.ok && !busy) ? '<button type="button" class="btn bo bsm" style="width:auto;margin-top:6px" data-id="' + esc(d.installId) + '" onclick="siteReportRetry(this.dataset.id)">Retry</button>' : '';
+    const sub = '<div class="iv-cap iv-mute">' + esc(role) + '</div>' + (line ? '<div class="iv-cap iv-wn ' + (warn ? 'iv-amb' : 'iv-mute') + '">' + esc(line) + '</div>' : '') + retryBtn;
     return { title: esc(d.name), sub, chip: _srPlanChip(d.installId),
       cells: f ? [_srN(f.n), _srM(f.rev), _srM(f.paid), _srM(Math.max(0, f.credit)), f.returned > 0 ? _srM(f.returned) : '<span class="iv-mute">' + _srM(0) + '</span>', share(f.rev)] : [_srDash, _srDash, _srDash, _srDash, _srDash, _srDash] };
   });
@@ -7094,7 +7160,7 @@ function _sitesReportFigHtml() {
     h += _srMore('days', SITE_RPT_DAYS_SHOWN, days.length, 'days');
   }
 
-  if (anyRead) h += '<div class="iv-cap iv-mute iv-mt6">Till sales and voids and refunds only. Priced Issue Item rows entered in the main app are in no depot\u2019s figures, so the open depot can show a little less than its own Sales History.</div>';
+  if (anyRead) h += '<div class="iv-cap iv-mute iv-mt6">' + esc(_SITE_RPT_NOTE_SCOPE) + '</div><div class="iv-cap iv-mute iv-mt6">' + esc(_SITE_RPT_NOTE_PHONE) + '</div>';   // v0.3.237: and sales not uploaded yet
   return h;
 }
 // What the chosen period covers, in words, and whether to colour it as a warning. Dates go through fmtDate.
@@ -7140,6 +7206,8 @@ function _sitesReportStatusPaint() {
   const el = document.getElementById('sites-report-fig');
   if (el) el.innerHTML = _sitesReportFigHtml();              // v0.3.233: the whole figures block (totals, depots, cash control, items, days), drawn again whenever a depot answers
 }
+// v0.3.237 (step 16): the "No internet" line follows the connection while the page is open (a depot that failed stays failed until Retry; only the banner and the buttons change).
+if (typeof window !== 'undefined' && window.addEventListener) ['online', 'offline'].forEach(ev => window.addEventListener(ev, () => { try { if (siteReportPageOpen()) _sitesReportStatusPaint(); } catch (e) {} }));
 // A new period (setPeriod / setDateRange) lands here. The period block is redrawn and the new period is read again (after a short wait, because the From and To pickers fire twice in a row). Later steps draw the figures from here.
 function _sitesReportPaint() {
   const el = document.getElementById('sites-report-period');
@@ -7200,7 +7268,7 @@ function siteReportExportModel(S) {
   const pos = v => Math.max(0, Number(v) || 0);                       // credit owed is shown as 0 or more, like the page (and Sales History) does
   const sections = [];
 
-  const meta = [['Period', _sitesReportWindowText(w).text], ['Figures read', _srWhen(S.at)], ['Depots read', S.read + ' of ' + S.of]];
+  const meta = [['Period', _sitesReportWindowText(w).text], ['As of', _srWhen(siteReportAsOf(S))], ['Depots read', S.read + ' of ' + S.of]];   // v0.3.237: the oldest read among the depots
   if (cur) meta.push(['Amounts in', cur]);
 
   // the headline figures: the page's five cards (PDF only: in the CSV they are the Total row of the Sites table)
@@ -7320,7 +7388,7 @@ function _siteReportExportReady() {
   if (!siteReportAllowed()) return null;                    // a stale button: the report is for the main depot's Admin only
   const st = SITE_RPT_STATE;
   if (!st || !st.w || st.w.state !== 'ok') { showToast('Choose the period to report on first.'); return null; }
-  if (st.loading) { showToast('Still reading the depots. Try again when it has finished.'); return null; }
+  if (siteReportBusy()) { showToast('Still reading the depots. Try again when it has finished.'); return null; }
   const S = siteReportSnapshot();
   if (!S.read) { showToast('Nothing to export: no depot could be read.'); return null; }
   return S;
@@ -8352,7 +8420,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.236';
+const SW_VERSION  = 'v0.3.238';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -12638,6 +12706,7 @@ function dbIc(n){
     sliders:'<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
     tag:'<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/>',
     close:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    back:'<path d="M19 12H5M11 6l-6 6 6 6"/>',   // v0.3.238: the Settings sub-page bar (same arrow as the pop-up pages' Back button, _MPG_BACK)
     edit:'<path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>',
     pin:'<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>',
     folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -27728,15 +27797,17 @@ function _renderSettingsMenu(role){
     <div style="height:60px"></div>`;
 }
 
+// v0.3.238 (Settings step 6): the top row of a sub-page is a bar that stays at the top while the page scrolls (.stgx-bar): a 44px back button
+// (.am-x, the same call as the old arrow: backToSettingsMenu) and the page name as plain text.
 function _renderSettingsCategoryPage(role, catId){
   const cat = (SETTINGS_CATS[role]||[]).find(c=>c.id===catId);
   if(!cat){ SETTINGS_VIEW='menu'; return _renderSettingsMenu(role); }
   const full = role==='admin' ? _renderAdminSettings() : _renderStaffSettings();
   const body = _filterSettingsHtmlByCategory(full, cat);
   return `
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer;user-select:none" onclick="backToSettingsMenu()">
-      <span style="font-size:22px">←</span>
-      <span style="font-family:var(--fh);font-weight:700;font-size:20px"><span style="color:var(--green)">${dbIc(cat.icon)}</span> ${cat.label}</span>
+    <div class="stgx-bar">
+      <button type="button" class="am-x stgx-back" aria-label="Back to Settings" onclick="backToSettingsMenu()">${dbIc('back')}</button>
+      <div class="stgx-bt" role="heading" aria-level="1">${esc(cat.label)}</div>
     </div>
     ${statusBanner()}
     ${body}
@@ -27776,6 +27847,7 @@ function _filterSettingsHtmlByCategory(fullHtml, cat){
 function openSettingsCategory(catId){
   SETTINGS_VIEW = catId;
   render(true);
+  const c = document.getElementById('content'); if (c) c.scrollTop = 0;   // v0.3.238 (Settings step 6): a page opens at its top (render(true) does it too; this also covers a draw that was skipped)
   _pushNav(3.5, 'settings-cat'); // lets the phone/browser back button return to the menu
 }
 function backToSettingsMenu(){

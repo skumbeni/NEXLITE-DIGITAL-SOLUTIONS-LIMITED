@@ -25,7 +25,55 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.235 (2026-12-04) — Books step 12: a stronger spreadsheet engine (index.html, pos.html, sw.js and the NEW file sheet.js; NO rules change)
+// Current version: v0.3.238 (2026-12-05) — Settings step 6: the sub-page bar (index.html, sw.js; NO rules change)
+//   - WHY: a Settings page opened with a plain "←" and a title that scrolled away with the page, so on a long page (Account & Security) the way back was a long scroll up.
+//   - ON THE PAGE: the top row of every Settings sub-page is now a bar that stays at the top while the page scrolls. It holds a 44px back button (the action sheet's .am-x, with a new "back" line icon in dbIc)
+//     and the page name as plain text (no icon, no emoji). The button does exactly what the old arrow did (backToSettingsMenu: one step of the phone's Back, see v0.3.212). The bar is edge to edge and covers what scrolls under it.
+//   - A page always opens at its top: openSettingsCategory scrolls to the top after drawing, as well as render(true) does.
+//   - HOW (index.html): _renderSettingsCategoryPage (markup), .stgx-bar / .stgx-back / .stgx-bt (CSS, in the v0.3.226 Settings block), dbIc('back'), openSettingsCategory.
+//     The bar's side margins (-16px) cancel .content's side padding (16px). If that padding changes, change them to match.
+//   - NOT CHANGED: the Settings menu and its rows, the section cards, the Back button and gesture, pos.html, gate.js, database_rules.json.
+//   - NOT CHECKED: in a real browser, on a phone or in the installed Android app (no browser was available). The page function was run against stand-ins and every script block still parses.
+//   - Ships on top of v0.3.237 (index.html + sw.js).
+//
+// Previous version: v0.3.237 (2026-12-05) — All-sites report, step 16: failure, offline and staleness; and switching depots with no signal checked and hardened (index.html, sw.js; NO rules change)
+//   - WHY (report): a depot that could not be read only said why. This step lets you try it again, says how old the figures are, and says plainly what the report cannot see.
+//   - ON THE PAGE (Report: all sites):
+//       1. A depot that failed keeps its own row, with the reason and a RETRY button. It reads only that depot, for the same period, and leaves the others as they are. With two or more failed depots there is also RETRY ALL (three at a time, like the first read).
+//          A 401 or 403 still reads "No access: this sign-in is not a member of this site" (this phone's sign-in is not an Admin of that site); Retry asks again but will not change the answer until the membership does.
+//       2. NO INTERNET: the report reads every depot but the open one from the cloud. With no signal a line at the top says so and that only the depot open on this phone is in the figures; it follows the connection (online / offline events) while the page is open.
+//       3. "AS OF": the line under the title now ends with the time the figures were read (HH:MM, with the date when it is not today). Every result carries readAt; the page says "as of" the OLDEST read among the depots that were read,
+//          so no figure is older than the time shown (a retry does not make the others look newer). A REFRESH button reads everything again.
+//       4. NOT UPLOADED: a note says sales a till has taken but not yet uploaded are not in the cloud, so they are not in that site's figures, except those waiting on this phone (the open depot is read from the phone).
+//          One wording (_SITE_RPT_NOTE_SCOPE, _SITE_RPT_NOTE_PHONE) serves the page and the exports.
+//       5. While anything is being read (the first read, a retry, retry all), Retry, Refresh and the CSV / PDF buttons wait. A retry belongs to the read it started in: a new period, a refresh, a switch or closing the page drops its answer.
+//          The exports now say "As of" (the same oldest read) instead of "Figures read".
+//   - HOW (index.html): siteReportRun stamps readAt on each result. New: siteReportBusy, siteReportAsOf, _srAsOfText, siteReportRefresh, siteReportRetryMany (retry, retry all), and a connection listener that repaints the page. _sitesReportFigHtml draws the line, banner, buttons and notes.
+//   - SWITCHING WITH NO SIGNAL (built in v0.3.223, now checked): the real switch functions were run with the internet off against a stand-in for the phone's storage. Main to site, site to main, what was typed at a site with no signal
+//     still there on the next visit, a weak signal (online but every request fails: opens from the copy), and no copy at all (stays where you are, still signed in, with the message "not on this phone yet") all behave. Nothing is read from the cloud with no signal.
+//   - FOUND AND FIXED: a copy of a depot downloaded in the background (siteSnapRefreshOthers, or the download a switch makes) remembered only the Firebase session that was confirmed. A phone started with NO signal can have no Firebase session at all
+//     (the Firebase scripts are not kept by the service worker), and then a copy that had never been visited could not be opened: "not on this phone yet", although it was. siteSnapAllows already accepted the remembered LOGIN (depot:username)
+//     as the second key; siteSnapSaveFetched now writes it too. Copies already on a phone get it from the next refresh with signal (one tiny read, no download). A different login on the same phone is still not let in.
+//   - NOT CHANGED: a depot still needs to have been opened or listed once with signal (the copy is made 6 seconds after you sign in, or when the switcher opens). With a WEAK signal (the phone thinks it is online) the switch waits for the
+//     sync's own time limits before it uses the copy; it is not cut short because a sync that is still running while the depot is swapped could write to the wrong depot. Rules, sync, licences, pos.html, gate.js, sales.js, shifts.js, returns.js, database_rules.json.
+//   - NOT CHECKED: on a phone or in the installed Android app, with a real IndexedDB, or with a real weak signal. The report code and the switch code were run against sample data and stand-ins (retry, retry all, a retry overtaken by a new read,
+//     a closed page, offline, as-of with a retry, both layouts; main to site and back with and without the Firebase session, an old copy upgraded, another login refused) and every script block still parses.
+//   - Ships on top of v0.3.235 (index.html + sw.js). v0.3.236 (exports, below) is part of this release.
+//
+// Previous version: v0.3.236 (2026-12-05) — All-sites report, step 15: exports (index.html, sw.js; NO rules change)
+//   - WHY: the report could only be read on screen. Two buttons at the bottom of the page, next to Close: CSV and PDF.
+//   - CSV: a real file (like the item list's; _csvDownload() only opens a table as a PDF, so it was not used). Needs export_csv (Growth and up). One list of tables, the same as the page but not folded:
+//     Sites (one row per depot, with plan and a Note column for a depot that was not read or is incomplete, and a Total row), Paid by way of payment, Cash control, Shifts still open (all of them), Top items (all of them), By day (newest first).
+//     Numbers are plain (1830.00, no thousands marks) so a spreadsheet reads them as numbers. A cell that starts with = + - @ is written with a ' in front, because item, cashier and depot names come from the sites.
+//     File name: <company>_All_Sites_Report_<from>_to_<to>_<today>.csv.
+//   - PDF: through _getBrandedHeader and _pdfPrint, A4 landscape (the Sites table has ten columns). Needs export_pdf_summary (Growth and up). The same tables plus a Totals line at the top; the item list stops at 50 and says so (the CSV has them all);
+//     a Note column that is empty all the way down is left out. Every name from data goes through esc(); the print title goes through _beSafeTitle.
+//   - Both are made from ONE model (siteReportExportModel) worked out from siteReportSnapshot(), so the file, the printout and the page cannot disagree. They wait until every depot has answered and need at least one depot read.
+//     They carry the period, "as of", how many depots were read, the depots that are not in the totals and why, and the two notes about what the figures do not include.
+//   - Without the plan, the upgrade prompt opens (as for every export). It replaces the report page, so a Free-plan owner who taps Maybe Later reopens the report from My Sites.
+//   - NOT CHECKED: the printout was not rendered in a browser (only its HTML was checked: escaping, landscape, totals rows, column alignment, the item cap); on a phone, the download and the print dialog.
+//
+// Previous version: v0.3.235 (2026-12-04) — Books step 12: a stronger spreadsheet engine (index.html, pos.html, sw.js and the NEW file sheet.js; NO rules change)
 //   - WHY: the sheet's formulas were worked out by a text-replace trick that could not nest functions, gave a blank for most mistakes and knew eight functions. And a sheet had no undo, no copy and paste, no sort, no filter and no totals.
 //   - NEW FILE sheet.js: the spreadsheet engine, shared like gate.js and sales.js. UPLOAD IT next to index.html and pos.html. It reads a formula with a real parser (no eval, no Function) and is the ONLY place formulas are worked out, so the
 //     Books editor and the till's Documents reader show the same figures. It also holds how a number or date LOOKS in a cell with a format (moved here from index.html so the till can use it). If it is missing the app still starts: a sheet says
@@ -3773,7 +3821,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.235';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.238';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
