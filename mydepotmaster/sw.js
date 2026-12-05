@@ -25,7 +25,68 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.238 (2026-12-05) — Settings step 6: the sub-page bar (index.html, sw.js; NO rules change)
+// Current version: v0.3.241 (2026-12-05) — Settings step 9: one pattern for the buttons of every card, no emoji on them (index.html, sw.js; NO rules change)
+//   - WHY: the buttons in the Settings cards carried emoji, used three greens (solid .bg, the accent .ba, and a plain button), and ranged from small 38px buttons to 48px ones, so no two cards looked alike.
+//   - ON THE PAGES: no emoji on any Settings button: 42 buttons carrying 35 different labels (Remove Logo, Show All Widgets, Save Recovery PIN, Export Backup, Test Connection, Set Up Fingerprint, Install App ... ), the three theme buttons (Dark / Auto / Light, and "Appearance" without the palette),
+//       and the words the code writes back onto a button while it works ("Syncing…", "Downloading…", "Testing…", "Setting up…"). Back to main depot and Add a site (My Sites and the switcher) lose their arrow and plus. The words, capitals and what each button does are unchanged, so the guide's names for them stay true.
+//       The main action of a card is solid green and every other action is an outline: Update password and Install app were the accent colour (.ba), now solid green; Update exchange rate was a plain button, now an outline;
+//       Export backup (Data management) and Upload to cloud (Cloud data protection) are now the green main button of their card, with Restore backup and Download from cloud as outlines. A destructive button stays red.
+//       Every button in a Settings card is at least 48px tall at the body text size. A small action inside a row (Open a site, an offer's Switch, Edit and Delete) is 44px (.stgx-s).
+//   - HOW: CSS .stgx .card .btn and .stgx .card .btn.stgx-s next to the step 8 rules; the label strings in the card generators; the four functions that write a label back (forceFbSync, forceCloudRestore, testFirebaseConnection, bioSetupAndRefresh).
+//       Scoped to .stgx: the same cards also appear in the Staff tab and the set-up screens, which keep their button sizes (they do lose the emoji, because the words are the card's).
+//   - NOT CHANGED, ON PURPOSE: a card that holds several settings, each saved on its own (Display preferences, Staff & records policy), keeps one Save beside each field. One button row at the bottom would have to save settings the person did not touch,
+//       and the currency Save converts every stored figure. The paragraphs that open several cards and the small grey hints (11 to 17px) are step 16; the logo and colour controls and the text-size Reset are step 10; "Delete My Account" and the other account buttons are step 13.
+//       Emoji that are not on a button stay: the lock after Branding and Cloud data protection's cloud (step 12), the dashboard widget icons, the tick and cross in result lines and toasts, and pop-up titles ("Export Audit Log").
+//   - TESTS (run in a sandbox, not shipped): the buttons of the 16 Settings card generators before and after: same count, every one keeps its handler, none keeps an emoji or symbol, the words match, and only the intended classes changed; at most one solid green button in each single-purpose card;
+//       the script that writes labels back no longer writes an emoji; the CSS is balanced and present once; index and sw.js carry the same version; every script block parses.
+//   - NOT CHECKED: on a phone or in a browser: the look (the 48px height, a Save beside a taller field, light and dark) was not seen. The Staff tab and set-up screens were not opened.
+//   - STILL TO DO in the Settings list: steps 10 to 17.
+//   - Ships on top of v0.3.240 (index.html + sw.js; pos.html is unchanged).
+//
+// Previous version: v0.3.240 (2026-12-05) — Settings step 8: section titles in sentence case, each with one grey line under it (index.html, sw.js; NO rules change)
+//   - WHY: the titles inside a Settings page were 15px capitals with wide letter-spacing, in the same grey as the text under them, so they shouted and did not stand out from it.
+//   - ON THE PAGES: a title is now sentence case ("Change password", "Role permissions", "Staff & records policy"; an acronym keeps its capitals: "Manager PIN", "Recovery PIN"), 17px bold in the strong text colour,
+//       with ONE grey line (15px) under it that says what the section is for ("Set a new password for an account", "Unlocks the till when a cashier steps away", "Automatic backup to the cloud").
+//       All 29 titles a Settings page can show have one (28 sections, and "Login history \u2014 all accounts" next to "Login history", each with its own line). A line is about 45 characters or fewer, so it fits one line on a 360px phone.
+//       An emoji or lock beside a title stays where it is ("\u2601\ufe0f Cloud data protection", "Branding \ud83d\udd12"): the lock becomes a Pro badge in step 12.
+//   - HOW: CSS .stgx .sh and .stgx-sd, next to the sub-page bar rules. _STGX_SECTIONS maps a title as the generator writes it to its sentence-case words and its line; _stgxDressTitle / _stgxDressIn apply it.
+//       _filterSettingsHtmlByCategory dresses every title it keeps (a title of its own, and the two titles inside the Plan card's wrapper). The Plan card repaints itself when the licence status or a price changes without going through
+//       the filter, so that repaint dresses its titles again; dressing twice never adds a second line.
+//       It is done when a page is built, by the words of the title, so no card's markup or logic changed, the matching of titles to pages still uses the titles as written, and a title that is not in the list is left as it was.
+//       The CSS is scoped to .stgx: the same cards also appear in the Staff tab and the set-up screens (the Change Password card, for one), and there a title keeps its old look.
+//   - NOT CHANGED: every card's contents; the page menu and bar (steps 1 to 7); field labels inside the cards (.fl) are still capitals; several cards still open with their own paragraph under the new line (Manager PIN, Till discounts,
+//       Wholesale prices, Promotions, Dashboard Widgets, Recovery PIN and others). Tidying those is step 9. The guide and other texts name pages and sections by the old Title Case ("Settings > Till rules > Manager PIN"); the page names
+//       are unchanged, and a section title now reads in sentence case ("Display preferences" where the text says "Display Preferences"), which is the same words.
+//   - TESTS (run in a sandbox, not shipped): the real _filterSettingsHtmlByCategory, _stgxDressTitle and _stgxDressIn on a stand-in DOM, with a page built like the generators' (every title followed by its card, the Plan wrapper with two titles,
+//       an emoji title, the footer): every admin and staff page shows only its own titles, each in sentence case with exactly one line right after it and before its card; the two login history titles get different lines;
+//       an unknown title is left alone; dressing twice adds nothing; the footer is still dropped. The list was compared with the titles the Settings generators really write (29 and 29, none missing, none extra). Every script block still parses.
+//   - NOT CHECKED: on a phone or in a browser: the stand-in DOM is not the browser's own, and the look (sizes, spacing, light and dark) was not seen. A line under a title is the one place a long title in a large text size could wrap.
+//   - STILL TO DO in the Settings list: steps 9 to 17.
+//   - Ships on top of v0.3.239 (index.html + sw.js; pos.html is unchanged).
+//
+// Previous version: v0.3.239 (2026-12-05) — Settings step 7: "Account & Security" is split into Sign-in, Team and Till rules (index.html, pos.html, sw.js; NO rules change)
+//   - WHY: Account & Security held eleven sections on one page: how you sign in, who else can and what they may do, and the till's own safeguards, all in a row. Now each is a page of its own.
+//   - ADMIN MENU: Account: Sign-in, Team, My Sites. Business: Company & Billing, Till rules, Promotions. This device: Appearance, Printer. Data & support: Data & Backup, Help & About.
+//       Sign-in = Change Password, Recovery PIN, Recovery Email, Fingerprint Login, Stay Signed In.   Team = User Accounts, Role Permissions, Login History (all accounts).   Till rules = Manager PIN, Till discounts, Wholesale prices.
+//       Each row shows its state: Sign-in "Fingerprint: On · Stay signed in: 30 days" (as before), Team "3 user accounts" (or "Only your account so far"), Till rules "Manager PIN: Set · Discounts: On · Wholesale: Off".
+//   - STAFF MENU (Manager, Cashier, Staff), the same split: Preferences and Printer as before, then Sign-in (Change Password, Recovery Email, Fingerprint Login, Stay Signed In and Login History, which for them is their own last three sign-ins),
+//       Till rules (Manager PIN: shown only to a person who can hold a PIN, so an Admin or Manager; a Cashier or Staff login never sees an empty page) and Help & About (the four help sections that sat in "Account & Help").
+//       There is no Team page for them: they have no user accounts or permissions to manage.
+//   - ORDER ON THE PAGES: a page shows its sections in the order of _renderAdminSettings, so three include lines were moved (no section's markup changed) to give Sign-in: Change Password, Recovery PIN, Recovery Email, Fingerprint Login, Stay Signed In
+//       and Team: User Accounts, Role Permissions, Login History. Before the move the Team page would have opened with the long all-accounts login list and Sign-in with Fingerprint Login. Every other page keeps its order.
+//   - HOW: SETTINGS_CATS (two entries become three, staff list rebuilt); new optional `when` on a category, honoured by _renderSettingsMenu (row hidden) and _renderSettingsCategoryPage (a stale page opens the menu); _STG_LEGACY_CATS maps the old ids
+//       'account-security' and 'account-help' to 'sign-in', so a Settings view restored from before this update, or an old link, opens a real page; _stgxStatus gets 'team' and 'till-rules' and drops the two old ids.
+//   - EVERY TEXT THAT NAMES A PAGE WAS UPDATED: the guide's steps (protect the admin login, create logins, set the Manager PIN and till rules, change your password, when someone leaves, contact support) and its "Open ..." buttons (set_account is now "Open Sign-in";
+//       new set_team and set_till), the recovery messages on the login screen (Recovery Email, Recovery PIN), the first-run line about adding users, the "ask your Admin to link it" message, the Login History comment, and in pos.html the three help lines that said
+//       "Settings > Till discounts / Wholesale prices / Manager PIN" (now "Settings > Till rules > ..."). Contact & Support is now "Settings → Help & About" for Admin, Manager and Staff alike (it was Account & Help for the last two).
+//   - NOT CHANGED: the markup and logic of every section, every other page's contents, Settings steps 1 to 6, the all-sites report, licences, gate.js, sales.js, shifts.js, returns.js, database_rules.json.
+//   - TESTS: test_settings7.js (the three pages and the staff pages against the sections the app really builds, every section on exactly one page, the order, the guards, the old ids, the menu and the status lines for each role, that no text names a page that no longer exists,
+//       version stamps, that every script block still parses).
+//   - NOT CHECKED: on a phone, and with the real page filter in a browser: the filter's logic is untouched and the tests ran it on a stand-in DOM.
+//   - STILL TO DO in the Settings list: steps 8 to 17.
+//   - Ships on top of v0.3.238 (index.html + pos.html + sw.js).
+//
+// Previous version: v0.3.238 (2026-12-05) — Settings step 6: the sub-page bar (index.html, sw.js; NO rules change)
 //   - WHY: a Settings page opened with a plain "←" and a title that scrolled away with the page, so on a long page (Account & Security) the way back was a long scroll up.
 //   - ON THE PAGE: the top row of every Settings sub-page is now a bar that stays at the top while the page scrolls. It holds a 44px back button (the action sheet's .am-x, with a new "back" line icon in dbIc)
 //     and the page name as plain text (no icon, no emoji). The button does exactly what the old arrow did (backToSettingsMenu: one step of the phone's Back, see v0.3.212). The bar is edge to edge and covers what scrolls under it.
@@ -3821,7 +3882,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.238';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.241';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
