@@ -1823,6 +1823,28 @@ body.light .ug-ghost{color:var(--text);}
    Scoped to .stgx: the same cards also appear in the Staff tab and the set-up screens, which keep their button sizes. */
 .stgx .card .btn{min-height:48px;font-size:var(--db-body);}
 .stgx .card .btn.stgx-s{min-height:44px;font-size:var(--db-cap);}
+/* v0.3.242 (Settings step 11): what a save says. One look in every card, set by the helpers above the first save handler (_fbOk, _fbErr, _fbInfo, _fbField, _fbBusy).
+   Result of a save: .stgx-fb under the Save button (green "Saved ✓", red for a failure, grey for "Fetching…"). A wrong field: .stgx-fe under the field, and the field is outlined (.stgx-bad).
+   A button that is working is .stgx-busy and disabled. Not scoped to .stgx: the same cards also appear in the Staff tab and the set-up screens, and the helpers run there too.
+   (--db-* are defined only inside .stgx, so each use carries a fallback.) */
+.stgx-fb{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:10px;padding:10px 12px;border:1px solid;border-radius:var(--radius-sm);font-size:var(--db-body,17px);line-height:1.4;}
+.stgx-fb b{font-weight:700;}
+.stgx-fb span{flex-basis:100%;font-size:var(--db-cap,15px);color:var(--text);}
+.stgx-ok{background:var(--green-soft);border-color:var(--green-line);color:var(--green);}
+.stgx-err{background:var(--red-soft);border-color:var(--red-line);color:var(--red);}
+.stgx-nc{background:var(--surface);border-color:var(--border);color:var(--muted);}
+.stgx-fe{margin-top:6px;font-size:var(--db-cap,15px);line-height:1.4;color:var(--red);}
+.fi.stgx-bad{border-color:var(--red);}
+.stgx-busy{opacity:.55;cursor:progress;}
+/* v0.3.243 (Settings step 13): the danger zone, the last card of Data & Backup. A red outline round the card, one short warning, then each action that cannot be undone with its own
+   line saying what it does and an outline red button (a destructive action is never the solid green one). Scoped to .stgx like the other Settings cards. */
+.stgx .stgx-dz{border:1.5px solid var(--red);}
+.stgx-dzw{font-size:var(--db-cap,15px);font-weight:700;color:var(--red);line-height:1.45;margin-bottom:12px;}
+.stgx-dzr + .stgx-dzr{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
+.stgx-dzt{font-size:var(--db-body,17px);font-weight:700;color:var(--white);}
+.stgx-dzd{font-size:var(--db-cap,15px);color:var(--muted);line-height:1.45;margin:2px 0 10px;}
+.stgx .card .btn.stgx-dzb{background:transparent;border:1.5px solid var(--red);color:var(--red);box-shadow:none;}
+.stgx .card .btn.stgx-dzb:active{background:var(--red-soft);}
 /* shared classes used inside the dashboard, brought onto the same scale */
 .dash-pro .sh{text-transform:none;letter-spacing:0;font-size:var(--db-cap);}
 .dash-pro .warn{border-radius:var(--db-rc);font-size:var(--db-body);}
@@ -7789,21 +7811,21 @@ function _renderEmailCard() {
         Messages come from ${esc(SUPPORT_EMAIL)}.
       </div>
       ${status}
-      <div id="rec-email-set-msg"></div>
       <div class="fw"><div class="fl">Email Address</div>
         <input class="fi" type="email" id="rec-email-new" placeholder="your@email.com" autocapitalize="none" autocomplete="email" spellcheck="false" style="text-transform:none" value="${esc(cur.email)}"/>
       </div>
       <button class="btn bg" onclick="saveMyEmail()">Save Email</button>
       ${cur.email && !cur.verified ? `<button class="btn bo" style="margin-top:8px" onclick="evOpen('verify')">Verify now</button>` : ''}
+      <div id="rec-email-set-msg"></div>
     </div>`;
 }
 function saveMyEmail() {
   const raw = (document.getElementById('rec-email-new')?.value || '').trim().toLowerCase();
-  const msg = document.getElementById('rec-email-set-msg'); if (msg) msg.innerHTML = '';
-  if (!_emailOk(raw)) { if (msg) msg.innerHTML = '<div class="err-box">⚠️ Enter a valid email address.</div>'; return; }
+  _fbClear('rec-email-set-msg');
+  if (!_emailOk(raw)) { _fbField('rec-email-new', 'Enter a valid email address.'); return; }
   const apply = () => {
     if (raw !== _myEmail().email) _saveMyEmailRaw(raw);
-    if (!_myEmail().verified) evOpen('verify'); else showToast('✅ Email saved');
+    if (!_myEmail().verified) evOpen('verify'); else _fbOk('rec-email-set-msg');
   };
   if (USER && USER.role === 'admin') requireAdminPassword('set recovery email', apply); else apply();
 }
@@ -8431,7 +8453,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.241';
+const SW_VERSION  = 'v0.3.243';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -10439,17 +10461,19 @@ async function saveRecoveryPin() {
   if (!requireAdmin('set recovery PIN')) return;
   const p1  = document.getElementById('rec-pin-new')?.value  || '';
   const p2  = document.getElementById('rec-pin-conf')?.value || '';
-  const msg = document.getElementById('rec-pin-set-msg');
-  msg.innerHTML = '';
-  if (p1.length < 6)       { msg.innerHTML='<div class="err-box">PIN must be at least 6 digits.</div>'; return; }
-  if (!/^\d+$/.test(p1))   { msg.innerHTML='<div class="err-box">PIN must contain digits only.</div>'; return; }
-  if (p1 !== p2)            { msg.innerHTML='<div class="err-box">PINs do not match.</div>'; return; }
+  _fbClear('rec-pin-set-msg');
+  if (p1.length < 6)       { _fbField('rec-pin-new', 'PIN must be at least 6 digits.'); return; }
+  if (!/^\d+$/.test(p1))   { _fbField('rec-pin-new', 'PIN must contain digits only.'); return; }
+  if (p1 !== p2)            { _fbField('rec-pin-conf', 'PINs do not match.'); return; }
   requireAdminPassword('set recovery PIN', async ()=>{
-    const hashed = await hashPassword(p1);
-    updateData(d => ({...d, recoveryPin: hashed}));
-    msg.innerHTML = '<div class="ok-msg">✅ Recovery PIN saved! Keep it somewhere safe.</div>';
-    document.getElementById('rec-pin-new').value  = '';
-    document.getElementById('rec-pin-conf').value = '';
+    _fbBusy('saveRecoveryPin()', true);
+    try {
+      const hashed = await hashPassword(p1);
+      updateData(d => ({...d, recoveryPin: hashed}));
+    } catch(e) { _fbBusy('saveRecoveryPin()', false); _fbErr('rec-pin-set-msg', 'Could not save the PIN: ' + ((e && e.message) || 'try again.')); return; }
+    _fbBusy('saveRecoveryPin()', false);
+    ['rec-pin-new', 'rec-pin-conf'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    _fbOk('rec-pin-set-msg', 'Keep it somewhere safe.');
   });
 }
 
@@ -27105,11 +27129,11 @@ function _renderChangePasswordCard(){
   return `
     <div class="sh">Change Password</div>
     <div class="card">
-      <div id="pw-msg"></div>
       <div class="fw"><div class="fl">Account</div><select class="fi" id="pw-target">${DATA.users.filter(u=>USER.role==='admin'||u.username===USER.username).map(u=>`<option value="${esc(u.username)}">${esc(u.username)} (${roleLabel(u.role)})</option>`).join('')}</select></div>
       <div class="fw"><div class="fl">New Password</div><input class="fi" type="password" id="pw-new"/></div>
       <div class="fw"><div class="fl">Confirm Password</div><input class="fi" type="password" id="pw-conf"/></div>
       <button class="btn bg" onclick="changePw()">Update Password</button>
+      <div id="pw-msg"></div>
     </div>`;
 }
 
@@ -27120,7 +27144,6 @@ function _renderChangePasswordCard(){
 // a different thing from the admin's Recovery PIN, which resets a forgotten admin password.
 function _myUserRec(){ return (DATA.users||[]).find(u=>u.username===(USER||{}).username)||null; }
 function _canHoldPin(){ return !!USER&&(USER.role==='admin'||isManagerRole()); }
-function _mpinMsg(html){ const m=document.getElementById('mpin-msg'); if(m) m.innerHTML=html; }   // looked up when called: updateData() re-renders the card
 function _renderManagerPinCard(){
   if(!_canHoldPin()) return '';
   const me=_myUserRec(), has=!!(me&&me.pin&&me.pin.h);
@@ -27135,12 +27158,12 @@ function _renderManagerPinCard(){
       </div>
       ${has?`<div class="ok-msg" style="margin-bottom:12px">✅ You have a PIN${when?` (set ${esc(when)})`:''}. Enter a new one below to change it.</div>`
            :`<div class="warn" style="margin-bottom:12px">⚠️ You have not set a PIN yet.</div>`}
-      <div id="mpin-msg"></div>
       <div class="fw"><div class="fl">Your account password</div><input class="fi" type="password" id="mpin-pw" autocomplete="current-password"/></div>
       <div class="fw"><div class="fl">New PIN (4 to 6 digits)</div><input class="fi" type="password" id="mpin-new" inputmode="numeric" maxlength="6" autocomplete="one-time-code"/></div>
       <div class="fw"><div class="fl">Confirm PIN</div><input class="fi" type="password" id="mpin-conf" inputmode="numeric" maxlength="6" autocomplete="one-time-code"/></div>
       <button class="btn bg" onclick="saveManagerPin()">Save My PIN</button>
       ${has?`<button class="btn bo" style="margin-top:8px;width:100%" onclick="removeManagerPin()">Remove my PIN (enter your password above)</button>`:''}
+      <div id="mpin-msg"></div>
       ${USER.role==='admin'?`
       <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px">
         <label style="display:flex;gap:12px;align-items:flex-start;font-size:17px;line-height:1.5;cursor:pointer">
@@ -27162,37 +27185,46 @@ async function _mpinCheckPassword(){
 async function saveManagerPin(){
   if(!_canHoldPin()) return;
   const p1=document.getElementById('mpin-new')?.value||'', p2=document.getElementById('mpin-conf')?.value||'';
-  if(!Gate.pinValid(p1)) return _mpinMsg('<div class="err-box">PIN must be 4 to 6 digits, numbers only.</div>');
-  if(p1!==p2) return _mpinMsg('<div class="err-box">PINs do not match.</div>');
-  const chk=await _mpinCheckPassword();
-  if(!chk.ok) return _mpinMsg(`<div class="err-box">${esc(chk.err)}</div>`);
-  let rec; try{ rec=await Gate.pinRecord(p1); }catch(e){ return _mpinMsg(`<div class="err-box">${esc((e&&e.message)||'Could not save the PIN on this phone.')}</div>`); }
-  const who=USER.username;
-  updateData(d=>({...d,users:d.users.map(u=>u.username===who?{...u,pin:rec}:u)}));
-  logAuditEvent('UPDATE','Manager PIN',`PIN set for ${who}`);
-  _mpinMsg('<div class="ok-msg">✅ PIN saved.</div>');
+  _fbClear('mpin-msg');
+  if(!Gate.pinValid(p1)){ _fbField('mpin-new','PIN must be 4 to 6 digits, numbers only.'); return; }
+  if(p1!==p2){ _fbField('mpin-conf','PINs do not match.'); return; }
+  _fbBusy('saveManagerPin()',true);
+  try{
+    const chk=await _mpinCheckPassword();
+    if(!chk.ok){ _fbField('mpin-pw',chk.err); return; }
+    let rec; try{ rec=await Gate.pinRecord(p1); }catch(e){ _fbErr('mpin-msg',(e&&e.message)||'Could not save the PIN on this phone.'); return; }
+    const who=USER.username;
+    updateData(d=>({...d,users:d.users.map(u=>u.username===who?{...u,pin:rec}:u)}));
+    logAuditEvent('UPDATE','Manager PIN',`PIN set for ${who}`);
+    _fbOk('mpin-msg');
+  } finally { _fbBusy('saveManagerPin()',false); }
 }
 async function removeManagerPin(){
   if(!_canHoldPin()) return;
   const me=_myUserRec();
-  if(!(me&&me.pin)) return _mpinMsg('<div class="err-box">You have no PIN to remove.</div>');
-  const chk=await _mpinCheckPassword();
-  if(!chk.ok) return _mpinMsg(`<div class="err-box">${esc(chk.err)}</div>`);
-  const who=USER.username;
-  updateData(d=>({...d,users:d.users.map(u=>{ if(u.username!==who) return u; const {pin,...rest}=u; return rest; })}));
-  logAuditEvent('DELETE','Manager PIN',`PIN removed for ${who}`);
-  const none=!Gate.pinHolders(DATA).length&&!!(DATA.depotInfo||{}).tillExitPin;
-  _mpinMsg(`<div class="ok-msg">✅ PIN removed.</div>${none?'<div class="warn" style="margin-top:8px">⚠️ No PINs are set now, so the till will not ask for one.</div>':''}`);
+  _fbClear('mpin-msg');
+  if(!(me&&me.pin)){ _fbErr('mpin-msg','You have no PIN to remove.'); return; }
+  _fbBusy('removeManagerPin()',true,'Removing…');
+  try{
+    const chk=await _mpinCheckPassword();
+    if(!chk.ok){ _fbField('mpin-pw',chk.err); return; }
+    const who=USER.username;
+    updateData(d=>({...d,users:d.users.map(u=>{ if(u.username!==who) return u; const {pin,...rest}=u; return rest; })}));
+    logAuditEvent('DELETE','Manager PIN',`PIN removed for ${who}`);
+    const none=!Gate.pinHolders(DATA).length&&!!(DATA.depotInfo||{}).tillExitPin;
+    _fbOk('mpin-msg','',{title:'PIN removed ✓',html:none?'<div class="warn" style="margin-top:8px">⚠️ No PINs are set now, so the till will not ask for one.</div>':''});
+  } finally { _fbBusy('removeManagerPin()',false); }
 }
 function setTillExitPin(on){
   if(!USER||USER.role!=='admin') return;
   if(on&&!Gate.pinHolders(DATA).length){
     const cb=document.getElementById('mpin-req'); if(cb) cb.checked=false;
-    return _mpinMsg('<div class="err-box">Set a PIN first (yours, or ask a manager to set theirs), then switch this on.</div>');
+    _fbErr('mpin-msg','Set a PIN first (yours, or ask a manager to set theirs), then switch this on.');
+    return;
   }
   updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),tillExitPin:!!on}}));
   logAuditEvent('UPDATE','Till exit PIN',on?'Required to leave the till while a shift is open':'Not required');
-  _mpinMsg(`<div class="ok-msg">✅ ${on?'The till will ask for a manager PIN before a cashier can leave it.':'The till will no longer ask for a PIN.'}</div>`);
+  _fbOk('mpin-msg',on?'The till will ask for a manager PIN before a cashier can leave it.':'The till will no longer ask for a PIN.');
 }
 
 // ── PRINTER SETTINGS (built-in thermal printer on POS terminals) ────────────────────────────────────────
@@ -27252,7 +27284,6 @@ function _renderTillDiscountCard(){
       <div style="font-size:17px;color:var(--muted);margin-bottom:12px;line-height:1.7">
         Let the till give a discount on a whole basket, as a percentage or an amount. A Cashier or Staff login can give up to the first limit on their own. More than that, up to the second limit, needs a manager's PIN. Nobody can go past the second limit. Admin and Manager logins can give up to the second limit themselves. Every discount is saved on the sale with who allowed it.
       </div>
-      <div id="tdisc-msg"></div>
       <label style="display:flex;gap:12px;align-items:flex-start;font-size:17px;line-height:1.5;cursor:pointer;margin-bottom:12px">
         <input type="checkbox" id="tdisc-on" ${pol.on?'checked':''} style="width:24px;height:24px;flex-shrink:0;margin-top:2px"/>
         <span>Allow discounts at the till</span>
@@ -27261,20 +27292,24 @@ function _renderTillDiscountCard(){
       <div class="fw"><div class="fl">Nobody may give more than (%, even with a PIN)</div><input class="fi" type="number" id="tdisc-max" inputmode="decimal" min="0" max="${Sales.DISC_MAX_PCT}" step="0.01" value="${Sales.pctText(pol.maxBP)}"/></div>
       ${pol.on&&noPin?`<div class="warn" style="margin-bottom:12px">⚠️ No manager PIN is set, so a discount above the cashier limit cannot be approved. Set a PIN under Manager PIN above.</div>`:''}
       <button class="btn bg" onclick="saveTillDiscounts()">Save discount limits</button>
+      <div id="tdisc-msg"></div>
     </div>`;
 }
-function _tdMsg(html){ const m=document.getElementById('tdisc-msg'); if(m) m.innerHTML=html; }   // looked up when called: updateData() re-renders the card
 function saveTillDiscounts(){
   if(!USER||USER.role!=='admin') return;
   const on=!!document.getElementById('tdisc-on')?.checked, hi=Sales.DISC_MAX_PCT;
   const rd=id=>{ const v=String(document.getElementById(id)?.value||'').trim(), n=Number(v); return v!==''&&isFinite(n)?n:NaN; };
   const cap=rd('tdisc-cap'), max=rd('tdisc-max');
-  if(!(cap>=0&&cap<=hi)||!(max>=0&&max<=hi)) return _tdMsg(`<div class="err-box">Type each limit as a percentage from 0 to ${hi}.</div>`);
-  if(max<cap) return _tdMsg('<div class="err-box">The maximum cannot be lower than the cashier limit.</div>');
+  _fbClear('tdisc-msg');
+  const range=`Type a percentage from 0 to ${hi}.`; let bad=false;
+  if(!(cap>=0&&cap<=hi)){ _fbField('tdisc-cap',range); bad=true; }
+  if(!(max>=0&&max<=hi)){ _fbField('tdisc-max',range); bad=true; }
+  if(bad) return;
+  if(max<cap){ _fbField('tdisc-max','The maximum cannot be lower than the cashier limit.'); return; }
   const r2=x=>Math.round(x*100)/100, noPin=!Gate.pinHolders(DATA).length;
   updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),discountOn:on,discountCapPct:r2(cap),discountMaxPct:r2(max)}}));
   logAuditEvent('UPDATE','Till discounts',on?`On · cashier limit ${r2(cap)}% · maximum ${r2(max)}%`:'Off');
-  _tdMsg(`<div class="ok-msg">✅ ${on?`The till will offer discounts: a cashier up to ${r2(cap)}%, a manager PIN up to ${r2(max)}%.`:'The till will not offer discounts.'}</div>${on&&noPin?'<div class="warn" style="margin-top:8px">⚠️ No manager PIN is set yet, so cashiers cannot go above their own limit.</div>':''}`);
+  _fbOk('tdisc-msg',on?`The till will offer discounts: a cashier up to ${r2(cap)}%, a manager PIN up to ${r2(max)}%.`:'The till will not offer discounts.',{html:on&&noPin?'<div class="warn" style="margin-top:8px">⚠️ No manager PIN is set yet, so cashiers cannot go above their own limit.</div>':''});
 }
 
 // ── WHOLESALE PRICES (till roadmap step 27) ────────────────────────────────
@@ -27292,7 +27327,6 @@ function _renderWholesaleCard(){
       <div style="font-size:17px;color:var(--muted);margin-bottom:12px;line-height:1.7">
         Sell the same item at a lower wholesale price. Set each item's wholesale price in the <b style="color:var(--text)">Price List</b> or in its details, and mark regular wholesale buyers as <b style="color:var(--text)">Wholesale customer</b> in Contacts. At the Till a sale is wholesale when the cashier chooses it, when a wholesale customer is chosen, or by itself once an item's "wholesale from" quantity is reached. A wholesale price is only used where it is lower than the retail price, and it is never added on top of an offer: the customer gets whichever is cheaper. Every wholesale sale is saved with who allowed it.
       </div>
-      <div id="twl-msg"></div>
       <label style="display:flex;gap:12px;align-items:flex-start;font-size:17px;line-height:1.5;cursor:pointer;margin-bottom:12px">
         <input type="checkbox" id="twl-on" ${pol.on?'checked':''} style="width:24px;height:24px;flex-shrink:0;margin-top:2px"/>
         <span>Allow wholesale prices at the till</span>
@@ -27302,15 +27336,15 @@ function _renderWholesaleCard(){
       <div style="font-size:16px;color:var(--muted);margin:2px 0 12px">${nItems} item${nItems===1?' has':'s have'} a wholesale price · ${nCust} wholesale customer${nCust===1?'':'s'}</div>
       ${pol.on&&!pol.anyone&&noPin?`<div class="warn" style="margin-bottom:12px">⚠️ No manager PIN is set, so a cashier cannot make a sale wholesale (a wholesale customer can still be chosen). Set a PIN under Manager PIN above.</div>`:''}
       <button class="btn bg" onclick="saveWholesaleSettings()">Save wholesale settings</button>
+      <div id="twl-msg"></div>
     </div>`;
 }
-function _twlMsg(html){ const m=document.getElementById('twl-msg'); if(m) m.innerHTML=html; }   // looked up when called: updateData() re-renders the card
 function saveWholesaleSettings(){
   if(!USER||USER.role!=='admin') return;
   const on=!!document.getElementById('twl-on')?.checked, by=document.getElementById('twl-by')?.value==='any'?'any':'pin', noPin=!Gate.pinHolders(DATA).length;
   updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),wholesaleOn:on,wholesaleBy:by}}));
   logAuditEvent('UPDATE','Wholesale prices',on?`On · ${by==='any'?'anyone at the till may make a sale wholesale':'a cashier needs a manager PIN to make a sale wholesale'}`:'Off');
-  _twlMsg(`<div class="ok-msg">✅ ${on?`The till will sell at wholesale prices. ${by==='any'?'Anyone at the till can make a sale wholesale.':'A cashier needs a manager PIN to make a sale wholesale.'}`:'The till will sell at retail prices only.'}</div>${on&&by==='pin'&&noPin?'<div class="warn" style="margin-top:8px">⚠️ No manager PIN is set yet, so cashiers cannot make a sale wholesale (a wholesale customer can still be chosen).</div>':''}`);
+  _fbOk('twl-msg',on?`The till will sell at wholesale prices. ${by==='any'?'Anyone at the till can make a sale wholesale.':'A cashier needs a manager PIN to make a sale wholesale.'}`:'The till will sell at retail prices only.',{html:on&&by==='pin'&&noPin?'<div class="warn" style="margin-top:8px">⚠️ No manager PIN is set yet, so cashiers cannot make a sale wholesale (a wholesale customer can still be chosen).</div>':''});
 }
 
 // ── PROMOTIONS (till roadmap step 25) ──────────────────────────────────────
@@ -27598,7 +27632,6 @@ function _renderCompanyEditCard(){
     <div class="sh">Company Information</div>
     <div class="card">
       <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:17px;color:var(--muted);line-height:1.6">The details below can be edited any time. Editing them never changes your licence key or your company data. The company name shows on receipts, reports and printed documents.</div>
-      <div id="cd-msg"></div>
       <div class="fw"><div class="fl">Company Name</div><input class="fi" id="cd-name" maxlength="200" autocomplete="organization" value="${esc(di.name || '')}"/></div>
       <div class="fw"><div class="fl">Country</div><select class="fi" id="cd-country" onchange="onCountryFieldChange('cd')">${countryOptionsHtml(cc)}</select></div>
       <div class="fw"><div class="fl">Province / State <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional</span></div><div id="cd-province-wrap">${provinceFieldHtml('cd', cc, di.province)}</div></div>
@@ -27606,11 +27639,12 @@ function _renderCompanyEditCard(){
       <div class="fw"><div class="fl">Address <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional, printed on your documents</span></div><input class="fi" id="cd-address" maxlength="120" value="${esc(di.address || '')}"/></div>
       <div class="fw"><div class="fl">Phone <span style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">— optional</span></div><input class="fi" id="cd-phone" type="tel" inputmode="tel" maxlength="30" value="${esc(di.phone || '')}"/></div>
       <button class="btn bg" onclick="saveCompanyDetails()">Save Company Details</button>
+      <div id="cd-msg"></div>
     </div>`;
 }
 function saveCompanyDetails(){
   if(!requireAdmin('edit company details')) return;
-  const msg = document.getElementById('cd-msg'); if(msg) msg.innerHTML = '';
+  _fbClear('cd-msg');
   const cc = document.getElementById('cd-country')?.value || '';
   const name = uc(document.getElementById('cd-name')?.value || '').replace(/\s+/g,' ').slice(0,200);
   const country = cc ? uc((countryByCode(cc) || {}).name || '') : '';
@@ -27618,14 +27652,17 @@ function saveCompanyDetails(){
   const district = uc(document.getElementById('cd-district')?.value || '');
   const _cl = (v,n) => String(v||'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);   // v0.3.195: letterhead address and phone: plain text, one line
   const address = _cl(document.getElementById('cd-address')?.value, 120), phone = _cl(document.getElementById('cd-phone')?.value, 30);
-  const missing = []; if(!name) missing.push('Company name'); if(!country) missing.push('Country'); if(!district) missing.push('District');
-  if(missing.length){ if(msg) msg.innerHTML = '<div class="err-box">Please fill in: ' + esc(missing.join(', ')) + '</div>'; return; }
+  let bad = false;
+  if(!name){ _fbField('cd-name','Enter the company name.'); bad = true; }
+  if(!country){ _fbField('cd-country','Choose a country.'); bad = true; }
+  if(!district){ _fbField('cd-district','Enter the district.'); bad = true; }
+  if(bad) return;
   const di = DATA.depotInfo || {};
-  if(name === (di.name || '') && country === di.country && province === (di.province || '') && district === di.district && address === (di.address || '') && phone === (di.phone || '')){ showToast('No changes to save'); return; }
+  if(name === (di.name || '') && country === di.country && province === (di.province || '') && district === di.district && address === (di.address || '') && phone === (di.phone || '')){ _fbInfo('cd-msg','No changes to save.'); return; }
   updateData(d => ({...d, depotInfo: {...(d.depotInfo || {}), name, district, province, country, address, phone}}));
   logAuditEvent('UPDATE', 'Company Details', `${name !== (di.name || '') ? 'Name: ' + (di.name || '—') + ' → ' + name + ' · ' : ''}District: ${district} · Province: ${province || '—'} · Country: ${country} · Address: ${address || '—'} · Phone: ${phone || '—'}`);
   applyDepotInfo();
-  showToast('✅ Company details updated');
+  _fbOk('cd-msg','Company details updated.');
 }
 
 // ══════════════════════════════════════════════════════════
@@ -27665,7 +27702,7 @@ const SETTINGS_CATS = {
     {id:'printer', group:'This device', icon:'printer', label:'Printer', desc:'Built-in printer, paper and print size (this device)',
       match:['Printer']},
     {id:'data-backup', group:'Data & support', icon:'database', label:'Data & Backup', desc:'Backup, audit log, cloud sync & account deletion',
-      match:['Data Management','Cloud Data Protection','My Account']},
+      match:['Data Management','Cloud Data Protection','My Account','Danger Zone']},
     {id:'help-about', group:'Data & support', icon:'help', label:'Help & About', desc:'Install app, docs, support & legal',
       match:['Contact & Support','Install on This Phone','Help & Documentation','Legal']},
   ],
@@ -27875,7 +27912,8 @@ const _STGX_SECTIONS = {
   'Printer':                      { t: 'Printer',                       d: 'Built-in printer, paper and print size' },
   'Data Management':              { t: 'Data management',               d: 'Back up, restore and review activity' },
   'Cloud Data Protection':        { t: 'Cloud data protection',         d: 'Automatic backup to the cloud' },
-  'My Account':                   { t: 'My account',                    d: 'Suspend or delete this account' },
+  'My Account':                   { t: 'My account',                    d: 'Pause this account, or turn it back on' },
+  'Danger Zone':                  { t: 'Danger zone',                   d: 'Actions that cannot be undone' },
   'Contact & Support':            { t: 'Contact & support',             d: 'Reach the developer for help' },
   'Install on This Phone':        { t: 'Install on this phone',         d: 'Add the app to your home screen' },
   'Help & Documentation':         { t: 'Help & documentation',          d: 'User guide and setup checklist' },
@@ -28075,14 +28113,15 @@ function _renderAdminSettings(){
           <select class="fi" id="currency-input" style="flex:1">${currencyOptionsHtml(DATA.currency)}</select>
           <button class="btn bg bsm" style="width:auto" onclick="saveCurrencySetting()">Save</button>
         </div>
+        <div id="currency-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">Changing currency converts all stored figures using the current exchange rate. Used on all financial figures across the app.</div>
-        <div id="currency-msg" style="margin-top:6px"></div>
         <div style="margin-top:12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 13px">
           <div style="font-size:16px;color:var(--muted);line-height:1.7">
             💱 Exchange rate: ${DATA.currency&&DATA.fxRates&&DATA.fxRates[DATA.currency]?`1 USD ≈ ${Number(DATA.fxRates[DATA.currency]).toLocaleString(undefined,{maximumFractionDigits:4})} ${esc(DATA.currency)}`:'not yet fetched'}
             <br>Last updated: ${DATA.fxRatesUpdatedAt?new Date(DATA.fxRatesUpdatedAt).toLocaleString():'never'}
           </div>
           <button class="btn bo bsm" style="width:auto;margin-top:8px" onclick="updateExchangeRateNow()">Update Exchange Rate</button>
+          <div id="fx-msg"></div>
         </div>
       </div>
       ${USER.role==='admin'?`
@@ -28092,8 +28131,8 @@ function _renderAdminSettings(){
           <input class="fi" id="shift-hours-input" type="number" min="1" max="24" step="0.5" value="${Number((DATA.depotInfo||{}).standardShiftHours||8)}" style="flex:1" inputmode="decimal"/>
           <button class="btn bg bsm" style="width:auto" onclick="saveShiftHours()">Save</button>
         </div>
+        <div id="shift-hours-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">Hours in a standard shift. Used to detect overtime in Work Logs (e.g. 8 = any session exceeding 8 hours shows an OT flag).</div>
-        <div id="shift-hours-msg" style="margin-top:6px"></div>
       </div>`:''}
     </div>
 
@@ -28138,8 +28177,8 @@ function _renderAdminSettings(){
             value="${Number((DATA.depotInfo||{}).annualLeaveEntitlement||15)}" style="flex:1" inputmode="numeric"/>
           <button class="btn bg bsm" style="width:auto" onclick="saveLeaveEntitlement()">Save</button>
         </div>
+        <div id="leave-entitlement-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">Number of annual leave days each staff member is entitled to per year. Shown in Staff &#x2192; Leave Balances.</div>
-        <div id="leave-entitlement-msg" style="margin-top:6px"></div>
       </div>
 
       ${!hasFeature('stock_check')?_proLockedBlock('stock_check','Stock Check Tolerance (%)','Used by the payroll stock check.'):`<div class="fw" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
@@ -28149,8 +28188,8 @@ function _renderAdminSettings(){
             value="${_stockTolPct()}" style="flex:1" inputmode="decimal"/>
           <button class="btn bg bsm" style="width:auto" onclick="saveStockTolerance()">Save</button>
         </div>
+        <div id="stock-tol-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">Default 0.5%. Example: with 21,000 bags of stock, a gap of up to 105 bags shows ✓.</div>
-        <div id="stock-tol-msg" style="margin-top:6px"></div>
       </div>`}
 
       ${_stSettingsHtml()}
@@ -28163,8 +28202,8 @@ function _renderAdminSettings(){
           </select>
           <button class="btn bg bsm" style="width:auto" onclick="saveEditWindow()">Save</button>
         </div>
+        <div id="edit-window-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">How long after entry an Admin can edit or delete a record. After this window, records are permanent.</div>
-        <div id="edit-window-msg" style="margin-top:6px"></div>
       </div>
 
       <div class="fw" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
@@ -28177,8 +28216,8 @@ function _renderAdminSettings(){
           </select>
           <button class="btn bg bsm" style="width:auto" onclick="saveStaffEditWindow()">Save</button>
         </div>
+        <div id="staff-edit-window-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">Only applies to staff work logs, payments, leave entries, and warnings. All other records keep using the general Record Edit Window above.</div>
-        <div id="staff-edit-window-msg" style="margin-top:6px"></div>
       </div>
 
       <div class="fw" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
@@ -28189,8 +28228,8 @@ function _renderAdminSettings(){
           </select>
           <button class="btn bg bsm" style="width:auto" onclick="saveAutoLogout()">Save</button>
         </div>
+        <div id="auto-logout-msg"></div>
         <div style="font-size:16px;color:var(--muted);margin-top:6px;line-height:1.6">App logs out after this period of inactivity. A 1-minute warning is shown first.</div>
-        <div id="auto-logout-msg" style="margin-top:6px"></div>
       </div>
 
       <div class="fw" style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px">
@@ -28227,7 +28266,6 @@ function _renderAdminSettings(){
         ? `<div class="ok-msg" style="margin-bottom:12px">✅ Recovery PIN is active. You can update it below.</div>`
         : `<div class="warn" style="margin-bottom:12px">⚠️ No Recovery PIN is set. If you forget your admin password, you can still recover using your recovery email (if set).</div>`
       }
-      <div id="rec-pin-set-msg"></div>
       <div class="fw"><div class="fl">New Recovery PIN (digits only, 6–8) ${mdmTip('A numeric PIN you can use at the login screen to reset your admin password if you forget it. Keep this separate and safe — anyone with this PIN can reset your admin password.')}</div>
         <input class="fi" type="password" id="rec-pin-new" inputmode="numeric" placeholder="E.G. 123456" maxlength="8" autocomplete="one-time-code"/>
       </div>
@@ -28235,6 +28273,7 @@ function _renderAdminSettings(){
         <input class="fi" type="password" id="rec-pin-conf" inputmode="numeric" placeholder="Repeat PIN" maxlength="8" autocomplete="one-time-code"/>
       </div>
       <button class="btn bg" onclick="saveRecoveryPin()">Save Recovery PIN</button>
+      <div id="rec-pin-set-msg"></div>
     </div>
 
     ${_renderEmailCard()}
@@ -28282,10 +28321,6 @@ function _renderAdminSettings(){
         <button class="btn bo" style="width:100%;font-size:17px" onclick="viewAuditLog()">View Recent Audit Events</button>
       </div>
       <input type="file" id="import-file-input" accept=".json" style="display:none" onchange="handleImportFile(this)"/>
-      <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
-        <div style="font-size:16px;color:var(--muted);margin-bottom:8px">Danger zone — irreversible action</div>
-        <button onclick="clearAll()" style="background:none;border:1px solid var(--red);border-radius:8px;color:var(--red);font-size:16px;padding:5px 12px;cursor:pointer;touch-action:manipulation">Clear all data</button>
-      </div>
     </div>`:''}
     <div class="sh">Contact &amp; Support</div>
     <div class="card">
@@ -28343,12 +28378,26 @@ function _renderAdminSettings(){
       <div style="font-size:17px;color:var(--amber);line-height:1.8;margin-bottom:12px">⏸ This account is currently <strong>suspended</strong>${(DATA.depotInfo||{}).selfSuspendedBy?' by '+esc((DATA.depotInfo||{}).selfSuspendedBy):''}. The app is read-only for everyone until reactivated.</div>
       <button class="btn bo" style="width:100%;border-color:var(--green);color:var(--green)" onclick="reactivateAccountStep1()">Reactivate My Account</button>
       ` : `
-      <div style="display:flex;gap:8px">
-        <button class="btn bo" style="flex:1;font-weight:700;white-space:normal;line-height:1.3;min-height:48px;height:auto" onclick="suspendAccountStep1()">Suspend My Account</button>
-        <button class="btn" style="flex:1;background:transparent;border:1.5px solid var(--red);color:var(--red);font-weight:700;white-space:normal;line-height:1.3;min-height:48px;height:auto" onclick="deleteAccountStep1()">Delete My Account</button>
-      </div>
+      <div style="font-size:var(--db-cap,15px);color:var(--muted);line-height:1.45;margin-bottom:10px">Locks the app for everyone until an Admin reactivates it. Nothing is deleted.</div>
+      <button class="btn bo" style="width:100%" onclick="suspendAccountStep1()">Suspend My Account</button>
       `}
     </div>
+    ${USER.role==='admin'?`
+    <div class="sh">Danger Zone</div>
+    <div class="card stgx-dz">
+      <div class="stgx-dzw">These actions are permanent and cannot be undone. Export a backup first.</div>
+      <div class="stgx-dzr">
+        <div class="stgx-dzt">Clear all data</div>
+        <div class="stgx-dzd">Removes stock, staff, payroll, books and other business records. Till sales and the audit log are kept.</div>
+        <button class="btn stgx-dzb" onclick="clearAll()">Clear all data</button>
+      </div>
+      ${isSelfSuspended()?'':`
+      <div class="stgx-dzr">
+        <div class="stgx-dzt">Delete account</div>
+        <div class="stgx-dzd">Removes this company from this phone and from the cloud, with no way back. A company that has till records is closed through support.</div>
+        <button class="btn stgx-dzb" onclick="deleteAccountStep1()">Delete My Account</button>
+      </div>`}
+    </div>`:''}
     <div style="text-align:center;padding:12px 0 4px;font-size:16px;color:var(--muted)">Shop Inventory & Sales Manager · <a href="https://nexlitedigitalsolutionslimited.digital/" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">© ${new Date().getFullYear()} NEXLITE DIGITAL SOLUTIONS LIMITED</a> · General Purpose Business Management Software</div>
     <div style="height:60px"></div>`;
 }
@@ -28463,7 +28512,7 @@ function deleteAccountStep1(){
       </div>
       <div style="background:var(--green-soft);border:1px solid var(--green-line);border-radius:10px;padding:12px 14px;margin-bottom:6px;font-size:17px;color:var(--green);line-height:1.8">
         💡 <strong>Before you delete</strong> — have you tried:<br>
-        <span style="color:var(--muted)">• Exporting your data first? (Settings → Export JSON)<br>
+        <span style="color:var(--muted)">• Exporting your data first? (Settings → Data &amp; Backup → Export Backup)<br>
         • Taking a break — your data stays safe while you're away<br>
         • Reaching out to us? We may be able to help.</span>
       </div>
@@ -28499,32 +28548,41 @@ function deleteAccountStep2(){
 }
 
 // Step 3: Type confirmation
+// v0.3.243 (Settings step 13): what must be typed is the company name. A company with no name is asked to type DELETE instead: with an empty name, typing nothing used to match.
+// Case, spaces at the ends and doubled spaces do not matter. The Delete Forever button stays off until what is typed matches, and step 4 checks again, so nothing but this dialog can carry on.
+function _delConfirmName(){ return String((DATA.depotInfo||{}).name||'').replace(/\s+/g,' ').trim().toUpperCase() || 'DELETE'; }
+function _delConfirmTyped(){ const el=document.getElementById('del-confirm-input'); return String((el&&el.value)||'').replace(/\s+/g,' ').trim().toUpperCase(); }
+function deleteAccountCheck(){
+  const ok = _delConfirmTyped() === _delConfirmName();
+  const b = document.getElementById('del-forever-btn');
+  if(b){ b.disabled = !ok; b.style.opacity = ok ? '' : '.5'; }
+  const err = document.getElementById('del-confirm-err');
+  if(err && ok) err.style.display = 'none';
+}
 function deleteAccountStep3(){
-  const depotName = ((DATA.depotInfo||{}).name||'').toUpperCase();
+  const want = _delConfirmName(), noName = want==='DELETE' && !String((DATA.depotInfo||{}).name||'').trim();
   openDialog(`
     <div class="mtitle" style="color:var(--red)">Final Confirmation</div>
     <div style="font-size:17px;color:var(--muted);line-height:1.85">
       <div style="background:var(--red-soft);border:1px solid var(--red);border-radius:8px;padding:10px 13px;margin-bottom:14px;color:var(--red);font-size:17px;line-height:1.7">
         ☠️ <strong>This is your last chance.</strong> Once you confirm, everything is gone. Permanently.
       </div>
-      <div style="margin-bottom:10px">To confirm deletion, type your company name exactly as shown below:</div>
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-family:monospace;font-size:19px;color:var(--white);text-align:center;letter-spacing:1px;margin-bottom:12px">${esc(depotName)}</div>
-      <input class="fi" id="del-confirm-input" placeholder="Type company name here" autocomplete="off" spellcheck="false"/>
+      <div style="margin-bottom:10px">${noName?'To confirm deletion, type the word below:':'To confirm deletion, type your company name exactly as shown below:'}</div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-family:monospace;font-size:19px;color:var(--white);text-align:center;letter-spacing:1px;margin-bottom:12px;overflow-wrap:anywhere">${esc(want)}</div>
+      <input class="fi" id="del-confirm-input" placeholder="${noName?'Type DELETE here':'Type company name here'}" autocomplete="off" autocapitalize="characters" spellcheck="false" oninput="deleteAccountCheck()"/>
       <div class="err-box" id="del-confirm-err" style="display:none;margin-top:8px"></div>
     </div>
     <div class="mact" style="flex-direction:column;gap:8px">
       <button class="btn bg" style="width:100%" onclick="closeModal()">✅ Cancel — Keep My Account</button>
-      <button class="btn" style="width:100%;background:transparent;border:1px solid var(--red-line);color:var(--red);font-size:17px" onclick="deleteAccountStep4()">Delete Forever →</button>
+      <button class="btn" id="del-forever-btn" disabled style="width:100%;background:transparent;border:1px solid var(--red-line);color:var(--red);font-size:17px;opacity:.5" onclick="deleteAccountStep4()">Delete Forever →</button>
     </div>`,true);
 }
 
 // Step 4: Admin password gate then execute wipe
 function deleteAccountStep4(){
-  const depotName = ((DATA.depotInfo||{}).name||'').toUpperCase();
-  const typed = (document.getElementById('del-confirm-input')?.value||'').trim().toUpperCase();
   const err = document.getElementById('del-confirm-err');
-  if(typed !== depotName){
-    if(err){err.style.display='block';err.textContent='Company name does not match. Please type it exactly.';}
+  if(_delConfirmTyped() !== _delConfirmName()){
+    if(err){err.style.display='block';err.textContent=(String((DATA.depotInfo||{}).name||'').trim()?'Company name':'The word')+' does not match. Please type it exactly.';}
     return;
   }
   closeModal();
@@ -29171,17 +29229,21 @@ async function changePw(){
   if(!USER){alert('⛔ Not logged in.');return;}
   const np=document.getElementById('pw-new').value;
   const cp=document.getElementById('pw-conf').value;
-  const msg=document.getElementById('pw-msg');
-  if(!np||np!==cp){msg.innerHTML='<div class="err-box">Passwords do not match.</div>';return;}
-  if(np.length < 8){msg.innerHTML='<div class="err-box">Password must be at least 8 characters.</div>';return;}
+  _fbClear('pw-msg');
+  if(!np){_fbField('pw-new','Enter a new password.');return;}
+  if(np.length < 8){_fbField('pw-new','Password must be at least 8 characters.');return;}
+  if(np!==cp){_fbField('pw-conf','Passwords do not match.');return;}
   const target=document.getElementById('pw-target').value;
-  const hashed = await hashPassword(np);
-  // See NOTE near doRecoveryAutomatic() — same Phase 1 gap.
-  updateData(d=>({...d,users:d.users.map(u=>u.username===target?{...u,password:hashed,authMigrated:false}:u)}));
-  // updateData() above re-renders the page that hosts this card (the cashier's home card), so `msg` may be detached: write to the live element.
-  const _m=document.getElementById('pw-msg')||msg;
-  _m.innerHTML='<div class="ok-msg">✅ Password updated!</div>';
-  document.getElementById('pw-new').value='';document.getElementById('pw-conf').value='';
+  _fbBusy('changePw()',true,'Updating…');
+  try{
+    const hashed = await hashPassword(np);
+    // See NOTE near doRecoveryAutomatic() — same Phase 1 gap.
+    updateData(d=>({...d,users:d.users.map(u=>u.username===target?{...u,password:hashed,authMigrated:false}:u)}));
+  }catch(e){ _fbBusy('changePw()',false); _fbErr('pw-msg','Could not update the password: '+((e&&e.message)||'try again.')); return; }
+  // updateData() above re-renders the page that hosts this card (the cashier's home card), so the slot and the fields are looked up again now.
+  _fbBusy('changePw()',false);
+  ['pw-new','pw-conf'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+  _fbOk('pw-msg','Your password has been changed.');
 }
 // ── ADD USER = GIVE AN EXISTING PROFILE A LOGIN (v0.3.178, login-link step 3) ─────────────────────────────────────────────────
 // Settings > Add user no longer makes staff profiles (the Staff tab's Add staff is the one place for that, with Reports to and the staff cap checked there).
@@ -30537,50 +30599,102 @@ window.matchMedia('(prefers-color-scheme:light)').addEventListener('change', e =
 });
 
 // ── CURRENCY SETTING ──────────────────────────────────────────────────────────
+// ── SAVE FEEDBACK (Settings step 11) ─────────────────────────────────────────────────────────────────────────────────────────────
+// What a save says, the same way in every card. Where: a green "Saved ✓" line directly under the card's Save button (the slot: an empty div whose id ends in -msg),
+// a red line under the field that is wrong, and the Save button greyed out and relabelled while the work is slow (a password check, a rate fetch).
+// A save calls updateData(), which re-renders the page, so a slot or a field held in a variable from BEFORE the save is a detached node by the time the message is written:
+// the message went nowhere. So the slot and the field are looked up by id at the moment they are written to. Nothing here changes what is saved.
+function _fbEsc(t){ return esc(String(t == null ? '' : t)); }
+function _fbFieldClear(inputId){
+  const el = document.getElementById(inputId);
+  document.querySelectorAll('.stgx-fe').forEach(n => { if (n.getAttribute('data-for') === inputId) n.remove(); });
+  if (el) { el.classList.remove('stgx-bad'); el.removeAttribute('aria-invalid'); }
+}
+function _fbFieldsClear(root){
+  const r = root || document;
+  r.querySelectorAll('.stgx-fe').forEach(n => n.remove());
+  r.querySelectorAll('.stgx-bad').forEach(n => { n.classList.remove('stgx-bad'); n.removeAttribute('aria-invalid'); });
+}
+function _fbClear(slotId){
+  const s = document.getElementById(slotId); if (!s) return;
+  clearTimeout(s._fbT); s.innerHTML = '';
+  _fbFieldsClear(s.closest ? s.closest('.card') : null);
+}
+function _fbShow(slotId, kind, title, detail, extraHtml, ms){
+  const s = document.getElementById(slotId); if (!s) return;
+  clearTimeout(s._fbT);
+  s.innerHTML = '<div class="stgx-fb stgx-' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '"><b>' + _fbEsc(title) + '</b>' + (detail ? '<span>' + _fbEsc(detail) + '</span>' : '') + '</div>' + (extraHtml || '');
+  if (ms) s._fbT = setTimeout(() => { if (s.isConnected !== false) s.innerHTML = ''; }, ms);
+}
+function _fbOk(slotId, detail, o){   // o: {title, html (trusted, already escaped), ms}
+  o = o || {};
+  const s = document.getElementById(slotId); if (!s) return;
+  _fbFieldsClear(s.closest ? s.closest('.card') : null);
+  _fbShow(slotId, 'ok', o.title || 'Saved ✓', detail, o.html, o.ms || 6000);
+}
+function _fbErr(slotId, text){ _fbShow(slotId, 'err', text); }                  // stays until the next try
+function _fbInfo(slotId, text){ _fbShow(slotId, 'nc', text); }                  // neutral: "Fetching…", "No changes to save"
+function _fbField(inputId, text){   // the message goes under the field (under its row when the field sits in a row beside its Save button), and the field is marked
+  const el = document.getElementById(inputId); if (!el) return false;
+  const card = el.closest ? el.closest('.card') : null, first = !(card && card.querySelector('.stgx-bad'));
+  _fbFieldClear(inputId);
+  const d = document.createElement('div');
+  d.className = 'stgx-fe'; d.setAttribute('role', 'alert'); d.setAttribute('data-for', inputId); d.textContent = text;
+  const p = el.parentNode, host = (p && p.classList && p.classList.contains('fw')) ? el : (p || el);
+  host.insertAdjacentElement('afterend', d);
+  el.classList.add('stgx-bad'); el.setAttribute('aria-invalid', 'true');
+  if (first) { try { el.focus(); } catch (e) {} }
+  return true;
+}
+function _fbBusy(fn, on, label){   // fn is the button's onclick text, e.g. 'changePw()'
+  const b = document.querySelector('button[onclick="' + fn + '"]'); if (!b) return;
+  if (on) { if (b.dataset.fbLabel == null) b.dataset.fbLabel = b.textContent; b.disabled = true; b.classList.add('stgx-busy'); b.textContent = label || 'Saving…'; }
+  else { b.disabled = false; b.classList.remove('stgx-busy'); if (b.dataset.fbLabel != null) { b.textContent = b.dataset.fbLabel; delete b.dataset.fbLabel; } }
+}
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => { const t = e.target; if (t && t.classList && t.classList.contains('stgx-bad') && t.id) _fbFieldClear(t.id); }, true));   // typing in a marked field takes its message away
+
 async function saveCurrencySetting(){
   if(!requireAdmin('change currency setting'))return;
   const val=(document.getElementById('currency-input')?.value||'').trim().toUpperCase();
-  const msg=document.getElementById('currency-msg');
-  if(!val){if(msg)msg.innerHTML='<div class="err-box">Select a currency.</div>';return;}
-  if(val===(DATA.currency||'').toUpperCase()){if(msg)msg.innerHTML='';return;}
+  _fbClear('currency-msg');
+  if(!val){_fbField('currency-input','Select a currency.');return;}
+  if(val===(DATA.currency||'').toUpperCase()){_fbInfo('currency-msg','The currency is already '+val+'.');return;}
 
-  if(msg)msg.innerHTML='<div style="color:var(--muted)">⏳ Fetching exchange rate…</div>';
-
+  _fbBusy('saveCurrencySetting()',true);
+  _fbInfo('currency-msg','Fetching the exchange rate…');
   let result;
   try { result = await changeDepotCurrency(val); }
-  catch(e){ if(msg)msg.innerHTML='<div class="err-box">Could not change currency: '+esc(e.message)+'</div>'; return; }
+  catch(e){ _fbBusy('saveCurrencySetting()',false); _fbErr('currency-msg','Could not change currency: '+((e&&e.message)||'try again.')); return; }
 
-  if(msg)msg.innerHTML='<div class="ok-msg">✅ Currency set to '+esc(val)+'. Existing entries keep the amounts they were recorded with — only new entries and today\'s display use '+esc(val)+' going forward.</div>';
   render();
-  setTimeout(()=>{const m=document.getElementById('currency-msg');if(m)m.innerHTML='';},6000);
+  _fbBusy('saveCurrencySetting()',false);
+  _fbOk('currency-msg','Currency set to '+val+'. Existing entries keep the amounts they were recorded with — only new entries and today\'s display use '+val+' going forward.',{ms:9000});
 }
 
 async function updateExchangeRateNow(){
   if(!requireAdmin('update exchange rate'))return;
-  const msg=document.getElementById('currency-msg');
-  if(!DATA.currency){ if(msg)msg.innerHTML='<div class="err-box">Set a currency first.</div>'; return; }
-  if(msg)msg.innerHTML='<div style="color:var(--muted)">⏳ Fetching latest exchange rate…</div>';
-  try {
-    const r=await reapplyLatestFxRate();
-    if(msg)msg.innerHTML=r.changed
-      ? '<div class="ok-msg">✅ Reference rate updated: 1 USD ≈ '+r.newRate.toLocaleString(undefined,{maximumFractionDigits:4})+' '+esc(DATA.currency)+'. Stored figures are unaffected.</div>'
-      : '<div class="ok-msg">✅ Rate refreshed — no change (1 USD ≈ '+r.newRate.toLocaleString(undefined,{maximumFractionDigits:4})+' '+esc(DATA.currency)+').</div>';
-    render();
-  } catch(e){
-    if(msg)msg.innerHTML='<div class="err-box">Could not fetch exchange rate: '+esc(e.message)+' (check your internet connection).</div>';
-  }
-  setTimeout(()=>{const m=document.getElementById('currency-msg');if(m)m.innerHTML='';},8000);
+  _fbClear('fx-msg');
+  if(!DATA.currency){ _fbErr('fx-msg','Set a currency first.'); return; }
+  _fbBusy('updateExchangeRateNow()',true,'Updating…');
+  _fbInfo('fx-msg','Fetching the latest exchange rate…');
+  let r;
+  try { r = await reapplyLatestFxRate(); }
+  catch(e){ _fbBusy('updateExchangeRateNow()',false); _fbErr('fx-msg','Could not fetch exchange rate: '+((e&&e.message)||'no answer')+' (check your internet connection).'); return; }
+  render();
+  _fbBusy('updateExchangeRateNow()',false);
+  const rate='1 USD ≈ '+r.newRate.toLocaleString(undefined,{maximumFractionDigits:4})+' '+DATA.currency;
+  if(r.changed) _fbOk('fx-msg',rate+'. Stored figures are unaffected.',{title:'Rate updated ✓',ms:8000});
+  else _fbOk('fx-msg',rate+'.',{title:'No change ✓',ms:8000});
 }
 
 function saveShiftHours(){
   if(!requireAdmin('change shift hours setting'))return;
   const val=Number(document.getElementById('shift-hours-input')?.value||8);
-  const msg=document.getElementById('shift-hours-msg');
-  if(!val||val<1||val>24){if(msg)msg.innerHTML='<div class="err-box">Enter a value between 1 and 24.</div>';return;}
+  _fbClear('shift-hours-msg');
+  if(!val||val<1||val>24){_fbField('shift-hours-input','Enter a value between 1 and 24.');return;}
   requireAdminPassword('change shift hours setting', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),standardShiftHours:val}}));
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Standard shift set to '+val+' hours.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('shift-hours-msg');
   });
 }
 
@@ -30591,11 +30705,11 @@ function saveShiftHours(){
 const BRAND_LOGO_MAX_BYTES = 8 * 1024 * 1024; // size of the picked file; it is shrunk to ~400px before it is stored
 function handleBrandLogoUpload(input){
   if(!requireAdmin('change company logo'))return;
-  const msg=document.getElementById('brand-logo-msg');
   const file=input.files && input.files[0];
   if(!file)return;
+  _fbClear('brand-logo-msg');
   if(file.size > BRAND_LOGO_MAX_BYTES){
-    if(msg)msg.innerHTML='<div class="err-box">Image too large. Please use an image under 8MB.</div>';
+    _fbField('brand-logo-input','Image too large. Please use an image under 8MB.');
     input.value='';
     return;
   }
@@ -30603,10 +30717,10 @@ function handleBrandLogoUpload(input){
     const reader=_newCompactReader(400, 0.85, true);
     reader.onload=()=>{
       updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),logoDataUrl:reader.result}}));
-      if(msg)msg.innerHTML='<div class="ok-msg">✅ Logo updated.</div>';
+      _fbOk('brand-logo-msg','Logo updated.');
       setTimeout(()=>{showTab('settings');},600);
     };
-    reader.onerror=()=>{ if(msg)msg.innerHTML='<div class="err-box">Could not read that file. Try a different image.</div>'; };
+    reader.onerror=()=>{ _fbField('brand-logo-input','Could not read that file. Try a different image.'); };
     reader.readAsDataURL(file);
   });
 }
@@ -30621,11 +30735,9 @@ function removeBrandLogo(){
 function saveBrandColor(){
   if(!requireAdmin('change accent colour'))return;
   const val=document.getElementById('brand-color-input')?.value||'#27AE60';
-  const msg=document.getElementById('brand-color-msg');
   requireAdminPassword('change accent colour', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),brandColor:val}}));
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Accent colour updated.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('brand-color-msg');
   });
 }
 // Picks black or white text for readability against any chosen accent colour (WCAG-ish luminance check)
@@ -30639,12 +30751,11 @@ function _brandTextColor(hex){
 function saveLeaveEntitlement(){
   if(!requireAdmin('change leave entitlement'))return;
   const val=Number(document.getElementById('leave-entitlement-input')?.value||15);
-  const msg=document.getElementById('leave-entitlement-msg');
-  if(!val||val<1||val>365){if(msg)msg.innerHTML='<div class="err-box">Enter a value between 1 and 365.</div>';return;}
+  _fbClear('leave-entitlement-msg');
+  if(!val||val<1||val>365){_fbField('leave-entitlement-input','Enter a value between 1 and 365.');return;}
   requireAdminPassword('change leave entitlement', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),annualLeaveEntitlement:val}}));
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Annual leave entitlement set to '+val+' days.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('leave-entitlement-msg');
   });
 }
 
@@ -30652,40 +30763,35 @@ function saveStockTolerance(){
   if(!requireAdmin('change stock check tolerance'))return;
   const raw=document.getElementById('stock-tol-input')?.value;
   const val=Math.round(Number(raw)*100)/100;
-  const msg=document.getElementById('stock-tol-msg');
-  if(raw===''||raw==null||isNaN(val)||val<0||val>10){if(msg)msg.innerHTML='<div class="err-box">Enter a value between 0 and 10.</div>';return;}
+  _fbClear('stock-tol-msg');
+  if(raw===''||raw==null||isNaN(val)||val<0||val>10){_fbField('stock-tol-input','Enter a value between 0 and 10.');return;}
   requireAdminPassword('change stock check tolerance', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),stockTolerancePct:val}}));
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Stock check tolerance set to '+val+'%.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('stock-tol-msg');
   });
 }
 
 function saveEditWindow(){
   if(!requireAdmin('change edit window'))return;
   const val=Number(document.getElementById('edit-window-input')?.value||24);
-  const msg=document.getElementById('edit-window-msg');
   const valid=[6,12,24,48,72,168,240,720];
-  if(!valid.includes(val)){if(msg)msg.innerHTML='<div class="err-box">Invalid selection.</div>';return;}
+  _fbClear('edit-window-msg');
+  if(!valid.includes(val)){_fbField('edit-window-input','Choose one of the options.');return;}
   requireAdminPassword('change edit window', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),editWindowHours:val}}));
-    const label=val<24?val+'h':(val/24)+' day'+(val>24?'s':'');
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Edit window set to '+label+'.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('edit-window-msg');
   });
 }
 function saveStaffEditWindow(){
   if(!requireAdmin('change staff edit window'))return;
   const raw=document.getElementById('staff-edit-window-input')?.value;
-  const msg=document.getElementById('staff-edit-window-msg');
   const valid=['use-global',0,6,12,24,48,72,168,240,720].map(String);
-  if(!valid.includes(String(raw))){if(msg)msg.innerHTML='<div class="err-box">Invalid selection.</div>';return;}
+  _fbClear('staff-edit-window-msg');
+  if(!valid.includes(String(raw))){_fbField('staff-edit-window-input','Choose one of the options.');return;}
   const val=raw==='use-global'?null:Number(raw);
   requireAdminPassword('change staff edit window', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),staffEditWindowHours:val}}));
-    const label=val==null?'the general setting':val===0?'never lock (always editable)':val<24?val+'h':(val/24)+' day'+(val>24?'s':'');
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Staff records edit window set to '+label+'.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('staff-edit-window-msg');
   });
 }
 
@@ -30730,34 +30836,32 @@ setInterval(_refreshSyncChipLive, 30*1000);
 function saveAutoLogout(){
   if(!requireAdmin('change auto-logout setting'))return;
   const val=Number(document.getElementById('auto-logout-input')?.value||10);
-  const msg=document.getElementById('auto-logout-msg');
   const valid=[5,10,15,20,30,60];
-  if(!valid.includes(val)){if(msg)msg.innerHTML='<div class="err-box">Invalid selection.</div>';return;}
+  _fbClear('auto-logout-msg');
+  if(!valid.includes(val)){_fbField('auto-logout-input','Choose one of the options.');return;}
   requireAdminPassword('change auto-logout setting', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),autoLogoutMinutes:val}}));
     _idleReset(); // apply new timeout immediately
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Auto-logout set to '+val+' minutes.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('auto-logout-msg');
   });
 }
 
 function savePerRoleTimeout(){
   if(!requireAdmin('change role timeout settings'))return;
-  const msg=document.getElementById('per-role-timeout-msg');
   const valid=[0,5,10,15,20,30,60];
   const byRole={...(DATA.depotInfo||{}).autoLogoutMinutesByRole||{}};
+  _fbClear('per-role-timeout-msg');
   for(const role of ['admin','data_entry','staff','cashier']){
     const el=document.getElementById('per-role-timeout-'+role);
     const val=Number(el?.value||0);
-    if(!valid.includes(val)){if(msg)msg.innerHTML='<div class="err-box">Invalid selection.</div>';return;}
+    if(!valid.includes(val)){_fbField('per-role-timeout-'+role,'Choose one of the options.');return;}
     if(val>0) byRole[role]=val;
     else delete byRole[role];
   }
   requireAdminPassword('change role timeout settings', ()=>{
     updateData(d=>({...d,depotInfo:{...(d.depotInfo||{}),autoLogoutMinutesByRole:byRole}}));
     _idleReset(); // re-arm with new per-role timeout
-    if(msg)msg.innerHTML='<div class="ok-msg">✅ Role timeouts saved.</div>';
-    setTimeout(()=>{if(msg)msg.innerHTML='';},3000);
+    _fbOk('per-role-timeout-msg');
   });
 }
 

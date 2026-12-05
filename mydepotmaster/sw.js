@@ -25,7 +25,57 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.241 (2026-12-05) — Settings step 9: one pattern for the buttons of every card, no emoji on them (index.html, sw.js; NO rules change)
+// Current version: v0.3.243 (2026-12-05) — Settings step 13: a separate danger zone, and a company name that really has to be typed to delete the account (index.html, sw.js; NO rules change)
+//   - WHY: "Delete My Account" sat in My Account right beside Suspend (a reversible action), and "Clear all data" hid as a small link at the bottom of the Data Management card under its own little "Danger zone" label.
+//       The confirm step also had a gap: it asked for the company name, but a company with no name was "matched" by typing nothing, and the Delete Forever button was never switched off.
+//   - ON THE PAGE (Settings > Data & Backup): the last section is now DANGER ZONE, a card with a red outline: one short warning ("These actions are permanent and cannot be undone. Export a backup first."), then two rows. Each row has
+//       a bold name, one line saying what it does, and an outline red button (a destructive action is never the solid green one):
+//         CLEAR ALL DATA \u2014 removes stock, staff, payroll, books and other business records; till sales and the audit log are kept (what clearAll() does).
+//         DELETE ACCOUNT \u2014 removes the company from this phone and from the cloud, with no way back; a company that has till records is closed through support, because the database rules keep those (what the flow already did, after four steps).
+//       The small link under Data Management is gone, so there is one danger zone, not two. MY ACCOUNT now holds only Suspend (with one line: it locks the app for everyone until an Admin reactivates it, nothing is deleted) or, when the
+//       account is suspended, Reactivate. Section lines: "Danger zone \u2014 Actions that cannot be undone"; "My account \u2014 Pause this account, or turn it back on".
+//       Same rules as before: Admin only; a suspended account is not offered Delete (it never was) but is still offered Clear all data.
+//   - THE CONFIRM STEP (deleteAccountStep3 and 4): the four steps, the admin password, the till-records check and the wipe are unchanged. What changed:
+//       1. A company with NO name is asked to type the word DELETE. Before, an empty name was "typed" by typing nothing and the step passed.
+//       2. Delete Forever is off until what is typed matches (checked as you type), and the red message goes away when it matches. Step 4 checks again, so nothing else can carry on.
+//       3. Capitals, spaces at the ends and doubled spaces do not matter (the name is shown in capitals, as before); the keyboard starts in capitals.
+//       4. The first dialog told people to export from "Settings \u2192 Export JSON", which is not there any more. It now says Settings \u2192 Data & Backup \u2192 Export Backup.
+//   - HOW (index.html): CSS .stgx-dz, .stgx-dzw, .stgx-dzr, .stgx-dzt, .stgx-dzd, .stgx-dzb (next to the save-feedback rules, scoped to .stgx). _renderAdminSettings: the danger link leaves Data Management, Delete leaves My Account, and the Danger Zone
+//       card follows My Account. SETTINGS_CATS data-backup also matches "Danger Zone"; _STGX_SECTIONS has its words and line, and the new line for My Account. New: _delConfirmName, _delConfirmTyped, deleteAccountCheck.
+//   - NOT CHANGED: the Privacy Policy (section 7) still says an Admin deletes the account "under Settings \u2192 Data & Backup \u2192 My Account"; the button is now in Danger zone on the same page. That text is yours to word (it carries a "last updated" date),
+//       so it was left alone. The page footer line still shows under the last section of Data & Backup, as it did under My Account: the filter's footer rule looks for a plain "&" and the browser writes "&amp;", so it never matches. Step 14 reworks the footer.
+//   - TESTS (run in a sandbox, not shipped): the real confirm functions against stand-ins (a name with odd spacing, three kinds of empty name, a name with HTML in it, wrong text, right text, the message clearing); the real Data Management and My Account / Danger Zone
+//       markup through the real page filter for Data & Backup, normal and suspended: titles in order, the danger zone the last section, one Delete and one Clear button and both inside it, My account without Delete, a manager never given the zone.
+//       The title list was compared with the titles the Settings code really draws (30 and 30). The step 8 title tests pass again. Every script block still parses.
+//   - NOT CHECKED: on a phone or in a browser (the red outline and the buttons were not seen, light or dark); a real account deletion (nothing was deleted: no cloud here).
+//   - STILL TO DO in the Settings list: steps 10, 12 and 14 to 17.
+//   - Ships on top of v0.3.242 (index.html + sw.js).
+//
+// Previous version: v0.3.242 (2026-12-05) — Settings step 11: clear save feedback in every card (index.html, sw.js; NO rules change)
+//   - WHY: a save is meant to say what happened, and in the Settings cards it often did not. Every save calls updateData(), which re-renders the page, and eight of the handlers (shift hours, leave entitlement, stock tolerance,
+//       the two edit windows, auto-logout, role timeouts, accent colour) held the message box in a variable from BEFORE the save: by the time they wrote "set to 8 hours" that box was gone from the page, so the person saw nothing.
+//       In the longer cards (password, recovery PIN, manager PIN, discounts, wholesale, company details, recovery email) the message box sat at the TOP of the card, off screen once you had scrolled down to the Save button.
+//       Company details and the recovery email said "saved" in a toast, the rest inline, in six different wordings.
+//   - WHAT: one way, everywhere. After a save: a green "Saved ✓" line directly under the Save button, with a grey second line only where there is something to know (the currency note, the discount and wholesale summaries, "Keep it somewhere safe").
+//       It clears itself after 6 seconds. A failure is a red line in the same place. A field that is wrong (a PIN that is too short, passwords that do not match, a company name left empty, a discount above the limit, an email that is not one)
+//       gets its message directly under that field, the field is outlined in red, the first wrong field takes the cursor, and the message goes away as soon as the person types in it.
+//       A button that is working (the password and PIN checks, the exchange-rate fetch) is greyed out and says what it is doing ("Updating…", "Saving…", "Removing…") until it is done, so it cannot be tapped twice.
+//       The exchange rate update has its own message, under its own button, instead of writing into the currency one above the box.
+//   - HOW (index.html): _fbOk, _fbErr, _fbInfo, _fbField, _fbBusy (+ _fbClear, _fbFieldsClear) just above saveCurrencySetting; the slot (an empty div whose id ends in -msg) and the field are looked up BY ID at the moment of writing, never held across a save.
+//       Rewritten to use them: saveCurrencySetting, updateExchangeRateNow, saveShiftHours, handleBrandLogoUpload, saveBrandColor, saveLeaveEntitlement, saveStockTolerance, saveEditWindow, saveStaffEditWindow, saveAutoLogout, savePerRoleTimeout,
+//       saveRecoveryPin, saveCompanyDetails, saveManagerPin, removeManagerPin, setTillExitPin, saveTillDiscounts, saveWholesaleSettings, saveMyEmail, changePw. The slots of the seven long cards moved under their buttons. CSS: .stgx-fb, .stgx-fe, .stgx-bad, .stgx-busy.
+//       Nothing that is saved, checked or logged changed; only what is said, and where. _mpinMsg, _tdMsg and _twlMsg are gone (no caller left). Not scoped to .stgx: the same cards run in the Staff tab and the set-up screens and get the same look.
+//   - SMALL CHANGES TO KNOW: "Select a currency" and the other checks now sit under their field; saving the currency you already have says so instead of clearing silently; "Passwords do not match" is now under Confirm password,
+//       an empty new password says "Enter a new password", and the length check comes before the match check; Company details and the recovery email no longer use a toast for "saved" (the verify pop-up for an unverified email is as before).
+//   - NOT CHANGED, ON PURPOSE: switches and choices that apply the moment they are touched (theme, text size, dashboard widgets, printer, stay signed in) show their effect and say nothing; the printer test, the fingerprint set-up and the account deletion keep their own
+//       messages (they are actions, not saves); the pop-ups (Add user, Promotions, Roles) keep their own. The long hint paragraphs are step 16.
+//   - TESTS (run in a sandbox, not shipped): the helpers and all 20 handlers were run against a small stand-in page. Checked: the message is written to the page that exists AFTER the save (the slot is replaced by a re-render in between), each wrong field gets its own message under it and the first one takes focus,
+//       typing in a marked field clears it, a failing check saves nothing, a busy button is disabled and comes back, success clears earlier errors, the text is escaped, and every slot is under the button of its card. Every script block still parses.
+//   - NOT CHECKED: on a phone or in a browser (the look of the new lines, light and dark, a 360px phone; the cursor jumping to a wrong field and the keyboard opening). The Staff tab and set-up screens were not opened. Step 10 is not in this version.
+//   - STILL TO DO in the Settings list: 10, 12 to 17.
+//   - Ships on top of v0.3.241 (index.html + sw.js; pos.html is unchanged).
+//
+// Previous version: v0.3.241 (2026-12-05) — Settings step 9: one pattern for the buttons of every card, no emoji on them (index.html, sw.js; NO rules change)
 //   - WHY: the buttons in the Settings cards carried emoji, used three greens (solid .bg, the accent .ba, and a plain button), and ranged from small 38px buttons to 48px ones, so no two cards looked alike.
 //   - ON THE PAGES: no emoji on any Settings button: 42 buttons carrying 35 different labels (Remove Logo, Show All Widgets, Save Recovery PIN, Export Backup, Test Connection, Set Up Fingerprint, Install App ... ), the three theme buttons (Dark / Auto / Light, and "Appearance" without the palette),
 //       and the words the code writes back onto a button while it works ("Syncing…", "Downloading…", "Testing…", "Setting up…"). Back to main depot and Add a site (My Sites and the switcher) lose their arrow and plus. The words, capitals and what each button does are unchanged, so the guide's names for them stay true.
@@ -3882,7 +3932,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.241';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.243';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
