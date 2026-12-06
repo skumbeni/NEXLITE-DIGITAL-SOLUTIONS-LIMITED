@@ -25,7 +25,49 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.243 (2026-12-05) — Settings step 13: a separate danger zone, and a company name that really has to be typed to delete the account (index.html, sw.js; NO rules change)
+// Current version: v0.3.245 (2026-12-06) — Settings step 15: a search box at the top of the Settings menu (index.html, sw.js; NO rules change)
+//   - WHY: the menu is now ten pages (admin) holding about thirty sections, and finding "where do I change the logo" meant opening pages to look.
+//   - ON THE PAGE: a search box under the "Settings" title. While there is text in it the menu is hidden and a list of matches shows instead: the pages whose name or line matches, and the sections inside the pages (their title, their grey line and a few words people use).
+//       Typing "print" gives Printer first. "logo" gives Branding, "timeout" Staff & records policy, "currency" Display preferences. A word matches the start of a word, every word typed must match, and a page or section whose own name starts with the word comes first, then names that contain it, then lines and keywords that have the whole word, then those that only start with it (so "logo" finds Branding before "logout").
+//       Tapping a page opens it. Tapping a section opens its page and scrolls to the section (below the sticky bar of step 6). Enter opens the first match, Escape or the x clears the box, and an empty box brings the menu back. Nothing found says so and suggests a shorter word.
+//       Opening a page, or coming back to the Settings tab, starts with an empty box. The text is kept if the menu redraws while you type (a sync, a save), but the keyboard may close.
+//   - WHO SEES WHAT: the search uses the same list of pages the menu is drawn from (_stgxCats), so it never offers a page the menu does not show: My Sites only where sites are on, Till rules only for an Admin or Manager, and the Staff list for everyone else.
+//       The Admin's "Login history" result is the all-accounts one.
+//   - HOW (index.html): _STGX_KEYWORDS, _stgxCats, _stgxWords, _stgxSearch, _stgxResultsHtml, stgxSearchInput, stgxSearchClear, stgxSearchKey and stgxGo above _renderSettingsMenu; the menu draws the box, the results and a wrapper (#stgx-main) round the account card, groups and footer;
+//       two variables next to SETTINGS_VIEW; openSettingsCategory and the tab switch clear the box; CSS .stgx-sb, .stgx-sx, .stgx-nores and .stgx .sh{scroll-margin-top}. The pages and the section cards are unchanged; the page list of the menu is now one function instead of a line in the menu.
+//   - KNOWN LIMIT: the section list is the static one (SETTINGS_CATS match + _STGX_SECTIONS), not what the page really draws. A result can point at a section that is not shown at that moment (Install on this phone once installed, Danger zone while the account is suspended):
+//       the page then opens at its top. The keywords are mine (a lexicon in _STGX_KEYWORDS): add a word there if people look for a section by a name it does not have.
+//   - TESTS (run in a sandbox, not shipped): the real search functions against the real page lists, for the Admin and for Staff, with sites on and off: ranking (print, password, recovery, currency, logo, timeout, team, login history, several words), no duplicate Printer row, a page the person does not have is never offered,
+//       typing, clearing and Enter, the menu drawn with and without a query, the query escaped, opening a result clears the box and scrolls to the right section (and not for the first one), and every section in a page list has words and a line. Every script block still parses.
+//   - NOT CHECKED: on a phone or in a browser (the look of the box and the result rows, the keyboard, the scroll under the sticky bar, a 360px screen, light and dark).
+//   - STILL TO DO in the Settings list: 10, 12, 16, 17.
+//   - Ships on top of v0.3.244 (index.html + sw.js; pos.html is unchanged).
+//
+// Previous version: v0.3.244 (2026-12-05) — Settings step 14: a one-line footer, and App info (version, last sync, Check for updates) in Help & About (index.html, sw.js; NO rules change)
+//   - WHY: the footer ("Shop Inventory & Sales Manager \u00b7 \u00a9 ... \u00b7 General Purpose Business Management Software") wrapped badly on a phone. It was also showing under the LAST section of whichever page the generator ended with \u2014 on Data & Backup, under the
+//       Danger zone \u2014 because the page filter's rule for dropping it looked for a plain "&" and the browser writes "&amp;". And nothing in Settings said which version a phone runs, or let anyone ask for a newer one.
+//   - FOOTER: one line, "\u00a9 2026 NEXLITE DIGITAL SOLUTIONS LIMITED" (the year follows the date; linked to the website; 15px; balanced over two even lines on a very narrow phone rather than one long and one short). It is at the bottom of the Settings menu
+//       and of Help & About, and nowhere else. The two page generators no longer carry a footer, so Data & Backup ends with the Danger zone (step 13) and nothing under it.
+//   - APP INFO (Settings > Help & About, the last section, for every role): VERSION (SW_VERSION); LAST CLOUD SYNC ("today 09:14", "yesterday 18:02", a date, or "Not yet"), which follows every sync through the same call that moves the account card's dot;
+//       and a CHECK FOR UPDATES button with its message under it. One more section title and line: "App info \u2014 Version, last sync and updates".
+//   - CHECK FOR UPDATES: it asks the server which version it ships by reading sw.js (the file the browser itself compares to know there is an update): fetched from the network with the cache off, a changing query, and a 12 second limit
+//       (the service worker passes sw.js straight through). The answer is one of:
+//         no signal \u2014 "No internet. Connect and try again."; the server cannot be reached, answers an error, or hangs \u2014 "Could not check for updates. Check your internet and try again."; a file that names no version \u2014 "Could not read the latest version.";
+//         the same version, or the server's is OLDER than this phone's \u2014 "You have the latest version" (with the version);
+//         a NEWER one \u2014 in the Android app (Median): its page cache is cleared and the new page is loaded after 0.7 seconds, stamped with the NEW version so it does not reload twice ("Version vX found. Updating\u2026");
+//         in a browser or installed web app: the service worker is asked to update, and the message says to tap the bar that appears at the top (the existing "New version available" bar, from the existing updatefound handler).
+//       A version that is not numbers and differs from this phone's counts as newer. While it runs the button reads "Checking\u2026" and a second tap does nothing; a failure frees the button at once.
+//   - NOT CHANGED: the sign-in and landing screens' own footers (the landing one still says "General Purpose Business Management Software"); the header menu's version and sync lines; the update machinery itself (updatefound, NEW_VERSION, medianUpdateCheck).
+//   - TESTS (run in a sandbox, not shipped): the real _stgxVerCmp, checkForUpdates, _stgxSyncRefresh, _stgxFooter, _renderAppInfoCard, and the real _renderSettingsCategoryPage and filter for Admin and staff. Update check: offline, a failing network, a 404, a file with no version,
+//       the same version, an older server, a newer one in a browser (the update is asked for once), with no service worker support or registration, a newer one in the Android app (cache cleared, page changed after 0.7 s with the new stamp, a second tap ignored),
+//       a hanging request cut off at 12 seconds. Pages: Help & About ends with App info then the footer (once), Data & Backup ends with the Danger zone and no footer, no other page has a footer; neither generator holds the long footer (the check fails when it is put back).
+//       Every script block still parses.
+//   - NOT CHECKED: on a phone. The real update was not run: the Android app's page change, and the browser's service worker finding the new sw.js and raising the bar, were only exercised through stand-ins. The look of the footer and the App info rows
+//       (text-wrap: balance needs a recent Chrome or WebView; an older one just wraps) was not seen, light or dark.
+//   - STILL TO DO in the Settings list: steps 10, 12, 15, 16 and 17.
+//   - Ships on top of v0.3.243 (index.html + sw.js).
+//
+// Previous version: v0.3.243 (2026-12-05) — Settings step 13: a separate danger zone, and a company name that really has to be typed to delete the account (index.html, sw.js; NO rules change)
 //   - WHY: "Delete My Account" sat in My Account right beside Suspend (a reversible action), and "Clear all data" hid as a small link at the bottom of the Data Management card under its own little "Danger zone" label.
 //       The confirm step also had a gap: it asked for the company name, but a company with no name was "matched" by typing nothing, and the Delete Forever button was never switched off.
 //   - ON THE PAGE (Settings > Data & Backup): the last section is now DANGER ZONE, a card with a red outline: one short warning ("These actions are permanent and cannot be undone. Export a backup first."), then two rows. Each row has
@@ -3932,7 +3974,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.243';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.245';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
