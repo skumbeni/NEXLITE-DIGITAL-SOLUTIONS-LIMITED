@@ -25,7 +25,22 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.245 (2026-12-06) — Settings step 15: a search box at the top of the Settings menu (index.html, sw.js; NO rules change)
+// Current version: v0.3.246 (2026-12-06) — Settings step 16: no text under 15px on the Settings pages (index.html, sw.js; NO rules change)
+//   - WHY: some Settings text was set inline at 11 to 14px ("No logo" at 11px, hints and labels at 13 and 14px), small on a phone and below the 15px the rest of the Settings pages use as their smallest size (--db-cap).
+//   - ON THE PAGES: all 13 of those now use --db-cap (15px; the fallback 15px is in the value because these cards also run outside the .stgx pages, where the token is not defined).
+//       Company logo: the "No logo" label, the file chooser text and the grey line under the accent colour. Login history: the sign-in method under each entry.
+//       Promotions: the item's category in the offer form. My plan and billing: the tier ladder (name, price, "per month"/"paid once"), and the plan cards ("CURRENT" tag, "/mo", the description, the feature list and "+n more").
+//       Nothing else about those lines changed: not the colour, weight, spacing or the words.
+//   - LAYOUT: the places that were tightest are the 52px logo tile ("No logo" may now wrap to two lines inside it) and the four-across tier ladder (a price like "K300 once" may wrap under its name); both wrap, neither is clipped.
+//   - CHECKED AND LEFT: no class used by the Settings markup sets a size under 15px in the style sheet, so CSS needed no change; the Settings menu and sub-page bar, the search box, the save messages and the danger zone were already at 15px or more.
+//   - NOT CHANGED, ON PURPOSE: pop-ups opened from Settings are not Settings pages and keep their sizes: the subscription request form (two sizes at 13px) and the audit log list (three at 14px). Say if you want them raised too. Step 10 (logo and colour controls) will rebuild the logo tile.
+//   - TESTS (run in a sandbox, not shipped): every function the Settings pages draw from (60 reached from the page templates, less the two pop-ups) has no inline size under 15px; the file differs from v0.3.245 on exactly 13 lines plus the version, and on each of those lines only the font size changed;
+//       every script block still parses; index.html and sw.js carry the same version.
+//   - NOT CHECKED: on a phone or in a browser (how the plan cards and the tier ladder look at 360px, light and dark, and at the largest text size).
+//   - STILL TO DO in the Settings list: 10, 12, 17.
+//   - Ships on top of v0.3.245 (index.html + sw.js; pos.html is unchanged).
+//
+// Previous version: v0.3.245 (2026-12-06) — Settings step 15: a search box at the top of the Settings menu (index.html, sw.js; NO rules change)
 //   - WHY: the menu is now ten pages (admin) holding about thirty sections, and finding "where do I change the logo" meant opening pages to look.
 //   - ON THE PAGE: a search box under the "Settings" title. While there is text in it the menu is hidden and a list of matches shows instead: the pages whose name or line matches, and the sections inside the pages (their title, their grey line and a few words people use).
 //       Typing "print" gives Printer first. "logo" gives Branding, "timeout" Staff & records policy, "currency" Display preferences. A word matches the start of a word, every word typed must match, and a page or section whose own name starts with the word comes first, then names that contain it, then lines and keywords that have the whole word, then those that only start with it (so "logo" finds Branding before "logout").
@@ -3974,7 +3989,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.245';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.246';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
