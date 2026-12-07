@@ -25,20 +25,36 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.246 (2026-12-06) — Settings step 16: no text under 15px on the Settings pages (index.html, sw.js; NO rules change)
-//   - WHY: some Settings text was set inline at 11 to 14px ("No logo" at 11px, hints and labels at 13 and 14px), small on a phone and below the 15px the rest of the Settings pages use as their smallest size (--db-cap).
-//   - ON THE PAGES: all 13 of those now use --db-cap (15px; the fallback 15px is in the value because these cards also run outside the .stgx pages, where the token is not defined).
-//       Company logo: the "No logo" label, the file chooser text and the grey line under the accent colour. Login history: the sign-in method under each entry.
-//       Promotions: the item's category in the offer form. My plan and billing: the tier ladder (name, price, "per month"/"paid once"), and the plan cards ("CURRENT" tag, "/mo", the description, the feature list and "+n more").
-//       Nothing else about those lines changed: not the colour, weight, spacing or the words.
-//   - LAYOUT: the places that were tightest are the 52px logo tile ("No logo" may now wrap to two lines inside it) and the four-across tier ladder (a price like "K300 once" may wrap under its name); both wrap, neither is clipped.
-//   - CHECKED AND LEFT: no class used by the Settings markup sets a size under 15px in the style sheet, so CSS needed no change; the Settings menu and sub-page bar, the search box, the save messages and the danger zone were already at 15px or more.
-//   - NOT CHANGED, ON PURPOSE: pop-ups opened from Settings are not Settings pages and keep their sizes: the subscription request form (two sizes at 13px) and the audit log list (three at 14px). Say if you want them raised too. Step 10 (logo and colour controls) will rebuild the logo tile.
-//   - TESTS (run in a sandbox, not shipped): every function the Settings pages draw from (60 reached from the page templates, less the two pop-ups) has no inline size under 15px; the file differs from v0.3.245 on exactly 13 lines plus the version, and on each of those lines only the font size changed;
-//       every script block still parses; index.html and sw.js carry the same version.
-//   - NOT CHECKED: on a phone or in a browser (how the plan cards and the tier ladder look at 360px, light and dark, and at the largest text size).
-//   - STILL TO DO in the Settings list: 10, 12, 17.
-//   - Ships on top of v0.3.245 (index.html + sw.js; pos.html is unchanged).
+// Current version: v0.3.246 (2026-12-06) — Books step 13: real Word (.docx) and Excel (.xlsx) downloads, and the file names (index.html, sw.js and the NEW file ooxml.js; sheet.js has one addition; NO rules change)
+//   - WHY: a Word document could only be downloaded as a PDF and a sheet only as a CSV, and the names were wrong: the saved name still carries ".docx" or ".csv", so the file Save as PDF suggested was "Invoice.docx" with a PDF inside.
+//   - NEW FILE ooxml.js: writes Office files here on the phone (a small zip writer plus the Word and Excel XML), shared like sheet.js. UPLOAD IT next to index.html. If it is missing the app still starts; Word file and Excel file say
+//     "the file writer (ooxml.js) did not load" and PDF and CSV still work. It is a "soft" precache file with the same offline rule in the fetch handler below. It needs sheet.js for a sheet (the figures, dates and formulas).
+//   - DOWNLOAD now asks which kind of file (a menu, like the other Books menus): a Word document gives WORD FILE (.docx) or PDF; a sheet gives EXCEL FILE (.xlsx), PDF (from the open sheet, with its filter if one is on) or CSV (plain text, values and
+//     formulas as typed, exactly as before). From the Books list a sheet offers Excel and CSV (a PDF of a sheet needs the sheet open). Print PDF on a Word document goes straight to the PDF.
+//   - THE WORD FILE: paragraphs, headings 1 to 3 (Word heading styles) and 4 to 6, bold, italic, underline, strike, subscript, superscript, font, size, colour, highlight, alignment (left, centre, right, justified), indents, quotations, code blocks,
+//     rules, page breaks, bullet lists and numbered lists (nested, each list restarts, "start" and a, A, i, I types), links (web, mail and phone addresses only: never javascript: or a file path), pictures (png, jpeg, gif; webp is turned into png
+//     because Word cannot read webp; each picture is stored once even if used twice; wider than the page is shrunk to fit), tables (borders, cell shading, column widths, header row that repeats on every page, columns across, rows down, a table inside
+//     a cell). The look is the editor's: Times New Roman 14 pt with 1.8 line spacing. The LETTERHEAD is the header of the first page (logo, or the initials on the brand colour when there is no logo; company, place, address, phone; a line in the
+//     brand colour), and the footer is the Books footer with "Page X of Y" on every page. Paper size (A4 or A5), orientation and whether the letterhead is on come from the page setup of step 7. Scripts, styles, frames and unsafe pictures in a
+//     document are ignored (the text of a script is never written). The title and the login are in the file properties.
+//   - THE EXCEL FILE: numbers are numbers; dates (yyyy-mm-dd) are real dates; FORMULAS ARE REAL FORMULAS with their worked-out result stored beside them (so a viewer that does not recalculate shows the right figures, and Excel recalculates when it
+//     opens the file); errors are error values; TRUE/FALSE are booleans. Kwacha, Number, Percent and Date formats, bold, alignment, fill, borders, column widths and the frozen row all come across. Two things are made explicit so that Excel works a
+//     formula the way the sheet does: AVG is written AVERAGE, and VLOOKUP with three arguments is written with FALSE (the sheet matches exactly; Excel's default is approximate). A formula the sheet cannot read is written as the text it is (Excel
+//     would refuse the whole file for it). 007, a phone number such as 0977123456 and any number of more than 15 digits stay text (Excel would drop the zeros or round the digits). A date typed into a Kwacha, Number or Percent cell stays text.
+//     A filter is not exported (the file holds every row). The sheet's name is the document's name.
+//   - THE FILE NAME is the document's name WITHOUT the ".docx" or ".csv" the saved name carries (also when it is there twice), with the characters a phone or computer refuses (/ \ : * ? " < > | and control characters) turned into spaces, cut to 80
+//     characters, and the extension of the file that is really made: Invoice.docx, Prices.xlsx, Prices.csv, and the name Save as PDF suggests (no ".docx" or ".csv" in it). A document with no usable name is "Document" or "Spreadsheet". The saved name
+//     itself is not changed. The rule is in index.html as well as in ooxml.js, so the names are right even when ooxml.js is missing (a test keeps the two the same).
+//   - sheet.js: one addition, Sheet.toExcel(formula): the formula as an Excel file must hold it, or null when the sheet cannot read it. Nothing else in sheet.js changed, so pos.html is not touched.
+//   - NOT CHANGED: the CSV text, Share, the Print PDF of a sheet (it keeps its page setup, filter and letterhead), the Word editor, templates, the engine, pos.html, database_rules.json, anything stored or synced.
+//   - LIMITS: the files are not compressed (a zip made without compression: every Office program opens it; the XML is small, a picture is as big as it was). The Word file keeps what the editor can make and nothing more (no comments, no tracked
+//     changes); fonts are the ones named in the document (Times New Roman by default), so a phone or computer without a font shows its nearest. Column widths in a Word table are as set in the document, or shared equally. Excel draws the "thin" line
+//     for every border. A sheet's PDF is made from the open sheet only. Excel opens the file and recalculates it, so a TODAY() figure is today's date in Excel, not the day it was downloaded.
+//   - NOT CHECKED: in Microsoft Word and Microsoft Excel themselves, on a phone (the download itself in the installed Android app, and in Safari on an iPhone), in the Median app. Checked in a real desktop Chromium with test_books13.js (164 checks:
+//     the zip and every part of the files looked inside; every relationship, picture, list, table, letterhead and footer; hostile and odd documents; the real Download menu in the real index.html, once with ooxml.js missing) and, with other
+//     tools, the same kinds of files were opened in LibreOffice, the Word files were checked with the Word schema validator, and the Excel formulas were recalculated in LibreOffice and compared with the sheet's own figures (28 of 28 readable
+//     formulas agreed). test_books11.js (304) and test_books12.js (338) still pass. test_books13.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.245 (index.html + sw.js + the new ooxml.js + sheet.js).
 //
 // Previous version: v0.3.245 (2026-12-06) — Settings step 15: a search box at the top of the Settings menu (index.html, sw.js; NO rules change)
 //   - WHY: the menu is now ten pages (admin) holding about thirty sections, and finding "where do I change the logo" meant opening pages to look.
@@ -4096,6 +4112,7 @@ self.addEventListener('install', e => {
           soft('qrcode.js'),     // QR drawing for pairing two phones with no internet (v0.3.85): pos.html needs it to start offline
           soft('barcode.js'),    // barcodes (v0.3.78): drawing, labels, and the camera reader for iPhone: index.html AND pos.html need it to start offline
           soft('sheet.js'),      // the spreadsheet engine (v0.3.235, Books step 12): index.html (Books) AND pos.html (the Documents reader) need it for formulas offline; the app still starts without it
+          soft('ooxml.js'),      // the Word and Excel file writer (v0.3.246, Books step 13): index.html needs it for the Download menu; the app still starts without it
           soft('pos.html'),      // the till page (best-effort; index.html also adds it)
           cache.add(FONTS_CSS).catch(() => {})   // fonts (best-effort, may fail offline)
         ])]))
@@ -4173,8 +4190,8 @@ self.addEventListener('fetch', e => {
   // gate.js — shared licence/tier rules, loaded as a plain <script src> by index.html and pos.html.
   // It is not a navigation, so without this rule it would pass straight to the network and both pages
   // would fail to start offline. Network-first so a deploy is picked up; cache fallback when offline.
-  // sales.js (the append-only sales ledger, step 9), shifts.js (step 16), returns.js (step 19), barcode.js (v0.3.78), qrcode.js (v0.3.85) and sheet.js (v0.3.235) are loaded the same way and need the same rule.
-  if (/\/(gate|sales|shifts|returns|barcode|qrcode|sheet)\.js(\?|$)/.test(url)) {
+  // sales.js (the append-only sales ledger, step 9), shifts.js (step 16), returns.js (step 19), barcode.js (v0.3.78), qrcode.js (v0.3.85) sheet.js (v0.3.235) and ooxml.js (v0.3.246) are loaded the same way and need the same rule.
+  if (/\/(gate|sales|shifts|returns|barcode|qrcode|sheet|ooxml)\.js(\?|$)/.test(url)) {
     e.respondWith(networkFirst(e, req));
     return;
   }

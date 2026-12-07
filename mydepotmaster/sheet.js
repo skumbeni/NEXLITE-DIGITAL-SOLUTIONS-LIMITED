@@ -386,6 +386,35 @@ var Sheet = (function(){
     return '=' + out + body.slice(pos);
   }
 
+  // ---------- for Excel ----------
+  // The formula as an Excel file must hold it (no leading =), or null when this engine cannot read it (such a formula is kept as plain text in a file: Excel would refuse it).
+  // Two differences are made explicit so Excel works the formula out the way this engine does: AVG becomes AVERAGE, and a VLOOKUP with three arguments gets FALSE as the fourth (this engine matches exactly; Excel's default is approximate).
+  function toExcel(formula){
+    var s = String(formula == null ? '' : formula);
+    if(s.charAt(0) !== '=') return null;
+    var body = s.slice(1), T;
+    try{ T = tokenize(body); parse(body); }catch(e){ return null; }
+    var edits = [];
+    T.forEach(function(t, i){
+      if(t.t !== 'fn') return;
+      var nm = t.v.toUpperCase();
+      if(nm === 'AVG'){ edits.push({a: t.a, b: t.b, s: 'AVERAGE'}); return; }
+      if(nm !== 'VLOOKUP') return;
+      var j = i + 1; if(!(T[j] && T[j].t === 'op' && T[j].v === '(')) return;
+      var depth = 0, commas = 0;
+      for(var k = j; k < T.length; k++){
+        var u = T[k]; if(u.t !== 'op') continue;
+        if(u.v === '(') depth++;
+        else if(u.v === ')'){ depth--; if(depth === 0){ if(commas === 2) edits.push({a: u.a, b: u.a, s: ',FALSE'}); break; } }
+        else if(u.v === ',' && depth === 1) commas++;
+      }
+    });
+    edits.sort(function(p, q){ return p.a - q.a; });
+    var out = '', pos = 0;
+    edits.forEach(function(e){ out += body.slice(pos, e.a) + e.s; pos = e.b; });
+    return out + body.slice(pos);
+  }
+
   // ---------- how a value looks ----------
   function display(v){
     if(v === null || v === undefined || v === '') return '';
@@ -430,7 +459,7 @@ var Sheet = (function(){
   }
 
   return {
-    make: make, shift: shift, criterion: criterion, cmp: cmp, isErr: isErr, errHint: function(c){ return ERRS[c] || ''; },
+    make: make, shift: shift, toExcel: toExcel, criterion: criterion, cmp: cmp, isErr: isErr, errHint: function(c){ return ERRS[c] || ''; },
     colIndex: colIndex, colName: colName, MAXR: MAXR, MAXC: MAXC,
     isoSerial: isoSerial, serialIso: serialIso, today: todaySerial, isoShow: isoShow, parseDate: parseDate,
     plain: plain, numLike: numLike, norm: norm, display: display, fmtNum: fmtNum, show: show, entry: entry
