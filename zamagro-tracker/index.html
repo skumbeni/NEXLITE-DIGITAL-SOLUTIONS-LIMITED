@@ -1066,6 +1066,28 @@
         }
         @keyframes slideIn { from { transform: translateX(110%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
+        /* --- IN-APP CONFIRM / PROMPT DIALOG + UNDO TOAST (replace native confirm/prompt/alert) --- */
+        #modal-app-dialog { z-index: 10002; padding: 12px; }
+        #modal-app-dialog .modal-content { max-width: 380px; padding: 1.5rem; }
+        #modal-app-dialog h3 { margin-bottom: .6rem; }
+        #appdlg-msg { color: var(--text-muted); font-size: .9rem; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; margin: 0 0 1.1rem; }
+        #appdlg-field { margin-bottom: 1.1rem; }
+        #appdlg-hint { font-size: .78rem; color: var(--text-muted); margin-top: 5px; }
+        .appdlg-actions { display: flex; gap: .6rem; flex-wrap: wrap; }
+        .appdlg-actions .btn { flex: 1 1 140px; justify-content: center; min-height: 44px; }
+        .appdlg-actions .btn[disabled] { opacity: .45; cursor: not-allowed; box-shadow: none; transform: none; }
+        .appdlg-actions .appdlg-cancel { background: var(--surface-2); color: var(--text); border: 1.5px solid var(--border); }
+        .toast.toast-undo {
+            top: auto; right: auto; left: 50%;
+            bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+            display: flex; align-items: center; gap: .9rem;
+            width: max-content; max-width: min(92vw, 420px); z-index: 10003;
+            animation: undoIn .2s ease; transform: translateX(-50%);
+        }
+        .toast-undo .tu-btn { background: var(--primary); color: #fff; border: 0; border-radius: var(--radius-sm); font: inherit; font-weight: 700; padding: 8px 16px; min-height: 40px; cursor: pointer; flex: none; }
+        .appdlg-actions .btn:focus-visible, .toast-undo .tu-btn:focus-visible { outline: 3px solid var(--secondary); outline-offset: 2px; }
+        @keyframes undoIn { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
         /* --- ROLE-BASED VISIBILITY --- */
         #app-layout[data-role="client"] .admin-only { display: none !important; }
 
@@ -3143,6 +3165,24 @@
         </div>
     </div>
 
+    <!-- In-app confirm / prompt / alert dialog. Replaces the native confirm(), prompt() and alert() pop-ups.
+         Driven by appConfirm() / appPrompt() / appAlert() in the script below. -->
+    <div id="modal-app-dialog" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="appdlg-title" aria-describedby="appdlg-msg">
+        <div class="modal-content">
+            <h3 id="appdlg-title"></h3>
+            <p id="appdlg-msg"></p>
+            <div class="form-group hidden" id="appdlg-field">
+                <label for="appdlg-input" id="appdlg-label"></label>
+                <input type="text" id="appdlg-input" autocomplete="off" spellcheck="false">
+                <div id="appdlg-hint"></div>
+            </div>
+            <div class="appdlg-actions">
+                <button type="button" class="btn appdlg-cancel" id="appdlg-cancel">Cancel</button>
+                <button type="button" class="btn btn-primary" id="appdlg-ok">OK</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Admin Password Re-auth Modal (for deletes) -->
     <div id="modal-admin-reauth" class="modal-overlay hidden">
         <div class="modal-content" style="max-width:380px;">
@@ -4322,7 +4362,7 @@
             const btn = document.getElementById('btn-regen-synccode');
             const statusEl = document.getElementById('synccode-status');
             if (!cloudAuth) { showToast('Connect cloud sync first.', 'danger'); return; }
-            if (!confirm('Regenerate the staff access link? Any staff device that hasn\'t signed in recently will need to sign in again, but their username/password stays the same.')) return;
+            if (!(await appConfirm({ title: 'Regenerate staff access link?', message: 'Any staff device that hasn\'t signed in recently will need to sign in again, but their username/password stays the same.', confirmLabel: 'Regenerate', danger: true }))) return;
             btn.disabled = true;
             if (statusEl) statusEl.textContent = 'Rotating…';
             const ok = await regenerateSyncCode();
@@ -4902,7 +4942,7 @@
 
         async function cloudDownloadData() {
             if (!cloudAuth) { showToast('Not connected to cloud yet. Log out and log back in to reconnect.', 'danger'); return; }
-            if (!confirm('Restore from cloud? This will replace ALL local data with the latest cloud backup.')) return;
+            if (!(await appConfirm({ title: 'Restore from cloud?', message: 'This will replace ALL local data with the latest cloud backup.', confirmLabel: 'Restore', danger: true }))) return;
             setSyncStatus('syncing');
             try {
                 await pullFullSnapshot();
@@ -5128,12 +5168,12 @@
             await flushSyncQueue();
             openSyncDetails();
         }
-        function syncSkipBlocked() {
+        async function syncSkipBlocked() {
             const q = loadSyncQueue();
             const bad = q.find(_isHardFail);
             if (!bad) return;
-            if (!confirm(`Skip "${_opLabel(bad)}" (${bad.collection})?\n\nIt will stay on this device but will NOT be uploaded to the cloud unless you edit it again.`)) return;
-            saveSyncQueue(q.filter(o => o.opId !== bad.opId));
+            if (!(await appConfirm({ title: `Skip "${_opLabel(bad)}"?`, message: `(${bad.collection})\nIt will stay on this device but will NOT be uploaded to the cloud unless you edit it again.`, confirmLabel: 'Skip it', danger: true }))) return;
+            saveSyncQueue(loadSyncQueue().filter(o => o.opId !== bad.opId));   // re-read: the queue may have moved on while the dialog was open
             updateSyncBadge();
             flushSyncQueue();
             openSyncDetails();
@@ -5198,6 +5238,134 @@
             el.innerText = msg;
             document.body.appendChild(el);
             setTimeout(() => el.remove(), 3000);
+        }
+
+        // ── IN-APP DIALOGS (replace native confirm() / prompt() / alert()) ──────────────
+        // These return Promises, so call sites use `await`:
+        //   if (!(await appConfirm({ title, message, confirmLabel, cancelLabel, danger }))) return;
+        //   const text = await appPrompt({ title, message, label, value, placeholder, maxLength, requireText, danger });  // null = cancelled
+        //   await appAlert({ title, message });
+        // Unlike the native pop-ups they do NOT freeze the page: the app can still sync in the background while one is open,
+        // so a call site must re-read any data it fetched before the dialog and use that fresh copy afterwards.
+        // Dialogs queue up, so two can never stack. Escape, tapping outside, or Cancel all count as "no".
+        let _appDlgChain = Promise.resolve();
+        function _appDialog(o) {
+            const run = () => new Promise(resolve => {
+                const modal = document.getElementById('modal-app-dialog');
+                const okBtn = document.getElementById('appdlg-ok');
+                const cancelBtn = document.getElementById('appdlg-cancel');
+                const input = document.getElementById('appdlg-input');
+                const isPrompt = o.kind === 'prompt', isAlert = o.kind === 'alert';
+                const cancelValue = isPrompt ? null : (isAlert ? undefined : false);
+                // Markup missing: fail closed (treat as "no") rather than let a destructive action run unasked.
+                if (!modal || !okBtn || !cancelBtn || !input) { resolve(cancelValue); return; }
+
+                const prevFocus = document.activeElement;
+                const field = document.getElementById('appdlg-field');
+                const msgEl = document.getElementById('appdlg-msg');
+                const needText = isPrompt && o.requireText ? String(o.requireText) : '';
+
+                document.getElementById('appdlg-title').textContent = o.title || (isPrompt ? 'Enter a value' : (isAlert ? 'Notice' : 'Are you sure?'));
+                msgEl.textContent = o.message || '';
+                msgEl.classList.toggle('hidden', !o.message);
+                field.classList.toggle('hidden', !isPrompt);
+                okBtn.textContent = o.confirmLabel || (isPrompt ? 'Save' : (isAlert ? 'OK' : 'Confirm'));
+                okBtn.className = 'btn ' + (o.danger ? 'btn-danger' : 'btn-primary');
+                okBtn.disabled = false;
+                cancelBtn.textContent = o.cancelLabel || 'Cancel';
+                cancelBtn.classList.toggle('hidden', isAlert);
+                if (isPrompt) {
+                    document.getElementById('appdlg-label').textContent = o.label || o.title || '';
+                    document.getElementById('appdlg-hint').textContent = o.hint || '';
+                    input.value = o.value || '';
+                    input.placeholder = o.placeholder || '';
+                    if (o.maxLength) input.maxLength = o.maxLength; else input.removeAttribute('maxlength');
+                    input.setAttribute('autocapitalize', o.capitalize || 'off');
+                }
+                const sync = () => { okBtn.disabled = !!needText && input.value !== needText; };
+                sync();
+
+                let finished = false;
+                const finish = (val) => {
+                    if (finished) return;
+                    finished = true;
+                    okBtn.removeEventListener('click', onOk);
+                    cancelBtn.removeEventListener('click', onCancel);
+                    modal.removeEventListener('pointerdown', onBackdrop);
+                    input.removeEventListener('input', sync);
+                    document.removeEventListener('keydown', onKey, true);
+                    closeModal('modal-app-dialog');
+                    try { if (prevFocus && prevFocus.focus && document.contains(prevFocus)) prevFocus.focus(); } catch (e) {}
+                    resolve(val);
+                };
+                const onOk = () => { if (!okBtn.disabled) finish(isPrompt ? input.value : (isAlert ? undefined : true)); };
+                const onCancel = () => finish(cancelValue);
+                const onBackdrop = (ev) => { if (ev.target === modal) onCancel(); };
+                const onKey = (ev) => {
+                    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); onCancel(); return; }
+                    if (ev.key === 'Enter' && isPrompt && ev.target === input) { ev.preventDefault(); ev.stopPropagation(); onOk(); return; }
+                    if (ev.key === 'Tab') {   // keep keyboard focus inside the dialog
+                        const f = Array.from(modal.querySelectorAll('input, button')).filter(el => !el.disabled && el.offsetParent !== null);
+                        if (!f.length) return;
+                        const first = f[0], last = f[f.length - 1];
+                        if (!modal.contains(document.activeElement)) { ev.preventDefault(); first.focus(); }
+                        else if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+                        else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+                    }
+                };
+                okBtn.addEventListener('click', onOk);
+                cancelBtn.addEventListener('click', onCancel);
+                modal.addEventListener('pointerdown', onBackdrop);
+                input.addEventListener('input', sync);
+                document.addEventListener('keydown', onKey, true);   // capture: runs before the page-wide Escape handler
+
+                openModal('modal-app-dialog');
+                // Focus the input for a prompt; the SAFE button (Cancel) for a destructive confirm; otherwise OK.
+                const target = isPrompt ? input : (o.danger && !isAlert ? cancelBtn : okBtn);
+                try { target.focus(); if (isPrompt && input.select) input.select(); } catch (e) {}
+            });
+            const p = _appDlgChain.then(run, run);
+            _appDlgChain = p.catch(() => {});
+            return p;
+        }
+        function appConfirm(o) { return _appDialog(Object.assign({ kind: 'confirm' }, typeof o === 'string' ? { message: o } : o)); }
+        function appPrompt(o) { return _appDialog(Object.assign({ kind: 'prompt' }, o)); }
+        function appAlert(o) { return _appDialog(Object.assign({ kind: 'alert' }, typeof o === 'string' ? { message: o } : o)); }
+
+        // ── UNDO TOAST ─────────────────────────────────────────────────────────────────
+        // For deletes that are fully reversible: do the delete straight away, then offer Undo for a few seconds
+        // (faster than asking first, and it also rescues accidental taps).
+        let _undoToastEl = null, _undoToastTimer = 0;
+        function showUndoToast(msg, onUndo, ms) {
+            if (_undoToastEl) { clearTimeout(_undoToastTimer); _undoToastEl.remove(); _undoToastEl = null; }
+            const el = document.createElement('div');
+            el.className = 'toast toast-undo';
+            el.style.borderLeftColor = 'var(--danger)';
+            el.setAttribute('role', 'status');
+            const text = document.createElement('span');
+            text.textContent = msg;
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.className = 'tu-btn'; btn.textContent = 'Undo';
+            const close = () => { clearTimeout(_undoToastTimer); el.remove(); if (_undoToastEl === el) _undoToastEl = null; };
+            btn.addEventListener('click', () => {
+                close();
+                try { onUndo(); } catch (err) { console.error(err); showToast('Could not undo. Please add it again.', 'danger'); }
+            });
+            el.appendChild(text); el.appendChild(btn);
+            document.body.appendChild(el);
+            _undoToastEl = el;
+            _undoToastTimer = setTimeout(close, ms || 8000);
+        }
+        // Undo support. db.<collection> is a per-shop view whose setter appends "new" records at the END of the stored
+        // list, so Undo works on the full stored list instead and puts the record back exactly where it was.
+        function _recordIndex(collection, id) { return dbLoad(collection).findIndex(x => x && x.id === id); }
+        function restoreDeletedRecord(collection, rec, at) {
+            const full = dbLoad(collection);
+            if (full.some(x => x && x.id === rec.id)) return false;
+            rec.updatedAt = Date.now();   // newer than the delete, so other devices take the restored copy
+            full.splice(Math.max(0, Math.min(at, full.length)), 0, rec);
+            writeCollection(collection, full);
+            return true;
         }
 
         // --- PWA INSTALL PROMPT ---
@@ -6736,7 +6904,7 @@
             try { if (window.caches) { for (const k of await caches.keys()) await caches.delete(k); } } catch (e) {}
             try { if (indexedDB.databases) { for (const d of await indexedDB.databases()) indexedDB.deleteDatabase(d.name); } } catch (e) {}
             try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (e) {}
-            alert('Your account and data have been deleted.');
+            await appAlert({ title: 'Account deleted', message: 'Your account and data have been deleted.' });
             location.replace(location.pathname);
         }
 
@@ -6802,12 +6970,12 @@
         }
 
         // ── DANGER ZONE: wipe all transactional data, keep login/settings/license ──
-        function confirmClearAllData() {
+        async function confirmClearAllData() {
             if (currentUser !== 'admin') {
                 showToast('Only the admin account can clear data.', 'danger');
                 return;
             }
-            const typed = prompt('This permanently deletes ALL Inventory, Sales, Purchases, Expenses, FISP, Credit, Customers, Suppliers, and Adjustments — locally and in the cloud.\n\nType DELETE to confirm:');
+            const typed = await appPrompt({ title: 'Delete ALL data?', message: 'This permanently deletes ALL Inventory, Sales, Purchases, Expenses, FISP, Credit, Customers, Suppliers, and Adjustments — locally and in the cloud.', label: 'Type DELETE to confirm', hint: 'Capital letters, exactly as shown.', requireText: 'DELETE', confirmLabel: 'Delete everything', danger: true });
             if (typed !== 'DELETE') {
                 if (typed !== null) showToast('Cancelled — you must type DELETE exactly.', 'danger');
                 return;
@@ -7781,7 +7949,7 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         async function recoveryRemove() {
             const pw = document.getElementById('rec-pw').value;
             if (!pw) return recMsg('Enter your current password above to remove it.', false);
-            if (!confirm('Remove your recovery email? You will not be able to reset a forgotten password yourself.')) return;
+            if (!(await appConfirm({ title: 'Remove your recovery email?', message: 'You will not be able to reset a forgotten password yourself.', confirmLabel: 'Remove', danger: true }))) return;
             try {
                 const idToken = await recoveryFreshToken(pw);
                 await recoveryCall('/v1/remove', { idToken });
@@ -8779,7 +8947,7 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
 
         async function revokeCoAdminAccess(uid) {
             if (!isBusinessOwner()) { showToast('Only the original owner can remove co-administrators.', 'danger'); return; }
-            if (!confirm('Remove this co-administrator? They will immediately lose access to this business.')) return;
+            if (!(await appConfirm({ title: 'Remove this co-administrator?', message: 'They will immediately lose access to this business.', confirmLabel: 'Remove', danger: true }))) return;
             try {
                 const idToken = await getFreshIdToken();
                 const ownerUid = businessUid || cloudAuth.uid;
@@ -10485,13 +10653,22 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
 
         function removeExpenseCategory(cat) {
-            const inUse = db.expenses.some(e => e.cat === cat);
-            if (inUse && !confirm(`"${cat}" is used by existing expenses. Remove it anyway?`)) return;
+            const before = getExpenseCategories();
+            const at = before.indexOf(cat);
+            if (at < 0) return;
             const s = db.settings;
-            s.expenseCategories = getExpenseCategories().filter(c => c !== cat);
+            s.expenseCategories = before.filter(c => c !== cat);
             db.settings = s;
             renderExpCatTags();
-            showToast(`Expense category "${cat}" removed`);
+            // Existing expenses keep their category text, so nothing is lost: offer Undo instead of asking.
+            showUndoToast(`Expense category "${cat}" removed`, () => {
+                const now = [...getExpenseCategories()];
+                if (now.includes(cat)) return;
+                now.splice(Math.min(at, now.length), 0, cat);
+                const st = db.settings; st.expenseCategories = now; db.settings = st;
+                renderExpCatTags();
+                showToast(`Expense category "${cat}" restored`);
+            });
         }
 
         // ── STOCK CATEGORIES ─────────────────────────────────────────────
@@ -10542,13 +10719,22 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
 
         function removeStockCategory(cat) {
-            const inUse = db.inventory.some(i => i.cat === cat);
-            if (inUse && !confirm(`"${cat}" is used by existing products. Remove it anyway?`)) return;
+            const before = getStockCategories();
+            const at = before.indexOf(cat);
+            if (at < 0) return;
             const s = db.settings;
-            s.stockCategories = getStockCategories().filter(c => c !== cat);
+            s.stockCategories = before.filter(c => c !== cat);
             db.settings = s;
             renderCatTags();
-            showToast(`Category "${cat}" removed`);
+            // Existing products keep their category text, so nothing is lost: offer Undo instead of asking.
+            showUndoToast(`Category "${cat}" removed`, () => {
+                const now = [...getStockCategories()];
+                if (now.includes(cat)) return;
+                now.splice(Math.min(at, now.length), 0, cat);
+                const st = db.settings; st.stockCategories = now; db.settings = st;
+                renderCatTags();
+                showToast(`Category "${cat}" restored`);
+            });
         }
 
         const EDIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -10662,11 +10848,18 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 showToast("Only admins can delete products", "danger");
                 return;
             }
-            if (confirm("Are you sure you want to delete this product? This cannot be undone.")) {
-                db.inventory = db.inventory.filter(x => x.id !== id);
+            const list = db.inventory;
+            const removed = list.find(x => x.id === id);
+            if (!removed) return;
+            const at = _recordIndex('inventory', id);
+            db.inventory = list.filter(x => x.id !== id);
+            if (db.inventory.some(x => x.id === id)) return;   // the write was refused (e.g. expired licence): nothing was deleted
+            refreshAll();
+            showUndoToast(`"${removed.name || 'Product'}" deleted`, () => {
+                restoreDeletedRecord('inventory', removed, at);
                 refreshAll();
-                showToast("Product Deleted", "danger");
-            }
+                showToast('Product restored');
+            });
         }
 
         // --- REMAINING LOGIC (Standard) ---
@@ -12130,7 +12323,11 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             try { bytes = _docToEscPos(body, thermalCols(), thermalSize()); }
             catch (e) { console.error(e); fail(); showToast('Could not prepare this document for the printer', 'danger'); return; }
             if (bytes.length > 40000) { fail(); showToast('Too long for the receipt printer: use the PDF button instead', 'danger'); return; }
-            if (bytes.length > 12000 && !confirm('This document is long and will use a lot of paper. Print anyway?')) { fail(); return; }
+            if (bytes.length > 12000) {
+                appConfirm({ title: 'Long document', message: 'This document is long and will use a lot of paper. Print anyway?', confirmLabel: 'Print anyway' })
+                    .then(ok => { if (ok) _rawbtSend(bytes, fail); else fail(); });
+                return;
+            }
             _rawbtSend(bytes, fail);
         }
         // Print button on every document screen: straight to the thermal printer in auto mode, else the normal print dialog.
@@ -12655,10 +12852,18 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
         function deleteSavedDoc(id) {
             if (currentUser !== 'admin') return;
-            if (!confirm('Delete this saved document? This cannot be undone.')) return;
-            db.quotes = db.quotes.filter(x => x.id !== id);
+            const list = db.quotes;
+            const removed = list.find(x => x.id === id);
+            if (!removed) return;
+            const at = _recordIndex('quotes', id);
+            db.quotes = list.filter(x => x.id !== id);
+            if (db.quotes.some(x => x.id === id)) return;   // the write was refused: nothing was deleted
             renderSavedDocs();
-            showToast('Deleted');
+            showUndoToast('Document deleted', () => {
+                restoreDeletedRecord('quotes', removed, at);
+                renderSavedDocs();
+                showToast('Document restored');
+            });
         }
 
         // Delivery notes: driver and customer signatures live on the delivery record
@@ -13064,7 +13269,7 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             if (!/\.json$/i.test(file.name)) { showToast('Please select a .json backup file', 'danger'); return done(); }
             const reader = new FileReader();
             reader.onerror = () => { showToast('Could not read that file', 'danger'); done(); };
-            reader.onload = function (e) {
+            reader.onload = async function (e) {
                 try {
                     let data;
                     try { data = JSON.parse(e.target.result); } catch (pe) { showToast('That file is not a valid backup (could not read it).', 'danger'); return; }
@@ -13082,15 +13287,16 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                     const meta = data._meta || {};
                     const me = currentLicenseUid();
                     if (meta.businessUid && me && meta.businessUid !== me) {
-                        if (!confirm('⚠️ This backup was made from a DIFFERENT business account.\n\nRestoring it will replace this business\'s data with that business\'s data.\n\nContinue only if you are sure.')) return;
+                        if (!(await appConfirm({ title: 'Backup is from a different business', message: 'This backup was made from a DIFFERENT business account.\n\nRestoring it will replace this business\'s data with that business\'s data.\n\nContinue only if you are sure.', confirmLabel: 'Continue', danger: true }))) return;
                     }
                     const lines = BACKUP_COLLECTIONS.filter(k => k in data)
                         .map(k => `${k}: ${dbAll(k).length} now → ${data[k].length} in backup`);
                     const missing = BACKUP_COLLECTIONS.filter(k => !(k in data));
-                    const msg = `⚠️ Restore backup from ${(meta.exportedAt || '').slice(0, 10) || 'unknown date'}?\n\n` + lines.join('\n') +
+                    const _bkDate = (meta.exportedAt || '').slice(0, 10) || 'unknown date';
+                    const msg = lines.join('\n') +
                         (missing.length ? `\n\nNot in this file (left unchanged): ${missing.join(', ')}` : '') +
                         '\n\nRecords not in the backup will be removed here and in the cloud. A safety copy of your current data will download first.';
-                    if (!confirm(msg)) return;
+                    if (!(await appConfirm({ title: `Restore backup from ${_bkDate}?`, message: msg, confirmLabel: 'Restore backup', danger: true }))) return;
 
                     backupJSON({ safety: true });   // safety copy of what is about to be replaced
 
@@ -13622,11 +13828,11 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             el.textContent = `${active.length} item(s) · ${units} units · Value received: ` + formatZMW(_r2(t));
         }
 
-        function saveGRN(e) {
+        async function saveGRN(e) {
             e.preventDefault();
             const supplier = document.getElementById('grn-sup').value.trim();
             if (!supplier) { showToast('Enter the supplier name', 'danger'); return; }
-            const inv = db.inventory;
+            let inv = db.inventory;
             const items = [];
             for (const l of grnLines) {
                 if (!l.prodId) continue;
@@ -13658,7 +13864,7 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                         const out = ln ? Math.max(0, (ln.qty || 0) - (got[it.prodId] || 0)) : 0;
                         if (it.qtyReceived > out) over.push(it.prodName + ': receiving ' + it.qtyReceived + ', outstanding on PO ' + out);
                     });
-                    if (over.length && !confirm('More than the PO still expects (' + po.id + '):\n' + over.join('\n') + '\n\nPost anyway?')) return;
+                    if (over.length && !(await appConfirm({ title: 'More than the PO expects', message: 'More than the PO still expects (' + po.id + '):\n' + over.join('\n') + '\n\nPost anyway?', confirmLabel: 'Post anyway' }))) return;
                 }
             }
 
@@ -13667,9 +13873,10 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             const _g0 = grnEditId ? db.grns.find(x => x.id === grnEditId) : null;
             const _gk = a => (a || []).map(i => [i.prodId, i.qtyReceived, i.qtyRejected, i.unitCost].join('|')).join(';');
             if (_g0 && (_sigOK(_g0.driverSig) || _sigOK(_g0.recvSig)) && _gk(_g0.items) !== _gk(items)) {
-                if (!confirm('This GRN is already signed. Changing the items clears the signatures so it can be signed again. Continue?')) return;
+                if (!(await appConfirm({ title: 'GRN is already signed', message: 'Changing the items clears the signatures so it can be signed again. Continue?', confirmLabel: 'Continue' }))) return;
                 keepGrnSigs = false;
             }
+            inv = db.inventory;   // re-read stock: the dialogs above do not freeze the page
             // Auto-register supplier (same as Record Purchase)
             const suppliers = db.suppliers;
             if (!suppliers.find(s => (s.name || '').toLowerCase() === supplier.toLowerCase())) {
@@ -13933,12 +14140,16 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             }).join('');
         }
 
-        function togglePOCancel(id) {
+        async function togglePOCancel(id) {
             if (currentUser !== 'admin') { showToast('Only admins can cancel POs', 'danger'); return; }
-            const pos = db.pos;
-            const p = pos.find(x => x.id === id);
+            let pos = db.pos;
+            let p = pos.find(x => x.id === id);
             if (!p) return;
-            if (!p.cancelled && !confirm('Cancel ' + p.id + '? Goods already received stay in stock.')) return;
+            if (!p.cancelled) {
+                if (!(await appConfirm({ title: 'Cancel ' + p.id + '?', message: 'Goods already received stay in stock.', confirmLabel: 'Cancel PO', cancelLabel: 'Keep PO', danger: true }))) return;
+                pos = db.pos; p = pos.find(x => x.id === id);   // re-read after the dialog
+                if (!p) return;
+            }
             p.cancelled = !p.cancelled;
             db.pos = pos;
             refreshAll();
@@ -14209,13 +14420,15 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             showToast(t.direction === 'out' ? 'Approved. Stock was reduced.' + (t.internal ? ' It now shows as In transit.' : '') : 'Approved. Stock was increased.');
         }
 
-        function rejectTransfer(id) {
+        async function rejectTransfer(id) {
             if (currentUser !== 'admin') { showToast('Only the admin can reject transfers', 'danger'); return; }
-            const list = db.transfers;
-            const t = list.find(x => x.id === id);
+            let list = db.transfers;
+            let t = list.find(x => x.id === id);
             if (!t || t.approval !== 'pending') { showToast('This transfer is no longer pending', 'danger'); refreshAll(); return; }
-            const why = prompt('Reason for rejecting (optional):', '');
+            const why = await appPrompt({ title: 'Reject transfer ' + t.id + '?', message: 'Your stock will not be changed.', label: 'Reason for rejecting (optional)', maxLength: 300, capitalize: 'sentences', confirmLabel: 'Reject', danger: true });
             if (why === null) return;
+            list = db.transfers; t = list.find(x => x.id === id);   // re-read after the dialog
+            if (!t || t.approval !== 'pending') { showToast('This transfer is no longer pending', 'danger'); refreshAll(); return; }
             t.approval = 'rejected';
             t.rejectReason = String(why || '').trim().slice(0, 300);
             t.rejectedBy = String(currentDisplayName || 'Admin').slice(0, 100);
@@ -14227,16 +14440,17 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
 
         // Returns true if deleted. Undoes the stock movement.
-        function trfDelete(id) {
+        async function trfDelete(id) {
             const t = db.transfers.find(x => x.id === id);
             if (!t) return true;
             if (t.approval === 'pending' || t.approval === 'rejected') {
-                if (!confirm(`Delete ${t.id}?\n\nIt never changed your stock.`)) return false;
+                if (!(await appConfirm({ title: `Delete ${t.id}?`, message: 'It never changed your stock.', confirmLabel: 'Delete', danger: true }))) return false;
                 db.transfers = db.transfers.filter(x => x.id !== id);
                 return true;
             }
             if (t.internal && t.direction === 'out' && t.status === 'received') { showToast('Already received by ' + t.shop + '. Delete the receiving record in that shop first.', 'danger'); return false; }
-            if (!confirm(`Delete ${t.id}?\n\nYour stock will go ${t.direction === 'out' ? 'back up' : 'back down'} by the quantities on it.`)) return false;
+            if (!(await appConfirm({ title: `Delete ${t.id}?`, message: `Your stock will go ${t.direction === 'out' ? 'back up' : 'back down'} by the quantities on it.`, confirmLabel: 'Delete', danger: true }))) return false;
+            if (!db.transfers.some(x => x.id === id)) return true;   // already removed while the dialog was open: do not reverse stock twice
             const inv = db.inventory;
             (t.items || []).forEach(it => {
                 const p = inv.find(x => x.id === it.prodId);
@@ -14366,11 +14580,11 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             trfrCur.items.forEach((it, i) => { short += Math.max(0, it.qty - (parseInt(trfrQty[i]) || 0)); });
             el.innerHTML = short > 0 ? `<span style="color:var(--danger-ink);font-weight:700;">Shortage: ${short} not received</span>` : '<span style="color:var(--text-muted);">All items received in full</span>';
         }
-        function trfRecvConfirm() {
+        async function trfRecvConfirm() {
             if (!trfrCur) return;
             if (isReadOnly()) { roBlocked(); return; }
-            const full = dbLoad('transfers');
-            const out = full.find(t => t.id === trfrCur.id);
+            let full = dbLoad('transfers');
+            let out = full.find(t => t.id === trfrCur.id);
             const me = getActiveShopId();
             if (!out || out.status !== 'in_transit' || out.toShopId !== me) { showToast('This transfer is no longer pending', 'danger'); closeModal('modal-trf-recv'); refreshAll(); return; }
             const recv = [];
@@ -14383,7 +14597,12 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 showToast('Only the admin can record a shortage. Receive the full quantity, or ask the admin to receive this transfer.', 'danger');
                 return;
             }
-            if (!recv.some(q => q > 0) && !confirm('Nothing was received. Record the whole transfer as lost in transit?')) return;
+            if (!recv.some(q => q > 0)) {
+                if (!(await appConfirm({ title: 'Nothing was received', message: 'Record the whole transfer as lost in transit?', confirmLabel: 'Record as lost', danger: true }))) return;
+                full = dbLoad('transfers');   // re-read after the dialog and make sure it is still waiting to be received
+                out = trfrCur ? full.find(t => t.id === trfrCur.id) : null;
+                if (!out || out.status !== 'in_transit' || out.toShopId !== me) { showToast('This transfer is no longer pending', 'danger'); closeModal('modal-trf-recv'); refreshAll(); return; }
+            }
             const inv = db.inventory;
             const inItems = out.items.map((it, i) => {
                 const q = recv[i];
@@ -14645,10 +14864,11 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
 
         // Returns true if deleted. Takes back the restocked goods and restores any credit balance.
-        function retDelete(id) {
+        async function retDelete(id) {
             const r = db.returns.find(x => x.id === id);
             if (!r) return true;
-            if (!confirm(`Delete ${r.id}?\n\nGoods that were put back in stock will be taken out again` + (r.creditApplied ? ', and the credit balance will be restored.' : '.'))) return false;
+            if (!(await appConfirm({ title: `Delete ${r.id}?`, message: 'Goods that were put back in stock will be taken out again' + (r.creditApplied ? ', and the credit balance will be restored.' : '.'), confirmLabel: 'Delete', danger: true }))) return false;
+            if (!db.returns.some(x => x.id === id)) return true;   // already removed while the dialog was open
             const inv = db.inventory;
             (r.items || []).forEach(it => {
                 if (!it.restock) return;
@@ -14815,10 +15035,11 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
 
         // Returns true if deleted. Puts any applied Credit Tracker adjustment back.
-        function cdDelete(id) {
+        async function cdDelete(id) {
             const n = db.cdnotes.find(x => x.id === id);
             if (!n) return true;
-            if (!confirm(`Delete ${n.id}?` + (n.applied ? '\n\nThe customer\'s credit balance will be restored to what it was.' : ''))) return false;
+            if (!(await appConfirm({ title: `Delete ${n.id}?`, message: n.applied ? 'The customer\'s credit balance will be restored to what it was.' : 'This cannot be undone.', confirmLabel: 'Delete', danger: true }))) return false;
+            if (!db.cdnotes.some(x => x.id === id)) return true;   // already removed while the dialog was open
             if (n.applied && n.creditId) {
                 const credit = db.credit;
                 const c = credit.find(x => x.id === n.creditId);
@@ -14933,20 +15154,21 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
         }
         function dnAddLine() { dnLines.push({ prodId: '', prodName: '', qty: '' }); renderDNLines(); }
 
-        function saveDN(e) {
+        async function saveDN(e) {
             e.preventDefault();
             const items = dnLines.filter(l => l.prodId && (parseInt(l.qty) || 0) > 0)
                 .map(l => ({ prodId: l.prodId, prodName: l.prodName, qty: parseInt(l.qty) }));
             if (!items.length) { showToast('Add at least one item with a quantity', 'danger'); return; }
             const v = id => document.getElementById(id).value.trim();
-            const list = db.deliveries;
-            const prev = dnEditId ? list.find(x => x.id === dnEditId) : null;
+            let list = db.deliveries;
+            let prev = dnEditId ? list.find(x => x.id === dnEditId) : null;
             // Signatures covered the goods as they were: changed items mean the note must be signed again.
             const _ik = a => (a || []).map(i => [i.prodId, i.qty].join('|')).join(';');
             let dnClearSigs = false;
             if (prev && ['issuer', 'driver', 'cust'].some(k => _sigOK(prev[k + 'Sig'])) && _ik(prev.items) !== _ik(items)) {
-                if (!confirm('This delivery note is already signed. Changing the items clears the signatures so it can be signed again. Continue?')) return;
+                if (!(await appConfirm({ title: 'Delivery note is already signed', message: 'Changing the items clears the signatures so it can be signed again. Continue?', confirmLabel: 'Continue' }))) return;
                 dnClearSigs = true;
+                list = db.deliveries; prev = dnEditId ? list.find(x => x.id === dnEditId) : null;   // re-read after the dialog
             }
             const by = currentUser || 'unknown';
             const rec = Object.assign({}, prev || {}, {
@@ -14970,21 +15192,25 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             if (!prev) printDN(rec.id);
         }
 
-        function dnSetStatus(id, status) {
-            const list = db.deliveries;
-            const d = list.find(x => x.id === id);
+        async function dnSetStatus(id, status) {
+            let list = db.deliveries;
+            let d = list.find(x => x.id === id);
             if (!d) return;
             const today = new Date().toLocaleDateString('en-GB');
+            let receivedBy = '';
             if (status === 'Dispatched') {
-                if (!d.driver && !confirm('No driver is recorded on this note. Mark as dispatched anyway?')) return;
-                d.dispatchedAt = today;
+                if (!d.driver && !(await appConfirm({ title: 'No driver recorded', message: 'No driver is recorded on this note. Mark as dispatched anyway?', confirmLabel: 'Dispatch anyway' }))) return;
             } else if (status === 'Delivered') {
-                const who = prompt('Name of the person who received the goods:', d.cust || '');
+                const who = await appPrompt({ title: 'Mark as delivered', label: 'Name of the person who received the goods', value: d.cust || '', maxLength: 100, capitalize: 'words', confirmLabel: 'Mark delivered' });
                 if (who === null) return;
-                d.receivedBy = who.trim(); d.deliveredAt = today;
+                receivedBy = who.trim();
             } else if (status === 'Cancelled') {
-                if (!confirm('Cancel this delivery note?')) return;
+                if (!(await appConfirm({ title: 'Cancel this delivery note?', confirmLabel: 'Cancel note', cancelLabel: 'Keep note', danger: true }))) return;
             }
+            list = db.deliveries; d = list.find(x => x.id === id);   // re-read after any dialog
+            if (!d) return;
+            if (status === 'Dispatched') d.dispatchedAt = today;
+            else if (status === 'Delivered') { d.receivedBy = receivedBy; d.deliveredAt = today; }
             d.status = status;
             db.deliveries = list;
             renderDNs();
@@ -15746,14 +15972,18 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 else { showToast(`Payment recorded. Balance ${formatZMW(r.balance)}`); renderCreditPayModal(c); document.getElementById('crd-pay-note').value = ''; }
             } finally { setTimeout(() => { _crdPaySaving = false; }, 400); }
         }
-        function deleteCreditPayment(creditId, payId) {
+        async function deleteCreditPayment(creditId, payId) {
             if (!(typeof currentUser !== 'undefined' && currentUser === 'admin')) { showToast('Only the admin can delete a payment.', 'danger'); return; }
-            const credit = db.credit;
-            const c = credit.find(x => x.id === creditId);
+            let credit = db.credit;
+            let c = credit.find(x => x.id === creditId);
             if (!c) return;
-            const p = creditPayments(c).find(x => x.id === payId);
+            let p = creditPayments(c).find(x => x.id === payId);
             if (!p) return;
-            if (!confirm(`Delete the ${formatZMW(p.amt)} payment of ${p.date}? The balance will go back up.`)) return;
+            if (!(await appConfirm({ title: 'Delete this payment?', message: `Delete the ${formatZMW(p.amt)} payment of ${p.date}? The balance will go back up.`, confirmLabel: 'Delete payment', danger: true }))) return;
+            credit = db.credit; c = credit.find(x => x.id === creditId);   // re-read after the dialog
+            if (!c) return;
+            p = creditPayments(c).find(x => x.id === payId);
+            if (!p) return;
             c.payments = creditPayments(c).filter(x => x.id !== payId);
             c.status = (c.payments.length > 0 && _r2((c.amt || 0) - creditPaidAmt(c)) <= 0.001) ? 'Paid' : 'Outstanding';
             db.credit = credit;
@@ -15834,9 +16064,10 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
 
             // Reverse side-effects before removing the record
             if (type === 'sales') {
-                const sale = db.sales.find(s => s.id === id);
+                let sale = db.sales.find(s => s.id === id);
                 const _lk = (sale && sale.method === 'Credit') ? findLinkedCredit(sale, db.credit) : null;
-                if (_lk && creditPaidAmt(_lk) > 0 && !confirm(`This credit sale has ${formatZMW(creditPaidAmt(_lk))} in payments recorded.\nDeleting the sale also deletes its credit record and payment history.\n\nContinue?`)) return;
+                if (_lk && creditPaidAmt(_lk) > 0 && !(await appConfirm({ title: 'Delete this credit sale?', message: `This credit sale has ${formatZMW(creditPaidAmt(_lk))} in payments recorded.\nDeleting the sale also deletes its credit record and payment history.`, confirmLabel: 'Delete sale', danger: true }))) return;
+                sale = db.sales.find(s => s.id === id);   // re-read after the dialog
                 if (sale) {
                     const inv = db.inventory;
                     // Restore stock for all items (multi-item or legacy)
@@ -15876,10 +16107,13 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 if (db.grns.some(g => g.poId === id)) { showToast('This PO has GRNs against it. Cancel it instead.', 'danger'); return; }
                 db.pos = db.pos.filter(p => p.id !== id);
             } else if (type === 'grns') {
-                const g = db.grns.find(x => x.id === id);
+                let g = db.grns.find(x => x.id === id);
                 if (g) {
-                    const linked = db.purchases.filter(p => p.grnId === g.id);
-                    if (!confirm(`Deleting this GRN removes ${linked.length} purchase record(s) and reduces stock by the quantities it received.\n\nContinue?`)) return;
+                    let linked = db.purchases.filter(p => p.grnId === g.id);
+                    if (!(await appConfirm({ title: 'Delete this GRN?', message: `Deleting this GRN removes ${linked.length} purchase record(s) and reduces stock by the quantities it received.`, confirmLabel: 'Delete GRN', danger: true }))) return;
+                    g = db.grns.find(x => x.id === id);   // re-read after the dialog
+                    if (!g) { refreshAll(); return; }
+                    linked = db.purchases.filter(p => p.grnId === g.id);
                     const inv = db.inventory;
                     linked.forEach(pur => {
                         const prod = inv.find(i => i.id === pur.prodId);
@@ -15893,13 +16127,13 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 }
                 db.grns = db.grns.filter(x => x.id !== id);
             } else if (type === 'transfers') {
-                if (!trfDelete(id)) return;
+                if (!(await trfDelete(id))) return;
             } else if (type === 'suppayments') {
                 db.suppayments = db.suppayments.filter(p => p.id !== id);
             } else if (type === 'returns') {
-                if (!retDelete(id)) return;
+                if (!(await retDelete(id))) return;
             } else if (type === 'cdnotes') {
-                if (!cdDelete(id)) return;
+                if (!(await cdDelete(id))) return;
             } else if (type === 'deliveries') {
                 db.deliveries = db.deliveries.filter(d => d.id !== id);
             } else if (type === 'expenses') {
@@ -15935,8 +16169,9 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
                 }
                 db.fisp = db.fisp.filter(f => f.id !== id);
             } else if (type === 'credit') {
-                const dc = db.credit.find(c => c.id === id);
-                if (dc && creditPaidAmt(dc) > 0 && !confirm(`This credit has ${formatZMW(creditPaidAmt(dc))} in payments recorded (balance ${formatZMW(creditBalance(dc))}).\nDeleting it removes the debt and its payment history.\n\nContinue?`)) return;
+                let dc = db.credit.find(c => c.id === id);
+                if (dc && creditPaidAmt(dc) > 0 && !(await appConfirm({ title: 'Delete this credit?', message: `This credit has ${formatZMW(creditPaidAmt(dc))} in payments recorded (balance ${formatZMW(creditBalance(dc))}).\nDeleting it removes the debt and its payment history.`, confirmLabel: 'Delete credit', danger: true }))) return;
+                dc = db.credit.find(c => c.id === id);   // re-read after the dialog
                 if (dc) logCreditAudit('deleted', dc, `Deleted credit "${dc.prod || ''}": total ${formatZMW(dc.amt)}, paid ${formatZMW(creditPaidShown(dc))}, balance ${formatZMW(creditBalance(dc))}, ${creditPayments(dc).length} payment(s) removed.`, dc.amt);
                 db.credit = db.credit.filter(c => c.id !== id);
             }
@@ -16608,13 +16843,20 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
 
         function deleteSupplier(id) {
             if (currentUser !== 'admin') { showToast('Only admins can delete suppliers', 'danger'); return; }
-            const s = db.suppliers.find(x => x.id === id);
-            if (!s) return;
-            if (!confirm(`Delete supplier "${s.name}"? This cannot be undone.`)) return;
-            db.suppliers = db.suppliers.filter(x => x.id !== id);
+            const list = db.suppliers;
+            const removed = list.find(x => x.id === id);
+            if (!removed) return;
+            const at = _recordIndex('suppliers', id);
+            db.suppliers = list.filter(x => x.id !== id);
+            if (db.suppliers.some(x => x.id === id)) return;   // the write was refused: nothing was deleted
             renderSuppliers();
             updateSupplierDatalist();
-            showToast('Supplier deleted', 'danger');
+            showUndoToast(`Supplier "${removed.name}" deleted`, () => {
+                restoreDeletedRecord('suppliers', removed, at);
+                renderSuppliers();
+                updateSupplierDatalist();
+                showToast('Supplier restored');
+            });
         }
 
         // Goods value = value captured on the supplier record + purchases logged against them
@@ -16881,13 +17123,15 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
             showToast(isDown ? `Approved — stock reduced by ${a.qty}` : `Approved — stock increased by ${a.qty}`);
         }
 
-        function rejectAdjustment(id) {
+        async function rejectAdjustment(id) {
             if (currentUser !== 'admin') { showToast('Only the admin can reject stock adjustments', 'danger'); return; }
-            const adjustments = db.adjustments;
-            const a = adjustments.find(x => x.id === id);
+            let adjustments = db.adjustments;
+            let a = adjustments.find(x => x.id === id);
             if (!a || a.status !== 'pending') { showToast('This request is no longer pending', 'danger'); refreshAll(); return; }
-            const why = prompt('Reason for rejecting (optional):', '');
+            const why = await appPrompt({ title: 'Reject this stock adjustment?', message: 'Your stock will not be changed.', label: 'Reason for rejecting (optional)', maxLength: 300, capitalize: 'sentences', confirmLabel: 'Reject', danger: true });
             if (why === null) return;
+            adjustments = db.adjustments; a = adjustments.find(x => x.id === id);   // re-read after the dialog
+            if (!a || a.status !== 'pending') { showToast('This request is no longer pending', 'danger'); refreshAll(); return; }
             a.status       = 'rejected';
             a.rejectReason = String(why || '').trim().slice(0, 300);
             a.rejectedBy   = String(currentDisplayName || 'Admin').slice(0, 100);
@@ -17068,18 +17312,25 @@ function notifyCancel() { document.getElementById('notify-step1').style.display 
 
         function deleteCustomer(id) {
             if (currentUser !== 'admin') { showToast('Only admins can delete customers', 'danger'); return; }
-            const c = db.customers.find(x => x.id === id);
+            const list = db.customers;
+            const c = list.find(x => x.id === id);
             if (!c) return;
+            const at = _recordIndex('customers', id);
             const outstanding = db.credit.filter(cr => cr.cust === c.name && creditBalance(cr) > 0);
             if (outstanding.length > 0) {
                 showToast(`Cannot delete — ${c.name} has ${outstanding.length} outstanding credit record(s)`, 'danger');
                 return;
             }
-            if (!confirm(`Delete customer "${c.name}"? This cannot be undone.`)) return;
-            db.customers = db.customers.filter(x => x.id !== id);
+            db.customers = list.filter(x => x.id !== id);
+            if (db.customers.some(x => x.id === id)) return;   // the write was refused: nothing was deleted
             renderCustomers();
             updateCustomerDatalist();
-            showToast('Customer deleted', 'danger');
+            showUndoToast(`Customer "${c.name}" deleted`, () => {
+                restoreDeletedRecord('customers', c, at);
+                renderCustomers();
+                updateCustomerDatalist();
+                showToast('Customer restored');
+            });
         }
 
         function renderCustomers() {
