@@ -25,7 +25,67 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.246 (2026-12-06) — Books step 13: real Word (.docx) and Excel (.xlsx) downloads, and the file names (index.html, sw.js and the NEW file ooxml.js; sheet.js has one addition; NO rules change)
+// Current version: v0.3.248 (2026-12-10) — Books step 15: version history (the last 5 saved states of a document, who saved each and when, a preview, Restore) (index.html, sw.js; NO new file; NO database_rules.json change; ONE new list in the depot's data: bookVersions)
+//   - WHY: a Save replaced the document for good. A paragraph deleted by mistake, a table overwritten, a price list saved over: gone, unless the person had downloaded a copy. Nothing showed who last changed a document or let them go back.
+//   - WHAT IS KEPT. When a Save CHANGES THE CONTENT of a document, the state it replaces (what was saved before) is kept as a VERSION: who saved it (updatedBy), when (updatedAt), the name it had, and its content (Word: the cleaned HTML; sheet: the cells with
+//     empty rows and columns cut off, and their formatting). The text copy of a Word document is not stored (it is worked out from the page). Nothing is kept for: a rename on its own, a Save with no change, a state with nothing in it, a state over 1 MB
+//     (the Save says "the version it replaced was too big to keep"). A new version is kept at most once every 20 minutes per document (BE_VER_GAP_MS), so a morning of Saves is ONE step back, not twelve; a Save right after a RESTORE always keeps the state
+//     it replaces, so a restore can always be taken back.
+//   - LIMITS (constants at the top of the new block): BE_VER_KEEP = 5 versions per document; BE_VER_DOC_BYTES = 1 MB for all the versions of one document; BE_VER_TOTAL_BYTES = 2 MB for the whole depot. Over a limit the OLDEST go first; the newest version of
+//     a document and the one just made are the last to go (so a depot with many documents can lose the older versions of another document to make room: the 2 MB is shared). The same state is never kept twice (two phones saving the same change).
+//   - WHERE IT IS STORED. A new list, DATA.bookVersions (in DEFAULT as []; an older copy of the data loads with an empty list). One row per version, with an id (bv_<ms>_<n>): the sync (delta sync v2) stores a list of rows with ids ONE ROW EACH, so a version is
+//     written to the cloud ONCE and never sent again, and the document's own row stays as small as before (the sync sends a row whole whenever it changes; versions inside the document would have made every Save send all of them). Checked: _fbCanon reads the
+//     list as 'keyed'. database_rules.json has no check on the fields of the depot's data, so no rules change. The size gate of step 3 (2 MB per document) counts the document only, not its history. Clear All Data rebuilds the data from DEFAULT, so the history is
+//     cleared with the documents (its contents are not copied into the audit log, which keeps 2000 lines). Deleting a document deletes its versions in the same update. The Depot Assistant is given the documents only, never the history.
+//   - THE HISTORY BUTTON (🕘 History, in the editor next to Share) lists "Now: saved <when> by <who>" and the earlier versions, newest first, each with when, who saved it, its size and its first words. A version opens as a PREVIEW (the words, or a table of what
+//     the cells showed, with formulas worked out and Kwacha / percent / date formats; the first 40 rows and 12 columns). The preview is cleaned like every document before it reaches the page (scripts, event handlers and javascript: links are removed), and a
+//     version whose id is odd is neither listed nor openable (its id goes into a button). History opens only from the editor of a document this login can open, so another login's documents and history are not reachable from the app.
+//   - RESTORE (button in the preview): the version is put on the screen as an UNSAVED change (the title stays as it is; a rename is not undone). The person looks at it, then Saves it or leaves without saving. Undo brings back the text that was there (Word: the
+//     editor's Undo; sheet: Undo), unsaved changes included. If there are unsaved changes the preview says that Restore replaces them. The Save that follows logs EDIT "Edited "<n>" (restored the version of <when> saved by <who>)". A read-only account sees
+//     the preview and no Restore; a document PAST ITS EDIT WINDOW (locked) cannot be restored over: its preview has "Make a copy of it" instead, which makes a new document from the version (Copy of <name>, owned by this login, with a fresh window and no
+//     history of its own; a numbered document gets the next number, as Make a copy always did). beMakeCopy has a third, optional argument for this (the content to copy).
+//   - FIXED, a miss of step 14: v0.3.247 said Share "works on a PC", but _beApplyLock (step 4) still HID the editor's Share button on any device with no share sheet, so on a PC the button was not there (the row menu of the list had Share; the editor did not).
+//     It is now always shown. test_books14.js did not catch it because it clicked the button by code; test_books15.js checks the button's own display on a device with no share sheet.
+//   - CODE: new block "VERSION HISTORY" before DELETE (BE_VER_*, _bvWhen, _bvBlank, _bvMake, _bvOf, _bvFind, _bvDue, _bvPlus, _bvExcerpt, beHistoryFlow, _bvPreviewHtml, bvShow, bvRestore, bvCopy); saveBookFromEditor keeps the version in the SAME updateData as the
+//     document; _beDoDelete removes the versions; _beHtmlToText (the line-by-line text of a page, taken out of _beShareBits and used again here); the History button and its CSS (.bv-*); DEFAULT.bookVersions; _beApplyLock (Share always shown).
+//   - NOT CHANGED: what a document record holds (no field added), who can open / edit / delete / send / share a document, the edit window, Send, Share, Download, the size gate, templates, the engine, sheet.js, ooxml.js, pos.html, gate.js, database_rules.json.
+//   - LIMITS: (1) A version is made only by a Save that changes the content. The state between two Saves, and every Save inside the same 20 minutes, is not kept (the draft on this phone covers unsaved work). (2) Only the last 5 versions, and only while they fit in
+//     1 MB for the document and 2 MB for the depot: a document with big pictures keeps fewer, or none (it is told). (3) The whole history lives in the depot's data, so it is on every phone of the depot and counts in the phone's storage (up to 2 MB more than
+//     before) and in a first sync of a new phone. (4) Versions made on two phones are both kept (until the limit); there is no merging of text between them. (5) A document someone deleted on another phone takes its versions with it when that deletion arrives.
+//     (6) The User Guide was not changed (its Books paragraph was not found by search; add one line about History there). (7) A PDF / Word / Excel file of an OLD version is not offered: Restore it (or Make a copy of it) and then Download.
+//   - NOT CHECKED: on a phone (the installed Android app / Median, a real sync of the new list between two phones, how the 2 MB of history affects the phone's storage and a first sync on a weak signal). Checked in a real desktop Chromium with test_books15.js
+//     (89 checks, the real index.html, the real editor, Save, History, preview, Restore and Undo, a sheet, a locked document, read-only, another login's document, odd ids, a version carrying scripts, deleting a document, the limits, the Share button without a
+//     share sheet) and screenshots at 390 px wide; test_books14.js (98 checks) was re-run and passes. test_books11.js, test_books12.js and test_books13.js were NOT run (not at hand): run them. test_books15.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.247 (index.html + sw.js).
+//
+// Previous version: v0.3.247 (2026-12-09) — Books step 14: Share (print preview first, the real Word / Excel file, WhatsApp, email, the share sheet) (index.html, sw.js; NO new file; NO rules change)
+//   - WHY: Share could only hand over a web page (.html) for a document and a CSV for a sheet, or the bare words, and only on a phone that has a share sheet. Nothing let the person look at the pages first, and the real files of step 13 could not be shared.
+//   - SHARE now opens a menu (the same kind as Download), from the editor AND from the row menu of the list (new row: Share). LOOK FIRST: PRINT PREVIEW, the first row. It is the preview Download > PDF opens: the pages with the letterhead, the paper
+//     and the page numbers; its button "Share to WhatsApp / Social" sends the pages as a PDF (made on the phone). A sheet previews from the open sheet only, as Download > PDF does, so the list's Share has no preview row for a sheet. SEND AS:
+//     WORD FILE (.docx) / EXCEL FILE (.xlsx): the real file of step 13, handed to the phone's share sheet (WhatsApp, email, Drive, Bluetooth...). A phone lets a page open its share sheet only straight after a tap; if making the file took too long,
+//     a "Ready to share" screen (file name and size) asks for one more tap, with "Save to this phone instead". A device with no share sheet for files saves the file to Downloads and says to attach it. WHATSAPP (text): the words in a message
+//     (the title in bold). EMAIL (text): the words in an email with the title as the subject. OTHER APPS (text): the phone share sheet with the words (only on a device that has one). The Share button no longer says "not available" on a PC:
+//     the preview, the file (saved), WhatsApp and Email all work there.
+//   - THE TEXT: a Word document's own text with the company line at the end when the letterhead is on (as before); a sheet is one line per row, cells separated by " | ", each cell as it SHOWS (a formula's worked-out result, Kwacha, percent and
+//     date formats, an error as its code) from the saved copy, empty rows and columns at the end dropped. A table in a Word document gives " | " between cells. A document with no stored text (a template, a copy sent before step 4) used to run all its
+//     paragraphs together on one line; it now gives a line for each heading, paragraph, list item, table row and line break.
+//   - WHATSAPP AND EMAIL PUT THE TEXT IN A LINK, which cannot carry a file and has a size limit: the text is cut at a line when over 3000 (WhatsApp) or 1800 (email body) encoded characters, ends with "…", and the person is told to share the file to
+//     send all of it. A half of an emoji is never left at the cut. The title cannot break the bold (a * in it is dropped).
+//   - SAME RULES AS BEFORE: a login sees and shares only its own documents; a Staff login has no Books; Share saves the open document first, and shares the SAVED copy (so what is sent is what is in Books); a document past its edit window can still be
+//     shared. The audit log (SHARE) says what happened: "Shared ... with the phone share sheet as text / as a file (Invoice.docx)", "Opened WhatsApp with the text of ...", "Opened an email with the text of ...", "Saved ... to attach (no share sheet
+//     for files here)". For WhatsApp and email it says OPENED: the app is opened with the words in it, and nothing can tell whether the person then sent it. Closing the share sheet is silent and is not logged.
+//   - CODE: the part of Download that makes the Word / Excel file is now _bkMakeOffice (Download calls it, so do Share); Download's behaviour, file names and messages are the same. The old "As a file" (an .html / .csv) is gone from Share; _beShareBits
+//     is kept (its text is still used).
+//   - NOT CHANGED: the Download menu, Send to another login, the editor, templates, the engine, sheet.js, ooxml.js, pos.html, database_rules.json, anything stored or synced.
+//   - LIMITS: WhatsApp and email carry text only (a file goes through the Word / Excel row, where the person picks the app). A PDF from the preview is the pages as a picture (the text in it cannot be selected or searched; Print / Save PDF in the
+//     preview gives a PDF with real text). Share does not choose a WhatsApp contact or an email address: the app asks. The sheet's PDF needs the open sheet.
+//   - NOT CHECKED: on a phone: the real share sheet, the WhatsApp and mail apps opening from the links, the installed Android app and the Median app (a wa.me / mailto link may open differently in a webview), Safari on an iPhone. Checked in a real desktop
+//     Chromium with test_books14.js (98 checks: the real index.html, the menu for a Word document and a sheet from the editor and from the list, the real preview window and its "Share to WhatsApp / Social" making a real PDF, a file shared and saved,
+//     a tap that went stale, closing the share sheet, two quick taps, ooxml.js missing, cutting a long text, emoji, another login's document, a Staff login), with the phone parts (the share sheet, opening a link) replaced by recorders so nothing is
+//     really sent. test_books11.js, test_books12.js and test_books13.js were NOT run for this step (they were not at hand): run them, because Download's file-making code was moved into _bkMakeOffice. test_books14.js is not part of the app and is not precached.
+//   - Ships on top of v0.3.246 (index.html + sw.js).
+//
+// Previous version: v0.3.246 (2026-12-06) — Books step 13: real Word (.docx) and Excel (.xlsx) downloads, and the file names (index.html, sw.js and the NEW file ooxml.js; sheet.js has one addition; NO rules change)
 //   - WHY: a Word document could only be downloaded as a PDF and a sheet only as a CSV, and the names were wrong: the saved name still carries ".docx" or ".csv", so the file Save as PDF suggested was "Invoice.docx" with a PDF inside.
 //   - NEW FILE ooxml.js: writes Office files here on the phone (a small zip writer plus the Word and Excel XML), shared like sheet.js. UPLOAD IT next to index.html. If it is missing the app still starts; Word file and Excel file say
 //     "the file writer (ooxml.js) did not load" and PDF and CSV still work. It is a "soft" precache file with the same offline rule in the fetch handler below. It needs sheet.js for a sheet (the figures, dates and formulas).
@@ -4005,7 +4065,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.246';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.248';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

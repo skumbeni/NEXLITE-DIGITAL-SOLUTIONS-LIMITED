@@ -1485,6 +1485,16 @@ body.trial-mode #main-area,body.readonly-mode.trial-mode #main-area{padding-top:
 .book-size.warn{color:var(--amber);font-weight:700;}
 .book-size.over{color:var(--red);font-weight:700;}
 .book-total{font-size:15px;color:var(--muted);margin:-6px 0 14px;}
+/* v0.3.248 (Books step 15): the preview of an earlier version */
+.bv-meta{font-size:17px;color:var(--muted);line-height:1.5;margin:-8px 0 8px;}
+.bv-warn{font-size:16px;color:var(--amber);line-height:1.5;margin:0 0 8px;}
+.bv-pv{max-height:45vh;overflow:auto;background:#fff;color:#111;border:1px solid var(--border);border-radius:10px;padding:12px;isolation:isolate;font-size:16px;line-height:1.5;word-break:break-word;}
+.bv-pv img{max-width:100%;height:auto;}
+.bv-pv table{border-collapse:collapse;}
+.bv-pv td,.bv-pv th{border:1px solid #ccc;padding:2px 6px;}
+.bv-pv .bv-t td{font-size:14px;white-space:nowrap;}
+.bv-pv tr:last-child td,.bv-pv tr:last-child th{border-bottom:1px solid #ccc;}   /* an app-wide table rule takes the last line off */
+.bv-more{font-size:15px;color:var(--muted);margin-top:6px;}
 /* v0.3.191 (Books step 4): whose documents these are, and the NEW / LOCKED words on a row (words as well as colour) */
 .book-who{font-size:15px;color:var(--muted);line-height:1.5;margin:0 0 12px;}
 .book-chip{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.3px;line-height:1.5;padding:0 7px;border-radius:99px;margin-left:6px;vertical-align:middle;border:1px solid var(--border);color:var(--muted);white-space:nowrap;}
@@ -2709,6 +2719,7 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
     <button class="btn bo bsm" style="display:none" onclick="printBookPDF()" id="book-print-btn">🖨 Print PDF</button>
     <button class="btn bo bsm" onclick="beSendFlow()" id="be-send-btn">📤 Send</button>
     <button class="btn bo bsm" onclick="beShareFlow()" id="be-share-btn">↗ Share</button>
+    <button class="btn bo bsm" onclick="beHistoryFlow()" id="be-hist-btn">🕘 History</button>
   </div>
   <div class="be-toolbar" id="be-toolbar"><!-- injected by JS --></div>
   <div class="be-find" id="be-find" role="search" aria-label="Find in this document" hidden>
@@ -8472,7 +8483,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.246';
+const SW_VERSION  = 'v0.3.248';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -8903,6 +8914,7 @@ const DEFAULT={
   inventoryPrices:{}, // {itemName: {purchasePrice, sellingPrice}} — per-item price memory
   promotions:[],      // till offers (step 25) {id,name,type:'pct'|'price'|'multi'|'bogo',on,items[],cats[],pct|price|buy+bundlePrice|buy+free,minQty?,from,to,days[]} — see Sales.promoCheck
   books:[],          // {id,name,type,size,createdAt,updatedAt,data,mimeType}
+  bookVersions:[],   // v0.3.248 (Books step 15): earlier saved states of a document, one row each {id:'bv_<ms>_<n>',bookId,type,name,at,by,madeAt,bytes, htmlContent | gridData[,gridFmt]}; at most 5 per document, 1 MB per document, 2 MB in all
   contacts:[],       // {id,type,name,phone,email,address,balance,notes,contactPerson,taxNumber,bankDetails,paymentTerms,leadTimeDays,category,rating,lastOrderDate} type=supplier|customer
   budgets:[],        // {id,period,itemName,itemType,budgetQty,budgetValue,budgetLabour?,notes} itemType=general|commodity
   transportLog:[],      // {id,date,time,vehicleReg,driverName,commodity,batchName,qty,unit,origin,destination,notes,status}
@@ -32148,7 +32160,7 @@ function _beApplyLock(){
   const fi=document.getElementById('be-formula-input'); if(fi) fi.readOnly=on;
   const sv=document.getElementById('be-save-btn'); if(sv) sv.style.display = on ? 'none' : '';
   const cp=document.getElementById('be-copy-btn'); if(cp) cp.style.display = on ? '' : 'none';
-  const sh=document.getElementById('be-share-btn'); if(sh) sh.style.display = (typeof navigator.share==='function') ? '' : 'none';
+  const sh=document.getElementById('be-share-btn'); if(sh) sh.style.display = '';   // v0.3.248: always shown (it was hidden on a device with no share sheet; since v0.3.247 Share also has the preview, the file, WhatsApp and Email, which work there)
 }
 
 // ── DELETE (the owner, inside the edit window) ──
@@ -32171,18 +32183,19 @@ function _beDoDelete(id){
   logAuditEvent('DELETE','Books','Deleted "'+_beNm(book.name)+'" · ID:'+book.id+(book.docNo?' · No:'+book.docNo+' stays used':''), {id:book.id, name:_beNm(book.name), type:book.type, owner:book.owner||book.createdBy||'', createdAt:_beBaseTs(book), bytes:booksRecSize(book), docNo:book.docNo||''});
   // v0.3.197: a numbered document leaves a small hidden stub so its number is never handed out again; every other document is removed as before
   const _now=Date.now(), stub = book.docNo ? {id:book.id, type:book.type, name:'Deleted '+book.docNo, docNo:book.docNo, owner:book.owner||book.createdBy||'', createdAt:_beBaseTs(book), updatedAt:_now, gone:true, deletedBy:(USER||{}).username||'', deletedAt:_now} : null;
-  updateData(d=>({...d, books:(d.books||[]).flatMap(b=>b.id!==id ? [b] : (stub ? [stub] : []))}));
+  updateData(d=>({...d, books:(d.books||[]).flatMap(b=>b.id!==id ? [b] : (stub ? [stub] : [])), bookVersions:(d.bookVersions||[]).filter(v=>!v || v.bookId!==id)}));   // v0.3.248: its earlier versions go with it
   _beDraftClear(id);   // v0.3.188: a deleted document leaves no draft behind
   if(TAB==='books') render();
 }
 
 // ── MAKE A COPY (a locked document, or any you want to branch from) ──
-function beMakeCopy(srcId, fromList){   // v0.3.193: srcId + fromList when it is called from the list (the editor calls it with no arguments)
+function beMakeCopy(srcId, fromList, over){   // v0.3.193: srcId + fromList when it is called from the list (the editor calls it with no arguments); v0.3.248: over = the content of an earlier version to copy instead of the saved one
   if(!_beRoleOk()) return;
   if(fromList && !hasFeature('books_edit')){ showUpgradePrompt('books_edit'); return; }
   if(isReadOnly()){ alert('🔒 Account is in read-only mode.'); return; }
-  const src=(DATA.books||[]).find(b=>b.id===(fromList?srcId:_beBookId));
-  if(!src || !_beCanSee(src)){ showToast('⚠️ Document not found.'); return; }
+  const src0=(DATA.books||[]).find(b=>b.id===(fromList?srcId:_beBookId));
+  if(!src0 || !_beCanSee(src0)){ showToast('⚠️ Document not found.'); return; }
+  const src = over ? Object.assign({}, src0, over) : src0;
   const now=Date.now(), me=(USER||{}).username||'';
   const ext=(/\.(docx|csv)$/i.exec(src.name||'')||[src.type==='xlsx'?'.csv':'.docx'])[0];
   const base=String(src.name||'Untitled').replace(/\.(docx|csv)$/i,'');
@@ -32248,6 +32261,15 @@ function _beSendTo(toName){
 }
 
 // ── SHARE through the phone's share sheet ──
+function _beHtmlToText(body){   // v0.3.247 / v0.3.248: the words of a page, one line per paragraph, heading, list item and table row, a tab between cells (textContent alone ran the paragraphs together)
+  try{
+    const d=new DOMParser().parseFromString(String(body||''),'text/html');
+    d.querySelectorAll('br,hr').forEach(e=>e.replaceWith('\n'));
+    d.querySelectorAll('td,th').forEach(e=>e.append('\t'));
+    d.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,tr,blockquote,pre').forEach(e=>e.append('\n'));
+    return d.body.textContent||'';
+  }catch(e){ return ''; }
+}
 function _beShareBits(book){
   const title=_beNm(book.name).replace(/\.(docx|csv)$/i,'').trim() || 'Document';
   const file0=title.replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim() || 'Document';
@@ -32261,42 +32283,158 @@ function _beShareBits(book){
   const body=_beCleanHtml(book.htmlContent||'');
   const _di=DATA.depotInfo||{}, brand=!!_di.name && _bkPgState('docx').lh;   // v0.3.195: letterhead + footer on the shared copy when the company has a name and the letterhead is on
   let text=typeof book.textContent==='string' ? book.textContent : '';
-  if(!text.trim()){ try{ text=new DOMParser().parseFromString(body,'text/html').body.textContent||''; }catch(e){ text=''; } }
+  if(!text.trim()) text=_beHtmlToText(body);   // v0.3.247: no stored text (a template, a copy sent before step 4)
   if(brand && String(text).trim()) text=String(text).replace(/\s+$/,'')+'\n\n\u2014 '+[_di.name,_di.phone].filter(Boolean).join(' \u00b7 ');
   const html='<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+'</title>'
     +'<style>body{font-family:"Times New Roman",serif;font-size:14pt;line-height:1.7;color:#111;max-width:820px;margin:16px auto;padding:0 12px}table{border-collapse:collapse;max-width:100%}img{max-width:100%;height:auto}.pdf-header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2.5px solid #1E8449;padding-bottom:8px;margin-bottom:18px;font-family:"Segoe UI",Arial,sans-serif;line-height:1.4}.pdf-meta{text-align:right;font-size:9pt;color:#555}.sh-foot{margin-top:24px;border-top:1px solid #ddd;padding-top:7px;font:8.5pt "Segoe UI",Arial,sans-serif;color:#888}</style></head><body>'+(brand?_getBrandedHeader('',{letter:true}):'')+body+(brand?'<div class="sh-foot">'+esc([_di.name,_di.phone].filter(Boolean).join(' \u00b7 '))+' \u00b7 '+esc(new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}))+'</div>':'')+'</body></html>';
   return {title, fileName:file0+'.html', mime:'text/html', fileBody:html, text};
 }
-function beShareFlow(){
+// ── SHARE (v0.3.247, Books step 14) ───────────────────────────────────────────────────────────────────────────────────────
+// Share asks HOW. The first row is Print preview: the pages as they will look (letterhead, paper, page numbers). It is the same preview Download > PDF opens, and it holds the
+// "Share to WhatsApp / Social" button that sends the pages as a PDF. Then: the real Word or Excel file of step 13 (made here, handed to the phone's share sheet, where the person picks
+// WhatsApp, email, Drive and so on); the words as a WhatsApp message; the words as an email; the words through the share sheet. A link cannot carry a file, so WhatsApp and Email send text
+// only, cut at a line when it is long (and the person is told); the file is the way to send all of it. A phone only lets a page open its share sheet straight after a tap: if making the
+// file took too long for that, a "Ready to share" screen asks for one more tap.
+// The text and the file are made from the SAVED copy (Share saves first), so what is sent is what is in Books.
+let _bkShareBusy = false;
+const BK_WA_MAX = 3000, BK_MAIL_MAX = 1800;   // longest encoded text put in a WhatsApp link / the body of a mailto link (the subject has its own cut)
+function _bkWF(s){   // text without a lone half of a surrogate pair (encodeURIComponent throws on one)
+  s = String(s==null?'':s); let o = '';
+  for(let i=0;i<s.length;i++){
+    const c = s.charCodeAt(i);
+    if(c>=0xD800 && c<=0xDBFF){ const d = s.charCodeAt(i+1); if(d>=0xDC00 && d<=0xDFFF){ o += s.charAt(i)+s.charAt(i+1); i++; } else o += '\ufffd'; }
+    else if(c>=0xDC00 && c<=0xDFFF) o += '\ufffd';
+    else o += s.charAt(i);
+  }
+  return o;
+}
+function _bkEncLen(s){ return encodeURIComponent(_bkWF(s)).length; }
+function _bkFit(text, maxEnc){   // the text, or its first lines when it would not fit in maxEnc encoded characters: {text, cut}
+  text = String(text||'');
+  if(_bkEncLen(text) <= maxEnc) return {text, cut:false};
+  let out = '';
+  for(const ln of text.split('\n')){ const next = out ? out+'\n'+ln : ln; if(_bkEncLen(next+'\n\u2026') > maxEnc) break; out = next; }
+  if(!out){   // one very long line: cut it by characters
+    let n = Math.min(text.length, maxEnc);
+    while(n>0 && _bkEncLen(text.slice(0,n)+'\u2026') > maxEnc) n = Math.floor(n*0.9);
+    out = text.slice(0,n);
+  }
+  return {text: _bkWF(out).replace(/\s+$/,'')+'\n\u2026', cut:true};
+}
+function _bkShareRows(book){   // a sheet as the text of its cells: what each cell SHOWS (a formula's result, Kwacha / percent / date formats), from the saved copy
+  const src = Array.isArray(book.gridData) ? book.gridData : [], g = _beTrimGrid(src), fmt = _bsClean(book.gridFmt);
+  let E = null; if(typeof Sheet !== 'undefined'){ try{ E = Sheet.make((r,c)=>(src[r]||[])[c]); }catch(e){ E = null; } }
+  return g.map((row,r)=>row.map((raw,c)=>{
+    if(!E) return raw;
+    let v = raw; if(raw.charAt(0) === '='){ try{ v = E.value(r,c); }catch(e){ v = raw; } }
+    const s = _bsCell(fmt, r, c);
+    try{ return String(Sheet.show(v, s && s.nf)); }catch(e){ return raw; }
+  }));
+}
+function _bkShareTextOf(book){   // {title, body}: the words of the document (a sheet: one line per row, cells separated by " | ")
+  const title = _bkBase(book.name) || (book.type==='xlsx' ? 'Spreadsheet' : 'Document');
+  let body;
+  if(book.type==='xlsx') body = _bkShareRows(book).map(r=>{ let n = r.length; while(n>0 && !String(r[n-1]).trim()) n--; return r.slice(0,n).map(x=>String(x).replace(/\s*[\r\n]+\s*/g,' ')).join(' | '); }).join('\n');
+  else body = _beShareBits(book).text;
+  body = String(body||'').replace(/\r\n?/g,'\n').replace(/[ \t]+$/gm,'').replace(/[ ]*\t+[ ]*/g,' | ').replace(/\n{3,}/g,'\n\n').trim();   // a table's cells come with tabs between them: " | " reads better in a message
+  return {title, body};
+}
+function _bkTextLink(kind, title, body){   // {url, cut}: a WhatsApp link ('wa') or an email link ('mail') holding the words
+  title = String(title||'').replace(/\*/g,'').replace(/[\r\n]+/g,' ').trim().slice(0,100);
+  if(kind === 'wa'){
+    const head = '*'+title+'*\n\n', f = _bkFit(body, Math.max(500, BK_WA_MAX - _bkEncLen(head)));
+    return {url:'https://wa.me/?text='+encodeURIComponent(_bkWF(head+f.text)), cut:f.cut};
+  }
+  const f = _bkFit(body, BK_MAIL_MAX);
+  return {url:'mailto:?subject='+encodeURIComponent(_bkWF(title))+'&body='+encodeURIComponent(_bkWF(f.text)), cut:f.cut};
+}
+function _bkOpenLink(url, blank){
+  const a = document.createElement('a'); a.href = url; a.style.display = 'none';
+  if(blank){ a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function _bkShareMenu(book, fromEditor){
+  const isX = book.type === 'xlsx', id = book.id;
+  const look = [];
+  if(!isX || fromEditor) look.push({ic:'printer', t:'Print preview', h:'See the pages with your letterhead first. Print them, or tap Share to WhatsApp / Social there to send a PDF', fn:()=>_bkSharePreview(book)});   // a sheet is printed from the open sheet, as in Download
+  const send = [
+    isX ? {ic:'table', t:'Excel file (.xlsx)', h:'The real file, with formulas and formatting. You pick WhatsApp, email or Drive next', fn:()=>bkShareFile(id)}
+        : {ic:'file', t:'Word file (.docx)', h:'The real file, with your letterhead. You pick WhatsApp, email or Drive next', fn:()=>bkShareFile(id)},
+    {ic:'message', t:'WhatsApp (text)', h:'The words in a message. A long one is cut', fn:()=>bkShareText(id,'wa')},
+    {ic:'upload', t:'Email (text)', h:'The words in an email. A long one is cut. To attach the file, use the file above', fn:()=>bkShareText(id,'mail')}
+  ];
+  if(typeof navigator.share === 'function') send.push({ic:'users', t:'Other apps (text)', h:'The phone share sheet, with the words only', fn:()=>bkShareText(id,'sheet')});
+  const G = []; if(look.length) G.push({label:'Look first', rows:look}); G.push({label:'Send as', rows:send});
+  _amShow('Share', G, fromEditor ? 'be-share-btn' : 'bkm-'+id);
+}
+function _bkSharePreview(book){ if(book.type === 'xlsx') printBookPDF(); else _triggerDownload(book, 'pdf'); }
+function beShareFlow(){   // the Share button of the editor
   if(!_beRoleOk()) return;
   if(!_beLocked && !saveBookFromEditor()) return;
   const book=(DATA.books||[]).find(b=>b.id===_beBookId);
   if(!book){ showToast('Save the document first.'); return; }
-  if(typeof navigator.share!=='function'){ showToast('Sharing is not available on this device. Use Download or Print instead.', 6000); return; }
-  _beDlg('Share how?', 'This opens the share sheet of your phone (WhatsApp, email, Drive and so on). '+(book.type==='xlsx' ? 'A file opens in Excel or Sheets.' : 'A file opens in a web browser.'), [
-    {t:'As a file', k:'bg', f:()=>_beShareNow(book.id,'file')},
-    {t:'As plain text', k:'bo', f:()=>_beShareNow(book.id,'text')},
-    {t:'Cancel', k:'bo'}
-  ], 2);   // Back answers Cancel
+  _bkShareMenu(book, true);
 }
-async function _beShareNow(id, mode){
+function beShareById(id){   // Share on a row of the list
+  if(!_beRoleOk() || !_beSafeId(id)) return;
   const book=(DATA.books||[]).find(b=>b.id===id);
-  if(!book || !_beCanSee(book)) return;
-  const bits=_beShareBits(book);
-  let data;
-  if(mode==='file'){
-    let file=null; try{ file=new File([bits.fileBody], bits.fileName, {type:bits.mime}); }catch(e){}
-    if(!file || (typeof navigator.canShare==='function' && !navigator.canShare({files:[file]}))){ showToast('⚠️ This phone cannot share that kind of file. Try "As plain text", or Download.', 7000); return; }
-    data={files:[file], title:bits.title};
-  } else {
-    if(!String(bits.text||'').trim()){ showToast('There is nothing to share yet.'); return; }
-    data={title:bits.title, text:bits.text};
+  if(!book || !_beCanSee(book)){ showToast('⚠️ Document not found.'); return; }
+  _bkShareMenu(book, false);
+}
+async function bkShareText(id, kind){   // kind: 'wa' (WhatsApp), 'mail' (email) or 'sheet' (the phone's share sheet)
+  if(!_beRoleOk()) return;
+  const book=(DATA.books||[]).find(b=>b.id===id);
+  if(!book || !_beCanSee(book)){ showToast('⚠️ Document not found.'); return; }
+  if(book.type==='xlsx' && _bsNoSheet()) return;
+  const t = _bkShareTextOf(book);
+  if(!t.body){ showToast('There is nothing to share yet.'); return; }
+  if(kind === 'sheet'){
+    if(typeof navigator.share !== 'function'){ showToast('The phone share sheet is not available here. Use WhatsApp, Email or a file.', 6000); return; }
+    try{
+      await navigator.share({title:t.title, text:t.body});
+      logAuditEvent('SHARE','Books','Shared "'+_beNm(book.name)+'" with the phone share sheet as text · ID:'+book.id);
+    }catch(e){
+      if(e && e.name==='AbortError') return;   // the person closed the share sheet
+      showToast('⚠️ Could not share: '+((e && e.message) || 'unknown error'), 7000);
+    }
+    return;
   }
+  const L = _bkTextLink(kind==='wa' ? 'wa' : 'mail', t.title, t.body);
+  _bkOpenLink(L.url, kind==='wa');
+  logAuditEvent('SHARE','Books',(kind==='wa' ? 'Opened WhatsApp with the text of "' : 'Opened an email with the text of "')+_beNm(book.name)+'" · ID:'+book.id);
+  if(L.cut) showToast('✂️ The text was cut to fit. To send all of it, share the file.', 7000);
+}
+async function bkShareFile(id){   // the real Word / Excel file (ooxml.js) through the phone's share sheet
+  if(_bkShareBusy || !_beRoleOk()) return;
+  const book=(DATA.books||[]).find(b=>b.id===id);
+  if(!book || !_beCanSee(book)){ showToast('⚠️ Document not found.'); return; }
+  _bkShareBusy = true;
   try{
-    await navigator.share(data);
-    logAuditEvent('SHARE','Books','Shared "'+_beNm(book.name)+'" with the phone share sheet as '+(mode==='file'?'a file':'text')+' · ID:'+book.id);
+    const made = await _bkMakeOffice(book, book.type==='xlsx' ? 'xlsx' : 'docx');
+    if(!made) return;   // the reason is already on screen
+    let file = null; try{ file = new File([made.bytes], made.name, {type:made.mime}); }catch(e){}
+    if(!file || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function' || !navigator.canShare({files:[file]})){
+      Ooxml.save(made.bytes, made.name, made.mime);
+      logAuditEvent('SHARE','Books','Saved "'+_beNm(book.name)+'" as '+made.name+' to attach (no share sheet for files here) · ID:'+book.id);
+      showToast('Saved '+made.name+'. This device cannot open its share sheet for a file from here: attach the saved file in WhatsApp or your email.', 10000);
+      return;
+    }
+    await _bkShareGo(book, made, file, true);
+  } finally { _bkShareBusy = false; }
+}
+async function _bkShareGo(book, made, file, mayAsk){
+  try{
+    await navigator.share({files:[file], title:made.base});
+    logAuditEvent('SHARE','Books','Shared "'+_beNm(book.name)+'" with the phone share sheet as a file ('+made.name+') · ID:'+book.id);
   }catch(e){
     if(e && e.name==='AbortError') return;   // the person closed the share sheet
+    if(mayAsk && e && e.name==='NotAllowedError'){   // too long since the tap: the share sheet needs a fresh one
+      _amShow('Ready to share', [{label:made.name+' \u00b7 '+booksFmtSize(made.bytes.length), rows:[
+        {ic:'upload', t:'Share', h:'Opens the share sheet of your phone', fn:()=>_bkShareGo(book, made, file, false)},
+        {ic:'download', t:'Save to this phone instead', h:'Then attach it in WhatsApp or your email', fn:()=>{ try{ Ooxml.save(made.bytes, made.name, made.mime); showToast('Saved '+made.name); }catch(x){ showToast('Could not save the file: '+((x && x.message) || x), 7000); } }}
+      ]}], 'be-share-btn');
+      return;
+    }
     showToast('⚠️ Could not share: '+((e && e.message) || 'unknown error'), 7000);
   }
 }
@@ -32406,7 +32544,7 @@ function openBookRowMenu(id){
   const doc=[row('file','Open',()=>openBookEditor(id))];
   if(!_beWhyLocked(b)) doc.push(row('edit','Rename',()=>bookRenameOpen(id)));
   if(_btDupIds().has(id)) doc.push(row('tag','New number',()=>bookRenumberOpen(id)));   // v0.3.197
-  doc.push(row('layers','Duplicate',()=>beMakeCopy(id,true)), row('download','Download',()=>downloadBookById(id)));
+  doc.push(row('layers','Duplicate',()=>beMakeCopy(id,true)), row('download','Download',()=>downloadBookById(id)), row('upload','Share',()=>beShareById(id)));   // v0.3.247: Share
   const org=[row('pin',b.pinned===true?'Unpin':'Pin to top',()=>bookTogglePin(id)), row('folder','Move to category',()=>bookCategoryMenu(id))];
   const G=[{label:'Document',rows:doc},{label:'Organise',rows:org}];
   if(!_beWhyNoDelete(b)) G.push({label:'Remove',rows:[row('trash','Delete',()=>deleteBook(id),'am-danger')]});
@@ -33224,6 +33362,7 @@ function _openEditorScreen(name, type, htmlContent='') {
   // v0.3.188: what the editor holds right now is the saved state; any question left over from the last document is gone
   clearTimeout(_beDraftTimer); _beDlgClose();
   _beDirty = false; _beDraftWarned = false;
+  _beVerForce = false; _beRestoredFrom = null;   // v0.3.248: nothing is being restored in a document just opened
   _beBaseline = _beSnapshot();
   _beApplyLock();   // v0.3.191: a document past its edit window opens for reading only
   if(type==='xlsx') _bsHistSync();   // v0.3.235: Undo and Redo start greyed out
@@ -34866,6 +35005,7 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
     return false;
   }
 
+  let _verBig = false;   // v0.3.248: the state being replaced was too big to keep as a version
   const oldSlot = _beSlot();   // v0.3.188: a new document is kept as a draft under 'new_…' until it gets its id
   let baseUpdated = now;
   if(_prev) {
@@ -34873,8 +35013,11 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
     const renamed = _prev.name !== book.name;
     const edited  = !_beSameBody(_prev, book);
     if(renamed || edited){
-      updateData(d=>({...d, books:(d.books||[]).map(b=>{ if(b.id!==_beBookId) return b; const m={...b,...book}; if(!book.gridFmt) delete m.gridFmt; return m; })}));   // v0.3.224: formatting taken off in the editor is taken off the saved copy too
-      logAuditEvent('EDIT','Books', (renamed ? 'Renamed "'+_beNm(_prev.name)+'" to "'+_beNm(book.name)+'"'+(edited?' and edited it':'') : 'Edited "'+_beNm(book.name)+'"')+' · ID:'+_beBookId);
+      let _ver = null;   // v0.3.248: the state being replaced is kept as a version (at most one every 20 minutes; always after a restore)
+      if(edited && _bvDue(_prev.id, now)){ _ver = _bvMake(_prev); if(_ver === 'big'){ _ver = null; _verBig = true; } }
+      updateData(d=>({...d, books:(d.books||[]).map(b=>{ if(b.id!==_beBookId) return b; const m={...b,...book}; if(!book.gridFmt) delete m.gridFmt; return m; }), ...(_ver ? {bookVersions:_bvPlus(d.bookVersions, _ver)} : {})}));   // v0.3.224: formatting taken off in the editor is taken off the saved copy too
+      logAuditEvent('EDIT','Books', (renamed ? 'Renamed "'+_beNm(_prev.name)+'" to "'+_beNm(book.name)+'"'+(edited?' and edited it':'') : 'Edited "'+_beNm(book.name)+'"')+(edited && _beRestoredFrom ? ' (restored the version of '+_bvWhen(_beRestoredFrom.at)+(_beRestoredFrom.by?' saved by '+_beNm(_beRestoredFrom.by):'')+')' : '')+' · ID:'+_beBookId);
+      if(edited){ _beVerForce = false; _beRestoredFrom = null; }
     } else {
       baseUpdated = _prev.updatedAt||0;
       if(!_prev.owner || !_prev.createdAt || !_prev.createdBy){   // a document saved before this version: stamp the owner and the real creation time, once (updatedAt stays)
@@ -34898,7 +35041,7 @@ function saveBookFromEditor() {   // v0.3.188: returns true when the document wa
   _beDirty = false; _beBaseline = _beSnapshot(); _beBaseUpdated = baseUpdated;
   _beSetState();
   _beSizeUpdate();
-  showToast('✅ Saved — "'+book.name+'"'+(_beSizeClass(_bytes) ? ' · '+_beSizeLabel(_bytes) : ''));
+  showToast('✅ Saved — "'+book.name+'"'+(_beSizeClass(_bytes) ? ' · '+_beSizeLabel(_bytes) : '')+(_verBig ? ' · the version it replaced was too big to keep' : ''));
   return true;
 }
 
@@ -34947,8 +35090,8 @@ function _bkDownloadMenu(book, fromEditor){
   }
   _amShow('Download as', [{label:'Kind of file', rows:rows}], 'book-dl-btn');
 }
-async function _bkSaveOffice(book, kind){
-  if(typeof Ooxml === 'undefined'){ showToast('The file writer (ooxml.js) did not load. Reload the app. Until then use PDF or CSV. If this stays, ooxml.js is missing next to index.html.', 9000); return; }
+async function _bkMakeOffice(book, kind){   // v0.3.247: the file itself, for Download and for Share: {bytes, name, mime, base}, or null with the reason already on screen
+  if(typeof Ooxml === 'undefined'){ showToast('The file writer (ooxml.js) did not load. Reload the app. Until then use PDF or CSV. If this stays, ooxml.js is missing next to index.html.', 9000); return null; }
   try{
     const di = DATA.depotInfo || {}, me = String((USER||{}).username || '');
     let bytes, name;
@@ -34957,15 +35100,19 @@ async function _bkSaveOffice(book, kind){
       const letter = st.lh ? {name: di.name || 'Shop Inventory & Sales Manager', loc: [di.district, di.province, di.country].filter(Boolean).join(', '), address: di.address || '', phone: di.phone || '', accent: di.brandColor || '#1E8449', logo: _beSafeImgSrc(di.logoDataUrl || '') || null} : null;
       bytes = await Ooxml.docx({html: _beCleanHtml(book.htmlContent || ''), page: {size: st.size, orient: st.orient}, letter: letter, footer: st.footer, title: _bkBase(book.name), author: me});
       name = _bkFileName(book.name, 'docx');
-      Ooxml.save(bytes, name, Ooxml.MIME.docx);
     } else {
-      if(_bsNoSheet()) return;
+      if(_bsNoSheet()) return null;
       bytes = Ooxml.xlsx({name: _bkBase(book.name) || 'Sheet1', grid: book.gridData || [[]], fmt: _bsClean(book.gridFmt), title: _bkBase(book.name), author: me});
       name = _bkFileName(book.name, 'xlsx');
-      Ooxml.save(bytes, name, Ooxml.MIME.xlsx);
     }
-    showToast('Saved ' + name);
-  }catch(e){ showToast('Could not make the file: ' + ((e && e.message) || e), 9000); }
+    return {bytes: bytes, name: name, mime: Ooxml.MIME[kind === 'docx' ? 'docx' : 'xlsx'], base: _bkBase(book.name) || (kind === 'docx' ? 'Document' : 'Spreadsheet')};
+  }catch(e){ showToast('Could not make the file: ' + ((e && e.message) || e), 9000); return null; }
+}
+async function _bkSaveOffice(book, kind){
+  const m = await _bkMakeOffice(book, kind);
+  if(!m) return;
+  try{ Ooxml.save(m.bytes, m.name, m.mime); showToast('Saved ' + m.name); }
+  catch(e){ showToast('Could not make the file: ' + ((e && e.message) || e), 9000); }
 }
 function _triggerDownload(book, how) {   // v0.3.246: how is 'pdf' (a Word document, the default) or 'csv' (a sheet, the default)
   let content, mime, filename;
@@ -35158,9 +35305,143 @@ function _beReallyClose() {
   _beTpl = null;   // v0.3.196
   _bsHistReset(); _bsFilt = null; _bsExtend = false;   // v0.3.235: no undo history, filter or Select range carried to the next document (the copied cells stay: they can be pasted into another sheet)
   _beDlgClose();
-  _beDirty = false;
+  _beDirty = false; _beVerForce = false; _beRestoredFrom = null;   // v0.3.248
   document.getElementById('book-editor-screen').style.display='none';
   if(TAB==='books') render();
+}
+
+// ── VERSION HISTORY (v0.3.248, Books step 15) ──────────────────────────────────────────────────────────────────────────────
+// WHAT IS KEPT: when a Save changes the content of a document, the state it replaces (what was saved before) is kept as a VERSION: who saved it and when, the name it had and its content. A version is its own row in DATA.bookVersions, so it is
+// written to the cloud ONCE and never again, and a document's own row stays as small as before (the sync sends a row whole whenever it changes). Limits: the last 5 per document, 1 MB per document, 2 MB for the whole depot (the oldest go
+// first; the newest version of a document and the one just made are the last to go); at most one new version per document every 20 minutes (a morning of Saves is one step back, not twelve); a state with nothing in it is not kept; a state over
+// 1 MB is not kept (the Save says so). A rename on its own keeps nothing. Deleting a document deletes its versions.
+// HISTORY (editor button): "Now" (the saved copy) and the earlier versions, newest first. A version opens as a preview. RESTORE puts it on the screen as an UNSAVED change (the title stays): the person looks at it, Saves it or leaves without saving.
+// Saving a restore keeps the state it replaces whatever the 20-minute gap, so a restore can always be taken back. A document past its edit window cannot be restored over: its versions can be read and copied (Make a copy of it).
+// Who sees what: History opens only from the editor of a document this login can open (the same rule as the document); the rows themselves are in the depot's data like the documents are.
+const BE_VER_KEEP = 5, BE_VER_GAP_MS = 20*60*1000, BE_VER_DOC_BYTES = 1024*1024, BE_VER_TOTAL_BYTES = 2*1024*1024;
+let _beVerForce = false;       // a restore is on screen: the next Save keeps the state it replaces whatever the gap
+let _beRestoredFrom = null;    // {at, by} of the version on screen after a restore (the audit line says it)
+const _BV_ID_RE = /^bv_\d{10,}_\d+$/;
+function _bvWhen(ts){
+  ts = Number(ts) || 0; if(!ts) return 'an unknown time';
+  const d = new Date(ts), other = d.getFullYear() !== new Date().getFullYear();
+  try{ return d.toLocaleString([], Object.assign({day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'}, other ? {year:'numeric'} : {})); }
+  catch(e){ return d.toISOString().slice(0,16).replace('T',' '); }
+}
+function _bvBlank(b){   // nothing in it worth keeping
+  if(b.type === 'xlsx') return _beTrimGrid(b.gridData).length === 0;
+  const h = String(b.htmlContent || '');
+  return !/<(img|table|hr)\b/i.test(h) && !h.replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/\s+/g,' ').trim();
+}
+function _bvMake(prev){   // the version row for a saved document, null when it is empty, 'big' when it is over the limit
+  if(!prev || _bvBlank(prev)) return null;
+  const now = Date.now();
+  const row = {id:'bv_'+now+'_'+Math.floor(Math.random()*1e6), bookId:prev.id, type:prev.type, name:String(prev.name||''), at:Number(prev.updatedAt) || _beBaseTs(prev) || 0, by:String(prev.updatedBy || prev.createdBy || prev.owner || ''), madeAt:now};
+  if(prev.type === 'xlsx'){ row.gridData = _beTrimGrid(prev.gridData); const f = _bsCanon(_bsClean(prev.gridFmt)); if(f) row.gridFmt = f; }
+  else row.htmlContent = String(prev.htmlContent || '');
+  row.bytes = _beRecBytes(row);
+  return row.bytes > BE_VER_DOC_BYTES ? 'big' : row;
+}
+function _bvOf(list, bookId){   // the versions of one document, newest first (a row with an odd id is ignored: its id is used in a button)
+  return (Array.isArray(list) ? list : []).filter(v=>v && typeof v === 'object' && v.bookId === bookId && _BV_ID_RE.test(String(v.id))).sort((a,b)=>((b.at||0)-(a.at||0)) || ((b.madeAt||0)-(a.madeAt||0)));
+}
+function _bvFind(id){ return _BV_ID_RE.test(String(id)) ? (DATA.bookVersions||[]).find(v=>v && v.id === id) || null : null; }
+function _bvDue(bookId, now){   // is a new version due? (once per 20 minutes per document; always after a restore)
+  if(_beVerForce) return true;
+  let last = 0; (DATA.bookVersions||[]).forEach(v=>{ if(v && v.bookId === bookId && (v.madeAt||0) > last) last = v.madeAt; });
+  return !last || last > now || now - last >= BE_VER_GAP_MS;
+}
+function _bvPlus(list, row){   // the list with the row added, then cut back to the limits
+  let all = (Array.isArray(list) ? list : []).filter(v=>v && typeof v === 'object');
+  if(all.some(v=>v.bookId === row.bookId && v.at === row.at)) return all;   // that state is already kept (two phones, or a second try)
+  all = all.concat([row]);
+  const drop = new Set();
+  let sum = 0;
+  _bvOf(all, row.bookId).forEach((v,i)=>{ sum += Number(v.bytes) || 0; if(i >= BE_VER_KEEP || (i > 0 && sum > BE_VER_DOC_BYTES)) drop.add(v.id); });
+  all = all.filter(v=>!drop.has(v.id));
+  let total = all.reduce((t,v)=>t+(Number(v.bytes)||0), 0);
+  if(total > BE_VER_TOTAL_BYTES){
+    const old = all.slice().sort((a,b)=>(a.madeAt||0)-(b.madeAt||0)), cnt = {};
+    all.forEach(v=>{ cnt[v.bookId] = (cnt[v.bookId]||0) + 1; });
+    for(const v of old){ if(total <= BE_VER_TOTAL_BYTES) break; if(v === row || cnt[v.bookId] <= 1) continue; drop.add(v.id); cnt[v.bookId]--; total -= Number(v.bytes)||0; }   // first the older versions of documents that have several
+    for(const v of old){ if(total <= BE_VER_TOTAL_BYTES) break; if(v === row || drop.has(v.id)) continue; drop.add(v.id); total -= Number(v.bytes)||0; }   // then the oldest single ones; never the one just made
+    all = all.filter(v=>!drop.has(v.id));
+  }
+  return all;
+}
+function _bvExcerpt(v){   // a few words to tell versions apart
+  let t = '';
+  if(v.type === 'xlsx'){ t = _beTrimGrid(v.gridData).slice(0,3).map(r=>r.filter(Boolean).join(' | ')).filter(Boolean).join(' · '); }
+  else t = _beHtmlToText(_beCleanHtml(v.htmlContent||'')).replace(/\s+/g,' ').trim();
+  return t.length > 70 ? t.slice(0,70).replace(/\s+\S*$/,'')+'…' : t;
+}
+function beHistoryFlow(){   // the History button of the editor
+  if(!_beRoleOk()) return;
+  const book = _beBookId ? (DATA.books||[]).find(b=>b.id===_beBookId) : null;
+  if(!book){ showToast('Save the document first. Its history starts with the next change you save.', 5000); return; }
+  if(!_beCanSee(book)){ showToast('⚠️ Document not found.'); return; }
+  const vs = _bvOf(DATA.bookVersions, book.id);
+  if(!vs.length){
+    _beDlg('No earlier versions yet', 'A version is kept each time you Save a change: the document as it was before. It is kept at most once every 20 minutes. Change this document and Save, and its earlier version will be listed here.', [{t:'OK', k:'bg'}], 0);
+    return;
+  }
+  const now = 'Now: saved '+_bvWhen(book.updatedAt)+' by '+(book.updatedBy || book.createdBy || 'unknown')+(_beHasUnsaved() ? ' (you have changes on screen that are not saved)' : '');
+  const rows = vs.map(v=>{ const ex = _bvExcerpt(v); return {ic:'clock', t:_bvWhen(v.at)+' · '+(v.by || 'unknown'), h:booksFmtSize(v.bytes)+(ex ? ' · '+ex : ''), fn:()=>bvShow(v.id)}; });
+  _amShow('History', [{label:now, rows:[]}, {label:'Earlier versions (newest first). Tap one to see it', rows}], 'be-hist-btn');
+}
+function _bvPreviewHtml(v){
+  if(v.type === 'xlsx'){
+    const all = _bkShareRows(v), rows = all.slice(0,40);
+    if(!rows.length) return '<i>Empty</i>';
+    const wide = Math.min(12, Math.max.apply(null, rows.map(r=>r.length)));
+    const t = '<table class="bv-t">'+rows.map(r=>'<tr>'+Array.from({length:wide}, (_,c)=>'<td>'+esc(r[c]==null?'':r[c])+'</td>').join('')+'</tr>').join('')+'</table>';
+    const cut = all.length > 40 || Math.max.apply(null, all.map(r=>r.length)) > 12;
+    return t+(cut ? '<div class="bv-more">Showing the first 40 rows and 12 columns. Restore it to see all of it.</div>' : '');
+  }
+  return _beCleanHtml(v.htmlContent || '') || '<i>Empty</i>';   // cleaned like every document before it reaches the page
+}
+function bvShow(id){
+  const v = _bvFind(id), book = v && (DATA.books||[]).find(b=>b.id === v.bookId);
+  if(!v || !book || book.id !== _beBookId || !_beCanSee(book)){ showToast('⚠️ That version is no longer there.'); return; }
+  const can = !_beLocked && !isReadOnly();
+  const warn = can && _beHasUnsaved() ? '<div class="bv-warn">You have changes on screen that are not saved. Restoring replaces them (Undo brings them back).</div>' : (!can ? '<div class="bv-warn">'+esc(_beLocked ? 'This document is locked, so a version cannot be put back. You can make a copy of it.' : 'This account is read-only.')+'</div>' : '');
+  openDialog(`<div class="mtitle">🕘 Version of ${esc(_bvWhen(v.at))}</div>
+    <div class="bv-meta">Saved by <b>${esc(v.by || 'unknown')}</b> · ${esc(booksFmtSize(v.bytes))}${v.name && v.name !== book.name ? ' · it was called <b>'+esc(_bkBase(v.name))+'</b>' : ''}</div>
+    ${warn}
+    <div class="bv-pv" tabindex="0" role="region" aria-label="Preview of this version">${_bvPreviewHtml(v)}</div>
+    <div class="mact">
+      <button class="btn bo" onclick="beHistoryFlow()">← Versions</button>
+      ${can ? `<button class="btn bg" onclick="bvRestore('${v.id}')">↩ Restore this version</button>` : (isReadOnly() ? '' : `<button class="btn bg" onclick="bvCopy('${v.id}')">⧉ Make a copy of it</button>`)}
+    </div>`);
+}
+function bvRestore(id){   // the version goes on screen as an unsaved change; the person Saves it or leaves without saving
+  if(!_beOpen() || !_beRoleOk()) return;
+  if(_beLocked){ showToast('🔒 '+_beLockWhy, 9000); return; }
+  if(isReadOnly()){ alert('🔒 Account is in read-only mode.'); return; }
+  const v = _bvFind(id), book = v && (DATA.books||[]).find(b=>b.id === v.bookId);
+  if(!v || !book || book.id !== _beBookId || !_beCanSee(book) || v.type !== _beType){ showToast('⚠️ That version is no longer there.'); return; }
+  closeModal();
+  if(_beType === 'docx'){
+    const ed = document.getElementById('be-word-editor'); if(!ed) return;
+    _beHistPush();   // what was typed and not yet noted is one undo step, so Undo brings it back
+    ed.innerHTML = _beCleanHtml(v.htmlContent || '') || '<p><br></p>';
+    _beHistNote(true); _beUpdateWordPageCount();
+  } else {
+    _bsMark();
+    _beGrid = _beNormGrid(Array.isArray(v.gridData) ? v.gridData : []); _beFmt = _bsClean(v.gridFmt);
+    _bsRerender();
+  }
+  _beVerForce = true; _beRestoredFrom = {at:v.at, by:v.by};
+  _beMarkDirty();
+  showToast('↩ The version of '+_bvWhen(v.at)+' is on screen. Tap Save to keep it, or leave without saving to drop it.', 9000);
+}
+function bvCopy(id){   // a locked document: a new document made from the version
+  if(!_beOpen() || !_beRoleOk()) return;
+  const v = _bvFind(id), book = v && (DATA.books||[]).find(b=>b.id === v.bookId);
+  if(!v || !book || book.id !== _beBookId || !_beCanSee(book)){ showToast('⚠️ That version is no longer there.'); return; }
+  closeModal();
+  const over = v.type === 'xlsx' ? {gridData:v.gridData||[], gridFmt:v.gridFmt} : (() => { const h = _beCleanHtml(v.htmlContent||''); return {htmlContent:h, textContent:_beHtmlToText(h).replace(/\n{3,}/g,'\n\n').trim()}; })();
+  beMakeCopy(null, false, over);
 }
 
 // ── DELETE ────────────────────────────────────────────────
