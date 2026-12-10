@@ -6,7 +6,7 @@
 
 // Bump this on every deploy so returning users pick up the new index.html
 // instead of being stuck on a stale cached copy.
-const CACHE_VERSION = 'zamagro-shell-v65';
+const CACHE_VERSION = 'zamagro-shell-v69';
 
 // Libraries and fonts from other sites live in their own cache. Their addresses carry the version, so a deploy of
 // the app does not need to download them again. Only change this name to throw all of them away.
