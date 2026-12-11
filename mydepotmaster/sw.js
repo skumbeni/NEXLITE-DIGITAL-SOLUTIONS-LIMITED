@@ -25,7 +25,34 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.248 (2026-12-10) — Books step 15: version history (the last 5 saved states of a document, who saved each and when, a preview, Restore) (index.html, sw.js; NO new file; NO database_rules.json change; ONE new list in the depot's data: bookVersions)
+// Current version: v0.3.249 (2026-12-11) — Books step 16: keyboard (Ctrl+S, Escape), messages instead of pop-up boxes, the insert-table boxes, accessibility, light / dark theme, User Guide (index.html, sw.js; NO new file; NO data change)
+//   - WHY: the last step of the Books plan: make it usable from a keyboard and a screen reader, make it read well in both themes, stop using the browser's pop-up boxes, and leave the work tested and written down.
+//   - CTRL+S (Command+S on a Mac) SAVES the open document, whether the cursor is in the page, the title box, a cell or the formula bar. The browser's own "Save page as" is always stopped while the editor is open; with a question or a menu showing
+//     nothing is saved behind it; a locked document says why it cannot be saved; holding the keys down saves once; Ctrl+Shift+S and Ctrl+Alt+S are left alone; with no document open the key is the browser's. The Save button says "Save (Ctrl+S)"
+//     and Undo / Redo carry aria-keyshortcuts. Already there and now tested: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Word and sheet), Ctrl+F (find, Word), Ctrl+D (fill down, sheet).
+//   - ESCAPE closes the Books boxes the app did not close (the link, table, rename and new-number boxes, a version preview, the customer picker, the delete question) and answers the editor's "Save changes?" question "Keep editing" (as the phone's
+//     Back does). A box the app locks open stays. NOT DONE: focus does not return to the button that opened a box (it does for a menu).
+//   - NO MORE POP-UP BOXES. All 27 alert() calls in Books are now toasts (_beSay: 6 seconds), and the 4 prompt() calls of Insert table are gone. alert() and prompt() are browser pop-ups that some phones and installed apps never show, that stop the whole
+//     app, and that a screen reader meets without warning. THE TOAST IS NOW ANNOUNCED: #update-toast has role="status" aria-live="polite" (this is the app's one toast element, so every toast in the app is announced, not only Books').
+//   - INSERT TABLE asks in a box of the app (Word: Rows and Columns; sheet: Data rows and Columns), with the same look as the link box: whole numbers only, a message in the box when one is wrong (the box stays open), Enter inserts, Cancel or Escape
+//     closes it, Undo takes the table out. NEW LIMITS (before, any number was taken and a huge one froze the page): Word 1-100 rows and 1-12 columns; sheet 1-500 data rows and 1-26 columns.
+//   - ACCESSIBILITY (checked screen by screen, see below): the editor's back arrow was just "←": named "Back to Books"; the title box, the formula bar and the rename box have names; EVERY SHEET CELL is named by its place (A1, B3...); the editor's
+//     question has aria-describedby. Nothing was found without a name on the 25 screens checked after the fixes.
+//   - LIGHT AND DARK THEME: the 25 Books screens were measured for the contrast of every piece of text, in both themes. ONE REAL FAULT, in the dark theme and also in the History preview: a TABLE IN A WORD PAGE took the app's table look: its text was the dark
+//     theme's pale grey on the WHITE page (1.2 to 1, unreadable) and its header cells were muted, UPPERCASE, letter-spaced and on one line (in both themes; the PDF and Word file never had that look, so the editor did not match its own output). The page
+//     now gives its tables the page's own ink and ordinary headers (.be-word-area and .bv-pv table th / td; a colour set on the text itself still wins). After the fix every screen reaches 4.5 to 1 (3 to 1 for large text) in both themes.
+//   - USER GUIDE: the Books section has new paragraphs for Sharing (step 14), History (step 15) and the keyboard and Insert table (this step), and no longer says Share is only "a file or text through the share sheet".
+//   - CODE: _beSay; _beTableAsk / _beTableApply / _beTableDo / _beSheetTableDo (beInsertTable and beInsertSheetTable now open the box); the Ctrl+S and Escape handlers beside the other Books keyboard code; BE_TBL_* limits; CSS for tables in the page and
+//     the preview; aria-label on 6 elements and every sheet cell; role=status on the toast.
+//   - NOT CHANGED: what is stored or synced, who can do what, the edit window, Send, Share, Download, History, templates, the engine, sheet.js, ooxml.js, pos.html, gate.js, database_rules.json.
+//   - TESTS: test_books16.js (97 checks) is new; run_books_tests.js runs every test_books*.js in the folder and says which pass. test_books15.js had one check changed (a read-only Restore now answers with a message, not an alert).
+//     ANY EARLIER test_books*.js THAT LOOKS FOR AN alert() OR A prompt() (a read-only account, a locked or missing document, Insert table) WILL FAIL NOW: change it to look for the toast / the box. These were not at hand, so they were NOT run.
+//   - LIMITS / NOT CHECKED: (1) on a phone: the installed Android app / Median, a real screen reader (TalkBack, VoiceOver, NVDA): names, roles and the live toast were checked in the page, not heard. (2) The contrast check measures text against its
+//     background colour; it does not measure icons, borders or a background picture. (3) The sheet's 702-column maximum is unchanged; only the template table is limited to 26. (4) The preview windows of Print PDF are separate pages and were not part of
+//     this check. (5) Pop-up boxes elsewhere in the app (outside Books) are untouched.
+//   - Ships on top of v0.3.248 (index.html + sw.js). THIS COMPLETES THE BOOKS PLAN (steps 1 to 16).
+//
+// Previous version: v0.3.248 (2026-12-10) — Books step 15: version history (the last 5 saved states of a document, who saved each and when, a preview, Restore) (index.html, sw.js; NO new file; NO database_rules.json change; ONE new list in the depot's data: bookVersions)
 //   - WHY: a Save replaced the document for good. A paragraph deleted by mistake, a table overwritten, a price list saved over: gone, unless the person had downloaded a copy. Nothing showed who last changed a document or let them go back.
 //   - WHAT IS KEPT. When a Save CHANGES THE CONTENT of a document, the state it replaces (what was saved before) is kept as a VERSION: who saved it (updatedBy), when (updatedAt), the name it had, and its content (Word: the cleaned HTML; sheet: the cells with
 //     empty rows and columns cut off, and their formatting). The text copy of a Word document is not stored (it is worked out from the page). Nothing is kept for: a rename on its own, a Save with no change, a state with nothing in it, a state over 1 MB
@@ -4065,7 +4092,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.248';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.249';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
