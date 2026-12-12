@@ -8,7 +8,7 @@
 // instead of being stuck on a stale cached copy.
 // ONE number rules every deploy: this number must equal APP_UPDATE in index.html (the "app-version" script near the top).
 // Settings > About compares the two and shows a warning if they differ. Add a matching entry to RELEASES ("What's new") when there is news.
-const CACHE_VERSION = 'zamagro-shell-v76';
+const CACHE_VERSION = 'zamagro-shell-v79';
 
 // Libraries and fonts from other sites live in their own cache. Their addresses carry the version, so a deploy of
 // the app does not need to download them again. Only change this name to throw all of them away.
@@ -124,6 +124,10 @@ function libResponse(event, req, url) {
   });
 }
 
+// The app's own page: the root of this site/folder, or its index.html.
+const SCOPE_PATH = new URL('./', self.location).pathname;
+function isAppShell(url) { return url.pathname === SCOPE_PATH || url.pathname === SCOPE_PATH + 'index.html'; }
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -144,6 +148,9 @@ self.addEventListener('fetch', (event) => {
   // Page navigations: try the network first so users always get the latest
   // build when they're online; fall back to the cached shell when offline.
   if (req.mode === 'navigate') {
+    // Only the app itself is the offline shell. Other pages on this site (privacy-play.html, delete-account.html, ...)
+    // go straight to the network, so opening one can never be saved over the app's offline copy.
+    if (!isAppShell(url)) return;
     event.respondWith(
       fetch(req)
         .then((res) => {
