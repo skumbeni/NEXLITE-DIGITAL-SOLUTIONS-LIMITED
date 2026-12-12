@@ -10,6 +10,7 @@
   var product = d.product || "Website", label = d.label || "Get a follow-up", auto = +d.autoOpen || 0;
   var store = function (k, v) { try { return v === undefined ? localStorage.getItem(k) : localStorage.setItem(k, v); } catch (e) {} };
 
+  var opened = 0;
   var css = "#ins-fab{position:fixed;left:16px;bottom:16px;z-index:9998;background:#E8A33D;color:#0B1F1A;border:0;border-radius:999px;padding:12px 18px;font:600 14px system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.35)}" +
     "#ins-box{position:fixed;left:16px;bottom:16px;z-index:9999;width:min(340px,calc(100vw - 32px));background:#0B1F1A;color:#F7F3E8;border:1px solid rgba(247,243,232,.18);border-radius:14px;padding:18px;font:14px/1.5 system-ui,sans-serif;display:none;box-shadow:0 12px 40px rgba(0,0,0,.5)}" +
     "#ins-box h4{margin:0 24px 4px 0;font-size:16px}#ins-box p{margin:0 0 12px;color:#CFC8B4;font-size:13px}" +
@@ -32,11 +33,11 @@
   var $ = function (id) { return document.getElementById(id); };
   $("ins-fab").textContent = label;
 
-  function open() { $("ins-box").style.display = "block"; $("ins-fab").style.display = "none"; }
-  function close() { $("ins-box").style.display = "none"; $("ins-fab").style.display = "block"; }
+  function open() { opened = opened || Date.now(); $("ins-box").style.display = "block"; $("ins-fab").style.display = "none"; }
+  function close() { store("insight_closed", String(Date.now())); $("ins-box").style.display = "none"; $("ins-fab").style.display = "block"; }
   $("ins-fab").onclick = open; $("ins-x").onclick = close;
   document.addEventListener("click", function (e) { var t = e.target.closest && e.target.closest("[data-insight=open]"); if (t) { e.preventDefault(); open(); } });
-  if (auto > 0 && !store("insight_done")) setTimeout(function () { if ($("ins-box").style.display !== "block") open(); }, auto * 1000);
+  if (auto > 0 && !store("insight_done") && Date.now() - (+store("insight_closed") || 0) > 6048e5) setTimeout(function () { if ($("ins-box").style.display !== "block") open(); }, auto * 1000);
 
   function parse(v) {
     v = v.trim();
@@ -55,6 +56,9 @@
     if (!c) return say("Please enter a valid phone number or email.", 1);
     if (!$("ins-ok").checked) return say("Please tick the consent box.", 1);
     if ($("ins-hp").value) { say("Thank you! We will be in touch."); return; } // bot trap
+    if (Date.now() - (+store("insight_last") || 0) < 60000) return say("Already sent. Please wait a minute before sending again.", 1);
+    var wait = 2000 - (Date.now() - opened); // forms filled in under 2s are held briefly (bot-like)
+    if (wait > 0) { say("Sending…"); return setTimeout($("ins-send").onclick, wait); }
     var q = new URLSearchParams(location.search), btn = $("ins-send");
     var lead = {
       name: $("ins-name").value.trim().slice(0, 80), contact: c.v, type: c.t, product: product,
@@ -64,7 +68,7 @@
     };
     btn.disabled = true; say("Sending…");
     fetch(DB + "/insight/leads.json", { method: "POST", body: JSON.stringify(lead) })
-      .then(function (r) { if (!r.ok) throw 0; store("insight_done", "1"); say("Thank you! We will be in touch soon."); setTimeout(close, 2500); })
+      .then(function (r) { if (!r.ok) throw 0; store("insight_done", "1"); store("insight_last", String(Date.now())); say("Thank you! We will be in touch soon."); setTimeout(close, 2500); })
       .catch(function () { btn.disabled = false; say("Could not send. Please try again or message us on WhatsApp.", 1); });
   };
 })();
