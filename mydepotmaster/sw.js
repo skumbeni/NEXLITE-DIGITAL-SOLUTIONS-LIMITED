@@ -25,7 +25,51 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.249 (2026-12-11) — Books step 16: keyboard (Ctrl+S, Escape), messages instead of pop-up boxes, the insert-table boxes, accessibility, light / dark theme, User Guide (index.html, sw.js; NO new file; NO data change)
+// Current version: v0.3.250 (2026-12-12) — the step-16 leftovers done: NO MORE BROWSER POP-UP BOXES anywhere (index.html and the till), focus back to the opener, non-text contrast, focus rings, accessibility tree, phones, two-phone sync of the history (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
+//   - WHY: the step-16 notes listed what was not done or not checked. This version does the part that can be done and checked from a desktop browser, and says below what still cannot.
+//   - NO MORE BROWSER POP-UP BOXES. In index.html 183 alert(), 63 confirm() and 3 prompt() are gone (27 alert() were already gone from Books in v0.3.249); in pos.html (the till) 7 confirm(). They are replaced by:
+//     appConfirm(text,{title,yes,no,danger}) -> Promise<true|false>, appPrompt(text,{value,placeholder,multiline,readonly,ok,noCancel}) -> Promise<text|null>, appAlert(text), and in the till askYes(text,{yes,no,danger}).
+//     A question is a box (role alertdialog, aria-modal, named, described) ABOVE every pop-up (the form that asked is untouched when it closes), with Cancel / Confirm; the focus is held inside (Tab goes round), Escape answers Cancel, a key held down (repeat)
+//     never presses a button, no other key handler of the page sees the keys, the focus goes back to what had it (not into a text box: that would pop the phone's keyboard up), two questions at once are asked one after the other. A deletion / discard /
+//     overwrite / write-off question (its words say so) has a red button and starts with the focus on Cancel; the others start on the button that goes ahead. A message (appAlert) on a screen is a TOAST (tap it to put it away; it is announced); a long
+//     message, a message with several lines, and ANY message while a pop-up form is open is a box with OK (a toast would sit behind the form: the toast is under the pop-up layer). The Books _beSay uses the same rule (in v0.3.249 it was always a toast).
+//     If the page's window.confirm / alert / prompt has been REPLACED (an older test file that stubs them, or an app that wraps the page) that replacement is used, so such tests keep working. In the till the box is above the lock screen (the lock screen's
+//     own "Log out" asks) and an open question is answered "no" and closed when the till LOCKS or LOGS OUT.
+//   - HOW (so it can be audited): 62 functions are now async (the ones that ask, and the 4 delete functions that use the answer of _confirmLinkedStockDelete, which they now await). Checked with a parser, not by eye: no confirm used event / this
+//     after the question; no caller used the return value of one of them except those four; every caller that runs more code right after the call was read (all either run no more code, or ask only when a flag is off, so they still finish at once:
+//     openScanReceive from the till, _srClose(true), _stClose(true)); one call sits in a try/catch (_tillSrStart: openScanReceive in the till skips its question, so it is still synchronous). A failure after a question is now an unhandled promise rejection
+//     rather than a thrown error (nothing in the code relied on catching it).
+//   - CHANGED ON PURPOSE: (1) "Reject this entry" and "Reject this stocktake" asked for a reason with prompt(), and Cancel rejected anyway; Cancel now backs out and the button says Reject / Reject all. (2) Three messages told the person which BROWSER button to press
+//     ("OK = continue it / Cancel = delete it", "Cancel to stay here, OK to go to Clock Out"); they are reworded and the buttons say what they do (Continue it / Delete it; Go to Clock Out / Stay here). (3) The reorder list's "copy this list" fallback is a box
+//     with the text selected and a Done button (it was prompt()). (4) A question always has two named buttons, not the browser's OK / Cancel.
+//   - FOCUS BACK TO THE OPENER for every pop-up (before, only Staff pop-ups): the rename box, the table box, the delete question, a version preview now give the focus back to the button that opened them (checked by keyboard). Every pop-up that has a title
+//     is a named, modal DIALOG for a screen reader (role, aria-modal, aria-labelledby), and its focus starts on the box itself, not in a text box.
+//   - NON-TEXT CONTRAST. The step-16 text check did not measure field edges or icons. Measured now (over 100 fields and over 150 icon buttons, 14 screens, light and dark): icons were fine; field edges were not: the search box, the three list selects, the editor's selects
+//     and boxes were 1.1 to 2:1. A new token --field-edge (dark #6B7F99, light #7B8999: at least 3:1 on every surface) is used for the Books fields (list search and selects, the editor's selects and boxes, the link / table / rename boxes, the title and the formula
+//     bar, which now have a visible bottom edge) and for the new question box. The print-preview window's Paper / Orientation selects were #bbb (1.8:1): #767676. The .fi look of every OTHER form in the app is unchanged (the same fix would touch the whole app).
+//   - KEYBOARD FOCUS RING. Tabbing through the Books screens (about 150 controls, both themes) found three controls with no ring: the document title, the formula bar and every sheet cell (outline:none; a cell only changed its fill). All three now show the ring.
+//     The formula bar's box was 20 px high (a finger target should be 24 px or more): 28 px.
+//   - THE BROWSER'S ACCESSIBILITY TREE (not my own check of names): read on 15 screens: more than 1000 interactive items, none without a name; the sheet's cells are in the tree as A1, B2...; the Share, History, preview, table, link and rename boxes are named, modal dialogs; a
+//     question is an alert dialog; the toast is a polite live region; the table box's message line is an alert region. The preview was NOT a dialog (no role): fixed above. The print-preview window: every control is named, the page has a language and a title, all its text is 4.5:1.
+//   - PHONES (desktop Chromium with touch: Pixel 7, a 360x640 Android, an iPhone 13-sized profile, Pixel 7 landscape): no Books screen is wider than the phone; every control is at least 24 x 24 px; menu rows and box buttons are 44 px or more high; History > a version > Restore > a question
+//     answered by TAPS works on all four. NOT the iPhone's Safari engine or Android's own browser: only the sizes, the touch events and the user agent.
+//   - TWO PHONES SYNCING THE HISTORY, with the app's own merge code (_fbCanon, _fbMerge, _fbApplyTake, _fbPlan) and a simulated cloud, following the app's own pull-then-push cycle: a second phone gets the document and its 5 versions; both phones edit the SAME saved state offline and each keeps a
+//     version of it; after both sync they hold the same rows, the edit conflict is settled by the app's existing rule, and the next Save clears the duplicate and the oldest version and every deletion reaches the other phone and does not come back; a third phone gets the same 5.
+//     FOUND AND FIXED: the same saved state kept by two phones was LISTED TWICE (two rows with the same time). History now lists a state once (the row made first) and the next version-making Save deletes the extra row (_bvOf, _bvPlus).
+//     KNOWN LIMIT, shown by the test: the edit that LOST the conflict is not kept as a version anywhere (versions keep the states a Save replaced, not the states a sync replaced).
+//   - WHAT THE HISTORY COSTS (measured): a busy depot of 40 documents of 25 KB (20 with a 90 KB picture) saved 8 times keeps 33 versions = 1.91 MB, because the 2 MB cap binds (about one version per large document; ordinary invoices and letters of 1 to 3 KB keep all 5);
+//     the data on that phone goes from 0.96 to 2.87 MB; writing it to the phone's storage took 14 ms here. A typical Save (20 KB document, 5 versions) sends 39 KB (the document + one version row); with the history inside the document it would send 118 KB every Save.
+//     A NEW phone's first sync reads up to 1.91 MB of history: about 195 s at 10 KB/s, 39 s at 50 KB/s. With the phone's storage full (this browser's localStorage fills at about 4 MB) saving does not fail: the whole data, history included, is kept in IndexedDB, and
+//     the next start uses the newer IndexedDB copy.
+//   - USER GUIDE: the paragraph on messages now says what they look like (toast, box with OK, question with Cancel / Confirm, Escape, the cursor goes back).
+//   - TESTS (all in this folder; run_books_tests.js runs the lot): test_dialogs.js (82 checks: the three boxes in index.html and askYes in pos.html, keys, focus, stacking over a form, queueing, light and dark, real converted flows, no pop-up box opened in the whole run),
+//     test_books17.js (79 checks: sections above), test_books16.js (97), test_books15.js (89), test_books14.js (98). In test_dialogs.js and test_books17.js a real browser pop-up box of any kind during the run fails it (Playwright's dialog event; nothing is stubbed to hide one).
+//   - NOT DONE / NOT CHECKED, said plainly: (1) A REAL PHONE, the installed Android app / Median, Safari, Firefox, TalkBack, VoiceOver, NVDA: only Chromium on a desktop was available; names, roles and live regions were read from its accessibility tree, nothing was heard. (2) test_books1.js to
+//     test_books13.js were not at hand and were NOT run: any that looks for an alert() / prompt() (or stubs confirm to say yes) must be checked: stubbed confirm / alert / prompt still work (see above), but a test that WAITS for a browser pop-up will not see one. (3) Of the 63 converted questions and 3 prompts in index.html, 6 flows were exercised end to end (deleteBudget, promoDelete, removeStaffPhoto, _confirmLinkedStockDelete; the prompts of rejectEntry and of the reorder list's copy box); the other 59 were checked only by the parser rules above and by loading the page with no error: use each once.
+//     Of the 7 in pos.html only the box itself was exercised, not the till's flows (Log out, Close shift, Clear sale, Discard held sale, Save delivery): sign in to the till and try each once. (4) Outside this version's reach: forms in the rest of the app still use the older .fi look (3:1 not checked there).
+//   - Ships on top of v0.3.249 (index.html + pos.html + sw.js).
+//
+// Previous version: v0.3.249 (2026-12-11) — Books step 16: keyboard (Ctrl+S, Escape), messages instead of pop-up boxes, the insert-table boxes, accessibility, light / dark theme, User Guide (index.html, sw.js; NO new file; NO data change)
 //   - WHY: the last step of the Books plan: make it usable from a keyboard and a screen reader, make it read well in both themes, stop using the browser's pop-up boxes, and leave the work tested and written down.
 //   - CTRL+S (Command+S on a Mac) SAVES the open document, whether the cursor is in the page, the title box, a cell or the formula bar. The browser's own "Save page as" is always stopped while the editor is open; with a question or a menu showing
 //     nothing is saved behind it; a locked document says why it cannot be saved; holding the keys down saves once; Ctrl+Shift+S and Ctrl+Alt+S are left alone; with no document open the key is the browser's. The Save button says "Save (Ctrl+S)"
@@ -4092,7 +4136,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.249';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.250';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

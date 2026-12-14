@@ -348,6 +348,13 @@ button[hidden]{display:none!important}
 .seg button.on{background:var(--green);border-color:var(--green);color:var(--on-green)}
 .lockovl{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:env(safe-area-inset-top,0) 16px env(safe-area-inset-bottom,0);overflow-y:auto}
 .rovl,.povl,.sovl,.lockovl{bottom:auto;height:var(--app-h)}   /* v0.3.88: same visible height as the page */
+.yovl{position:fixed;inset:0;z-index:250;display:none;align-items:center;justify-content:center;background:var(--scrim);padding:16px}   /* v0.3.250: above the lock screen (200): the lock screen's own "Log out" asks a question */
+.ybox{width:100%;max-width:420px;max-height:88vh;display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:18px;box-shadow:var(--shadow-sm)}
+.yt{font-size:calc(19px*var(--ts,1));font-weight:800;line-height:1.25;margin-bottom:8px;overflow-wrap:anywhere}
+.ym{font-size:calc(16px*var(--ts,1));line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;overflow-y:auto;max-height:52vh}
+.yb{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:14px}
+.yb button{flex:1 1 110px;min-height:46px}
+.yb button.dng{border-color:var(--red);color:var(--red)}
 .lockbox{width:100%;max-width:340px;margin:auto;text-align:center}
 .lk-ic{font-size:calc(44px*var(--ts,1));line-height:1.1;margin-bottom:4px}
 .lockbox h2{font-size:calc(22px*var(--ts,1));margin-bottom:2px}
@@ -656,6 +663,7 @@ addEventListener('popstate',function(e){
 const toApp=()=>_bkGo('index.html');
 const isCashier=()=>!!USER&&String(USER.role)==='cashier';   // till roadmap step 14: no main app behind this login, so hints say "ask your admin"
 async function logout(){
+  yCancelAll();   // v0.3.250
   parkOnExit();
   try{sessionStorage.removeItem(SESSION_KEY);}catch{}
   try{const p=JSON.parse(localStorage.getItem(STAY_KEY)||'null');if(p)localStorage.setItem(STAY_KEY,JSON.stringify({enabled:p.enabled,days:p.days}));}catch{}
@@ -880,6 +888,7 @@ function lockTill(){
   if(!USER||LOCKOVL)return;
   const c=cfgGet();if(!c.pin)return;
   clearTimeout(idleT);
+  yCancelAll();   // v0.3.250: a question never stays on top of the lock screen
   try{localStorage.setItem(lockFlagKey(),'1');}catch{}
   try{if(SETOVL)closeSettings();}catch{}
   try{if(HELPOVL)closeHelp();}catch{}
@@ -893,7 +902,7 @@ function lockTill(){
   const pad=el('div','lk-pad');
   const key=(txt,fn,cls,label)=>{const b=el('button',cls||'',txt,{type:'button'});if(label)b.setAttribute('aria-label',label);b.onclick=fn;return b;};
   '123456789'.split('').forEach(d=>pad.append(key(d,()=>lockPress(d))));
-  pad.append(key('Log out',()=>{if(confirm('Log out? You will need your password to sign in again.')){clearInterval(LOCKTICK);logout();}},'sm2'),key('0',()=>lockPress('0')),key('\u232B',lockBack,'','Delete'));
+  pad.append(key('Log out',async ()=>{if(await askYes('Log out? You will need your password to sign in again.',{yes:'Log out'})){clearInterval(LOCKTICK);logout();}},'sm2'),key('0',()=>lockPress('0')),key('\u232B',lockBack,'','Delete'));
   box.append(el('div','lk-ic','\U0001F512'),el('h2','','Till locked'),el('div','lk-sub',(di.name?di.name+' \u00B7 ':'')+'Type the PIN for '+USER.username),LOCKDOTS,LOCKERR,pad);
   o.append(box);document.body.append(o);LOCKOVL=o;LOCKBUF='';
   Array.from(document.body.children).forEach(e=>{if(e!==o&&e.tagName!=='SCRIPT')e.inert=true;});
@@ -1457,7 +1466,7 @@ function rcvPaint(){
   rcvSum();
 }
 // Save: the same checks as the main app's Scan Receive, then the till hands the finished delivery to the main app, which stores it and syncs it (the till never writes stock).
-function rcvDo(){
+async function rcvDo(){
   if(!RCV)return;
   const L=RCV.lines;
   if(!L.length){rcvMsg('Scan at least one item.',true);return;}
@@ -1466,7 +1475,7 @@ function rcvDo(){
   if(bd){rcvMsg('Damaged is more than the quantity for '+bd.name+'.',true);return;}
   const R=x=>Math.round(x*1e6)/1e6;
   const txt=L.slice(0,12).map(l=>'\u2022 '+l.name+' \u00B7 '+fq(R(l.qty*l.factor))+(l.unit?' ('+fq(l.qty)+' '+l.unit+')':'')+(Number(l.dmg)>0?' \u00B7 '+fq(l.dmg)+' damaged':'')).join('\n')+(L.length>12?'\n\u2022 \u2026 and '+(L.length-12)+' more':'');
-  if(!confirm('Save this delivery \u2014 '+L.length+' line(s)?\n\n'+txt+'\n\nThe main app opens for a moment to store it, then brings you back here.'))return;
+  if(!await askYes('Save this delivery \u2014 '+L.length+' line(s)?\n\n'+txt+'\n\nThe main app opens for a moment to store it, then brings you back here.',{yes:'Save delivery'}))return;
   rcvSave();exitGuard(()=>goReceiveApp('save'));
 }
 function openReceive(){
@@ -1500,7 +1509,7 @@ function openReceive(){
   ps.onchange=()=>{RCV.pay=ps.value;rcvSave();};pw.append(ps);
   const hint=el('div','pay-hint','New product or unknown code? Tap Open in main app to add the item first.');
   const foot=el('div','row'),dis=el('button','','Discard',{type:'button'}),mb=el('button','','Open in main app',{type:'button'}),go=el('button','pri','Save delivery',{type:'button'});
-  dis.onclick=()=>{if(RCV&&RCV.lines.length&&!confirm('Discard the '+RCV.lines.length+' scanned item(s)?'))return;if(RCV){RCV.lines=[];rcvSave();}rcvPaint();rcvMsg('');};
+  dis.onclick=async ()=>{if(RCV&&RCV.lines.length&&!await askYes('Discard the '+RCV.lines.length+' scanned item(s)?',{yes:'Discard'}))return;if(RCV){RCV.lines=[];rcvSave();}rcvPaint();rcvMsg('');};
   mb.onclick=()=>{rcvSave();exitGuard(()=>goReceiveApp('draft'));};
   go.onclick=rcvDo;
   foot.append(dis,mb,go);foot.style.marginTop='12px';
@@ -2025,6 +2034,47 @@ function scanMatches(q){return scanHits(q).map(h=>h.i);}
 // A value with no space in it and a digit somewhere (4006381333931, SB-001) is a code, a scan or a typed SKU, never a name:
 // it must match a barcode or SKU exactly. Only words (sugar, coke 500) may fall back to the one-item-left search.
 function looksLikeCode(v){return !/\s/.test(v)&&/\d/.test(v);}
+// ── v0.3.250: a question is asked in a box of the page, not with confirm() ────────────────────────────────────────────────────────────────
+// confirm() is a browser pop-up that some phones and installed apps never show, that stops the whole page, and that a screen reader meets without warning.
+//   askYes(text,{yes,no,danger}) -> a Promise of true / false:   if(!await askYes('...'))return;   (the function that asks is async)
+// The box is above every till screen and above the lock screen (the lock screen's own "Log out" asks a question); when the till LOCKS or LOGS OUT, an open box is answered "no" and closed, so a question never stays on
+// top of the lock. It holds the focus while open, answers Escape as "no", hands the focus back, and is announced as an alert dialog. A deletion / discard / "cannot be undone" question puts the focus on "No".
+// If the page's own window.confirm was replaced (a test, or an app that wraps the page), that replacement is used.
+const _YNAT=window.confirm;
+let YQ=[],YCUR=null,YOPENER=null;
+function yCancelAll(){const q=YQ.splice(0);q.forEach(x=>x.res(false));if(YCUR)yDone(false);}
+function yKey(e){
+  if(!YCUR)return;const box=document.querySelector('.yovl .ybox');if(!box)return;
+  if(e.repeat){e.preventDefault();e.stopPropagation();return;}   // a key held down must not press the focused button again
+  if(e.key==='Escape'){e.preventDefault();yDone(false);}
+  else if(e.key==='Tab'){const f=[...box.querySelectorAll('button')].filter(b=>!b.disabled);e.preventDefault();if(f.length){const i=f.indexOf(document.activeElement);f[(i+(e.shiftKey?-1:1)+f.length)%f.length].focus();}}
+  e.stopPropagation();   // the till's scanner / shortcut handlers never see keys typed into a box
+}
+function yNext(){
+  const it=YQ.shift();if(!it)return;YCUR=it;const o=it.o;
+  let ov=document.querySelector('.yovl');
+  if(!ov){ov=document.createElement('div');ov.className='yovl';ov.innerHTML='<div class="ybox" role="alertdialog" aria-modal="true" aria-labelledby="yt" aria-describedby="ym"><div class="yt" id="yt"></div><div class="ym" id="ym"></div><div class="yb" id="yb"></div></div>';document.body.appendChild(ov);ov.addEventListener('keydown',yKey);}
+  const a=document.activeElement;YOPENER=(a&&a!==document.body&&!ov.contains(a))?a:(YOPENER||null);
+  document.getElementById('yt').textContent=o.title;document.getElementById('ym').textContent=o.text;
+  const b=document.getElementById('yb');b.textContent='';
+  const no=document.createElement('button');no.type='button';no.textContent=o.no;no.onclick=()=>yDone(false);
+  const yes=document.createElement('button');yes.type='button';yes.textContent=o.yes;yes.className=o.danger?'dng':'pri';yes.onclick=()=>yDone(true);
+  b.append(no,yes);ov.style.display='flex';
+  setTimeout(()=>{try{(o.danger?no:yes).focus();}catch{}},30);
+}
+function yDone(v){
+  const cur=YCUR;if(!cur)return;YCUR=null;
+  const ov=document.querySelector('.yovl');if(ov)ov.style.display='none';
+  const op=YOPENER;if(!YQ.length)YOPENER=null;
+  try{if(op&&document.contains(op)&&!/^(INPUT|TEXTAREA)$/.test(op.tagName))op.focus({preventScroll:true});}catch{}
+  cur.res(v);if(YQ.length)setTimeout(yNext,0);
+}
+function askYes(text,o){
+  if(window.confirm!==_YNAT)return Promise.resolve(!!window.confirm(text));
+  o=o||{};text=String(text==null?'':text);
+  const danger=o.danger!=null?!!o.danger:/\b(discard|delete|remove|cannot be undone|brought back)\b/i.test(text);
+  return new Promise(res=>{YQ.push({res,o:{text,danger,title:o.title||(danger?'Are you sure?':'Please confirm'),yes:o.yes||(danger?'Yes, go ahead':'Yes'),no:o.no||'No'}});if(!YCUR)yNext();});
+}
 function say(text,cls,ms){
   MSG.textContent=text||'';MSG.className='msg'+(cls?' '+cls:'');
   clearTimeout(msgT);if(text)msgT=setTimeout(()=>{MSG.textContent='';MSG.className='msg';},ms||2600);
@@ -2510,8 +2560,8 @@ function closePay(){
   PAYOVL.remove();PAYOVL=PAYBODY=PAYFOOT=PAY=null;
   if(!COARSE)focusSearch();
 }
-function cancelPay(){
-  if(PAY&&PAY.tenders.length&&!confirm('Discard the payments entered?'))return;
+async function cancelPay(){
+  if(PAY&&PAY.tenders.length&&!await askYes('Discard the payments entered?',{yes:'Discard'}))return;
   closePay();
 }
 function renderPay(){
@@ -2992,10 +3042,10 @@ function priceNotes(r,what){   // what: 'held' (Resume) or 'saved' (restored car
   if(r.unlisted.length)note.push((r.unlisted.length===1?r.unlisted[0]+' is':r.unlisted.length+' items are')+' not on the Price List any more, so the '+(what||'held')+' price is kept');
   return note;
 }
-function discardHeld(id){
+async function discardHeld(id){
   const h=readHeld().find(x=>x.id===id);
   if(!h){renderHeldBtn();renderHeldList();return;}
-  if(!confirm('Discard this held sale ('+money(heldTotal(h))+')? It cannot be brought back.'))return;
+  if(!await askYes('Discard this held sale ('+money(heldTotal(h))+')? It cannot be brought back.',{yes:'Discard sale',danger:true}))return;
   writeHeld(readHeld().filter(x=>x.id!==id));
   renderHeldBtn();renderHeldList();
 }
@@ -3521,7 +3571,7 @@ function renderClose(sh,forced){
     if(CART.length||PAYOVL){err.textContent='Finish or hold the sale in the cart first, then close the shift.';return;}
     {const ck=clockStop('Nothing was recorded.');if(ck){err.textContent=ck;return;}}
     const v=Shifts.varianceOf(sm,c);
-    if(!confirm(v===0?'Close this shift? This cannot be undone.':'Close this shift with the cash '+(v<0?'short by ':'over by ')+money(Math.abs(v))+'? This cannot be undone.'))return;
+    if(!await askYes(v===0?'Close this shift? This cannot be undone.':'Close this shift with the cash '+(v<0?'short by ':'over by ')+money(Math.abs(v))+'? This cannot be undone.',{yes:'Close shift',danger:true}))return;
     SHBUSY=true;go.disabled=true;go.textContent='Closing\u2026';
     let rec=null,failed='';
     try{
@@ -4928,7 +4978,7 @@ function buildSell(){
     Q.addEventListener('blur',()=>{if(!kbBusy)Q.setAttribute('inputmode','none');});
   }
   CARTBAR.onclick=openCart;scrim.onclick=closeCart;grab.onclick=closeCart;x.onclick=closeCart;
-  clr.onclick=()=>{if(CART.length&&confirm('Clear this sale?'))clearCart();};
+  clr.onclick=async ()=>{if(CART.length&&await askYes('Clear this sale?',{yes:'Clear sale',danger:true}))clearCart();};
   HBTN.onclick=openHeld;
   // A scanner types like a keyboard. If focus is anywhere that is not a text field, send the keystrokes to the box.
   document.addEventListener('keydown',e=>{
