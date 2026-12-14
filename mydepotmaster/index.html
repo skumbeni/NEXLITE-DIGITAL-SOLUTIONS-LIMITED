@@ -10,6 +10,23 @@ else if(q==='web'){sessionStorage.removeItem('_play');}
 else{p=sessionStorage.getItem('_play')==='1';}}catch(e){}
 window.PLAY_MODE=p;if(p)document.documentElement.classList.add('play-mode');})();</script>
 <style>.play-only{display:none}.play-mode .play-only{display:revert}.play-mode .play-hide{display:none!important}</style>
+<!-- BACK NEVER CLOSES THE INSTALLED APP (v0.3.252). window.mdmBackStays() says whether the phone's Back button must stay inside the app: true in the installed app
+     (home-screen icon, Google Play app), false in an ordinary browser tab, where a visitor of the website can still leave with Back. The loading screen below and the Back handler in
+     the main script both read it. MDM_BACK_NEVER_EXITS: 'app' (installed app only, the default) | 'always' (every window, browser tabs too) | false (as before v0.3.252: a second press within 2 s leaves). -->
+<script>(function(){
+  var MDM_BACK_NEVER_EXITS = 'app', inApp = false;
+  function mm(q){ try { return !!(window.matchMedia && window.matchMedia(q).matches); } catch (e) { return false; } }
+  try {
+    inApp = mm('(display-mode: standalone)') || mm('(display-mode: minimal-ui)') || navigator.standalone === true || !!window.PLAY_MODE
+      || (document.referrer || '').indexOf('android-app://') === 0;   // a Play Store window names its package as the referrer, on its first page only
+    if (inApp) sessionStorage.setItem('_inapp', '1'); else inApp = sessionStorage.getItem('_inapp') === '1';   // kept, so the till and back still counts as the app
+  } catch (e) {}
+  window.mdmBackStays = function(){
+    if (MDM_BACK_NEVER_EXITS === 'always') return true;
+    if (MDM_BACK_NEVER_EXITS !== 'app') return false;
+    return inApp || (mm('(display-mode: fullscreen)') && !document.fullscreenElement);   // an app window in full screen; a browser tab put into full screen with the button is still a tab
+  };
+})();</script>
 <!-- INSTALL PROMPT (v0.3.198): Chrome / Edge can fire beforeinstallprompt before the main script below has loaded.
      Catch it here so the landing page's Install app button still works. The main script picks it up from window.__bip. -->
 <script>window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();window.__bip=e;});</script>
@@ -2190,7 +2207,9 @@ button.db-link{display:flex;align-items:center;gap:6px;width:100%;background:non
     } catch (e) {}
   }
   ['pointerup', 'click', 'keydown'].forEach(function(t){ addEventListener(t, seed, true); });
-  function hint(on){ var x = $('bs-hint'); if (x) x.style.display = on ? 'block' : 'none'; }
+  function stays(){ try { return !!(window.mdmBackStays && window.mdmBackStays()); } catch (e) { return false; } }   // v0.3.252: the installed app never leaves by Back
+  var hintT = 0;
+  function hint(on, text){ var x = $('bs-hint'); if (!x) return; if (text) x.textContent = text; x.style.display = on ? 'block' : 'none'; }
   function rearm(){
     if (!exitOpen) return;
     exitOpen = false; clearTimeout(exitTimer); exitTimer = 0;
@@ -2200,9 +2219,16 @@ button.db-link{display:flex;align-items:center;gap:6px;width:100%;background:non
   }
   window.addEventListener('popstate', function(e){
     if (done) return;
-    var s = e.state;
-    if (!(s && s.mdmBase)) return;          // arrived on the guard (Forward) or on an entry that is not ours
-    exitOpen = true; hint(true);
+    var s = e.state, st = stays();
+    if (s && s.mdmGuard) return;            // arrived on the guard (Forward)
+    if (!(s && s.mdmBase) && !st) return;   // an entry that is not ours (a browser tab leaves it alone)
+    if (st) {                               // v0.3.252: the installed app: the guard goes straight back and Back never leaves
+      try { history.pushState({ mdmGuard: 1 }, '', location.href); } catch (x) {}
+      hint(true, 'Still loading. Back stays in the app.');
+      clearTimeout(hintT); hintT = setTimeout(function(){ hint(false); }, 2000);
+      return;
+    }
+    exitOpen = true; hint(true, 'Press back again to leave the app');
     exitTimer = setTimeout(rearm, 2000);
     ['pointerup', 'click', 'keydown'].forEach(function(t){ addEventListener(t, rearm, true); });
   });
@@ -2870,6 +2896,7 @@ const _APPD_NAT = {alert: window.alert, confirm: window.confirm, prompt: window.
 function _appdReplaced(k){ try{ return window[k] !== _APPD_NAT[k]; }catch(e){ return false; } }
 let _appdQ = [], _appdCur = null, _appdOpener = null;
 function _appdOpen(){ return !!_appdCur; }
+function _appdBack(){ const cur = _appdCur; if(!cur) return false; _appdDone(cur.o.cancel !== undefined ? cur.o.cancel : null); return true; }   // v0.3.252: the phone's Back answers the open box the way Escape does (Cancel / No / nothing typed)
 function appDialog(o){ return new Promise(res=>{ _appdQ.push({o, res}); if(!_appdCur) _appdNext(); }); }
 function _appdKey(e){
   const cur = _appdCur; if(!cur) return;
@@ -8642,7 +8669,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.251';
+const SW_VERSION  = 'v0.3.252';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -31369,6 +31396,14 @@ function attachTabListeners(){
 // Leaving for another page of the app (the till) goes through _bkGo(): it pops the guard first, so the history stays
 // one entry deep and leaving the app from the next page still works.
 // _BACK_ASKS_LOGOUT: set to true and Back on the Dashboard opens the Log out question (the behaviour before v0.3.200).
+// v0.3.252 - BACK NEVER CLOSES THE INSTALLED APP. Where window.mdmBackStays() is true (the installed app; set in the page head, with the MDM_BACK_NEVER_EXITS switch):
+//   - at the root (Dashboard, start page, blocked screen) Back only shows "Back stays in the app. Use the Home button to leave." and the guard stays on: there is no 2-second exit
+//     window. A normal browser tab keeps the exit window, so a visitor of the website is never trapped.
+//   - the guard is pushed FIRST, before the press is answered. Answering can redraw a whole tab, and a second quick press during that on a slow phone found no guard and closed the app.
+//   - the app's own question / message box (appConfirm, appPrompt, appAlert) is the top-most thing: Back answers it the way Escape does (_appdBack). Before v0.3.252 Back did not know the box
+//     was there: it closed the pop-up behind it, or on the Dashboard started the exit. The browser's own boxes (confirm, alert) took Back themselves, which is why this only showed up in v0.3.250.
+//   - a press that lands on a history entry that is not ours (no state) is answered like any other press, instead of being ignored and leaving no guard behind.
+//   LIMIT: Chrome ignores history entries a page adds before any touch (see below), so a Back pressed before the screen was touched even once can still leave.
 var _BACK_ASKS_LOGOUT = false;
 var _bk = { seeded: false, exitOpen: false, exitTimer: null, leave: null };
 
@@ -31566,6 +31601,7 @@ function _bkGo(url) {
 // Closes the top-most thing. Returns true if the press was dealt with, false at the root (nothing left to close).
 function _bkCloseTop() {
   var el;
+  if (typeof _appdBack === 'function' && _appdBack()) return true;               // v0.3.252: the app's question / message box is above everything
   el = document.getElementById('lp-ins-ok');
   if (_bkVis(el)) { el.click(); return true; }                                   // landing: install help box
   if (typeof ugBackPressed === 'function' && ugBackPressed()) return true;       // User Guide
@@ -31610,16 +31646,22 @@ function _bkOpenExitWindow() {
   ['pointerup', 'click', 'keydown'].forEach(function (t) { addEventListener(t, rearm, true); });
 }
 
+function _bkStays() { try { return !!(window.mdmBackStays && window.mdmBackStays()); } catch (e) { return false; } }
+function _bkRootHint() { try { showToast('Back stays in the app. Use the Home button to leave.', 2200); } catch (e) {} }
+
 window.addEventListener('popstate', function (e) {
   if (_bk.leave) { var f = _bk.leave; _bk.leave = null; f(); return; }   // _bkGo(): leaving for another page
   if (window.__bootUp && window.__bootUp()) return;                      // v0.3.251: the boot screen is still up and answers the press itself
-  var s = e.state;
-  if (!(s && s.mdmBase)) return;            // arrived on the guard (Forward) or on an entry that is not ours
+  var s = e.state, stays = _bkStays();
+  if (s && s.mdmGuard) return;              // arrived on the guard (Forward): nothing to close
+  if (!(s && s.mdmBase) && !stays) return;  // an entry that is not ours: a browser tab leaves it alone; the installed app answers it like any other press (v0.3.252)
+  if (stays) _bkPushGuard();                // v0.3.252: the guard FIRST. Answering can redraw a whole tab, and a second quick press during that found no guard.
   var handled = true;
   try { handled = _bkCloseTop(); } catch (err) { console.warn('back handler:', err); }
-  if (handled) { _bkPushGuard(); return; }
-  if (_BACK_ASKS_LOGOUT && _bkVis(document.getElementById('main-hdr'))) { _bkPushGuard(); doLogout(); return; }
-  _bkOpenExitWindow();                      // root: the guard stays off for 2 s so a second press really leaves
+  if (handled) { if (!stays) _bkPushGuard(); return; }
+  if (_BACK_ASKS_LOGOUT && _bkVis(document.getElementById('main-hdr'))) { if (!stays) _bkPushGuard(); doLogout(); return; }
+  if (stays) { _bkRootHint(); return; }     // v0.3.252: the root of the installed app: Back never leaves
+  _bkOpenExitWindow();                      // root of a browser tab: the guard stays off for 2 s so a second press really leaves
 });
 
 // Keep --real-vh in sync with the ACTUAL visible viewport (window.innerHeight / visualViewport),

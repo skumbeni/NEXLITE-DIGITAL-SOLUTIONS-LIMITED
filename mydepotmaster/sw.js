@@ -25,7 +25,16 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.251 (2026-12-14) — the loading screen no longer lists file names, and Back no longer closes the app while it is loading (index.html, pos.html, sw.js)
+// Current version: v0.3.252 (2026-12-14) — the phone's Back button no longer closes the installed app from any screen (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
+//   - WHY: Back could still close the app in three ways. (1) On the Dashboard, the start page, the blocked screen and the loading screen a second press within 2 s left for real. (2) Since v0.3.250 the app's own question / message box (appConfirm, appPrompt, appAlert, and askYes in the till) was invisible to Back: the press closed the pop-up behind the box, or on the Dashboard started the exit. The browser's own boxes took Back themselves. (3) The guard was put back AFTER the press had been answered, and answering can redraw a whole tab, so a second quick press on a slow phone found no guard and closed the app.
+//   - ROOT SCREENS (index.html): in the installed app Back on the Dashboard, the start page, the blocked screen and the loading screen only shows "Back stays in the app. Use the Home button to leave." (the loading screen: "Still loading. Back stays in the app."). There is no exit window any more. The phone's Home button or the app switcher leaves the app.
+//   - WHERE THIS APPLIES: window.mdmBackStays() in the page head. True in the installed app (display-mode standalone or minimal-ui, full screen without the in-app full-screen button, iOS standalone, the Google Play app (?src=play), or a first page whose referrer is android-app://). In an ordinary browser tab it is false and "Press back again to exit" stays, so a visitor of the website is never trapped. MDM_BACK_NEVER_EXITS in the same script: 'app' (default), 'always' (browser tabs too), false (the behaviour before v0.3.252).
+//   - QUESTION BOX: Back answers the open box the way Escape does (Cancel / No / nothing typed): _appdBack() in index.html, yBack() in the till. In the till it comes first, even over the lock screen.
+//   - GUARD FIRST (index.html, installed app): the guard is pushed before the press is answered.
+//   - AN ENTRY THAT IS NOT OURS (index.html, installed app): a press that lands on a history entry with no state used to be ignored and left no guard behind, so the next press left. It is now answered like any other press.
+//   - LIMIT (unchanged): Chrome ignores history entries a page adds before any touch, so a Back pressed before the screen was touched even once (right after the app opens, or after a page change such as the till) can still close the app. One tap anywhere puts the guard on.
+//   - NOT CHANGED: the till already never left the app by Back (the first press says what the second does; a Cashier is told to use Log out).
+// Previous version: v0.3.251 (2026-12-14) — the loading screen no longer lists file names, and Back no longer closes the app while it is loading (index.html, pos.html, sw.js)
 //   - LOADING SCREEN (index.html): after 6 s the spinner keeps turning and the words are "Maybe still loading…" plus "Nothing you entered has been deleted." The names of the files still missing are written to the browser console only ("Boot: still waiting for ..."), never on the screen. Try again / Clear saved app files stay. A real start-up error still shows its message, because that is a crash and not a slow download.
 //   - "COULD NOT FINISH LOADING" PAGE (index.html and pos.html): the "Missing: ..." line is gone from the screen (console only).
 //   - BACK WHILE LOADING (index.html): the Back guard used to be set up by the main script, which sits behind five downloads, so on a weak signal Back closed the app. The boot screen now places the same guard on the first tap or key press. The first Back shows "Press back again to leave the app" and holds for 2 s; a second press leaves. The main popstate handler stands aside while the boot screen is up (window.__bootUp) and takes over after __bootOk().
@@ -4142,7 +4151,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.251';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.252';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
