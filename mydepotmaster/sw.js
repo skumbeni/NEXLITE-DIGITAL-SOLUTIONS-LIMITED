@@ -25,7 +25,13 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.250 (2026-12-12) — the step-16 leftovers done: NO MORE BROWSER POP-UP BOXES anywhere (index.html and the till), focus back to the opener, non-text contrast, focus rings, accessibility tree, phones, two-phone sync of the history (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
+// Current version: v0.3.251 (2026-12-14) — the loading screen no longer lists file names, and Back no longer closes the app while it is loading (index.html, pos.html, sw.js)
+//   - LOADING SCREEN (index.html): after 6 s the spinner keeps turning and the words are "Maybe still loading…" plus "Nothing you entered has been deleted." The names of the files still missing are written to the browser console only ("Boot: still waiting for ..."), never on the screen. Try again / Clear saved app files stay. A real start-up error still shows its message, because that is a crash and not a slow download.
+//   - "COULD NOT FINISH LOADING" PAGE (index.html and pos.html): the "Missing: ..." line is gone from the screen (console only).
+//   - BACK WHILE LOADING (index.html): the Back guard used to be set up by the main script, which sits behind five downloads, so on a weak signal Back closed the app. The boot screen now places the same guard on the first tap or key press. The first Back shows "Press back again to leave the app" and holds for 2 s; a second press leaves. The main popstate handler stands aside while the boot screen is up (window.__bootUp) and takes over after __bootOk().
+//   - LIMIT: Chrome ignores history entries a page adds before any touch, so if Back is pressed before the screen was touched even once, nothing can hold it.
+//   - NOT CHANGED: the till (pos.html) has no boot screen; its Back behaviour is as in v0.3.250.
+// Previous version: v0.3.250 (2026-12-12) — the step-16 leftovers done: NO MORE BROWSER POP-UP BOXES anywhere (index.html and the till), focus back to the opener, non-text contrast, focus rings, accessibility tree, phones, two-phone sync of the history (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
 //   - WHY: the step-16 notes listed what was not done or not checked. This version does the part that can be done and checked from a desktop browser, and says below what still cannot.
 //   - NO MORE BROWSER POP-UP BOXES. In index.html 183 alert(), 63 confirm() and 3 prompt() are gone (27 alert() were already gone from Books in v0.3.249); in pos.html (the till) 7 confirm(). They are replaced by:
 //     appConfirm(text,{title,yes,no,danger}) -> Promise<true|false>, appPrompt(text,{value,placeholder,multiline,readonly,ok,noCancel}) -> Promise<text|null>, appAlert(text), and in the till askYes(text,{yes,no,danger}).
@@ -4136,7 +4142,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.250';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.251';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
