@@ -13057,6 +13057,11 @@ function dbToggleMore(btn){
   btn.textContent=open?btn.dataset.less:btn.dataset.more;
   btn.setAttribute('aria-expanded',open?'true':'false');
 }
+// The "View all" button of a dashboard list (v0.4.0). rows = how many rows the list holds (5 are visible, the rest wait behind this button); label = its words; cls = optional extra class.
+function _dbMoreBtn(rows,label,cls){
+  if(rows<=5)return '';
+  return `<button class="db-more${cls?' '+cls:''}" type="button" aria-expanded="false" data-more="${esc(label)}" data-less="Show fewer" onclick="dbToggleMore(this)">${esc(label)}</button>`;
+}
 // Money on the dashboard: thousands separators, and ".00" only when there are cents ("12,450" / "12,450.50").
 function _dbMoney(n){n=Number(n)||0;const frac=Math.abs(n-Math.round(n))>0.004;return n.toLocaleString('en-GB',{minimumFractionDigits:frac?2:0,maximumFractionDigits:2});}
 function _dbMoneyC(n){const c=cur();return(c?c+' ':'')+_dbMoney(n);}
@@ -13113,9 +13118,9 @@ function _renderTillDash(D,salesInTiles){
     </div>${taken?`<div class="db-line gap">Taken: ${taken}</div>`:''}`;
   // shifts open right now (any day), with what each drawer should hold
   const openNow=Shifts.shiftsOf(_shiftEv||[]).filter(x=>!x.close);
-  const openH=openNow.length?openNow.map(x=>{
+  const openH=openNow.length?openNow.map((x,_si)=>{   // v0.4.0: the first 5 show, the rest wait behind View all
     const o=x.open,s=Shifts.summary(o,_SALE_LIST||[],{out:Returns.cashOutOf(o.shiftId,_RET_LIST||[])}),old=o.date<dateStr;
-    return `<div class="db-shift">
+    return `<div class="db-shift${_si>=5?' db-xr':''}"${_si>=5?' hidden':''}>
         <div class="db-shift-h"><span class="db-shift-n">${esc(o.till)} · ${esc(o.cashier)}</span><span class="db-line${old?' db-amber':''}">${old?dbIc('alert')+' ':''}since ${old?esc(fmtDate(o.date))+' ':''}${esc(o.time||'')}</span></div>
         <div class="db-line">${s.saleCount} sale${s.saleCount!==1?'s':''} · ${_dbMoneyC(s.total)} · drawer should hold <strong class="db-strong">${_dbMoneyC(s.expectedCash)}</strong></div>
       </div>`;}).join(''):`<div class="db-line pad">No shift is open.</div>`;
@@ -13127,7 +13132,7 @@ function _renderTillDash(D,salesInTiles){
       +(low.length>shown.length?`<button type="button" class="db-link row" onclick="showTab('general')">+ ${low.length-shown.length} more · open Stock</button>`:'')
     :`<div class="db-line pad">${hasMin?'All items are above their minimum.':'Set a minimum stock on your items to get low-stock alerts here.'}</div>`;
   return wrap(sales
-    +`<div class="db-sub">Shifts</div>${openH}${closedH}`
+    +`<div class="db-sub">Shifts</div><div class="db-more-list">${openH}${_dbMoreBtn(openNow.length,'View all '+openNow.length+' shifts')}</div>${closedH}`
     +`<div class="db-sub">${low.length?dbIc('bell')+' ':''}Low stock${low.length?' ('+low.length+')':''}</div>${lowH}<button type="button" class="db-link row" onclick="openReorderScreen()">${dbIc('cart')} Reorder list →</button>`);
 }
 
@@ -13341,7 +13346,7 @@ function renderDash(){
   }).join('');
 
   // Recent activity
-  const allActivity=[
+  const _actSorted=[
     ...DATA.generalInventory.map(x=>({date:x.date,time:x.time||'',desc:`${esc(x.itemName)}`,qty:`+${Number(x.received||0).toLocaleString()} units`,type:'rec'})),
     ...DATA.generalIssued.map(x=>({date:x.date,time:x.time||'',desc:`${esc(x.itemName)}`,qty:`-${Number(x.issued||0).toLocaleString()} units`,type:'iss'})),
     ...(_comStats.length?_comStats:_coms).flatMap(comObj=>{
@@ -13353,7 +13358,8 @@ function renderDash(){
         ...iss.map(x=>({date:x.date,time:x.time||'',desc:`${esc(comObj.name)} — ${esc(x.batchName)}`,qty:`-${Number(x.issued||0).toLocaleString()} ${comObj.unit}`,type:'iss'})),
       ];
     }),
-  ].sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time)).slice(0,8);
+  ].sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+  const allActivity=_actSorted.slice(0,30);   // v0.4.0: 5 show; View all opens the latest 30 (the whole history would make the dashboard heavy)
 
   return `<div class="dash-pro">
     ${!DATA.currency&&USER.role==='admin'?`<div class="warn">${dbIc('alert')} No currency set. Go to <strong>Display Preferences → Currency</strong> below to set your currency (e.g. ZMW, USD, KES).</div>`:''}
@@ -13451,19 +13457,20 @@ function renderDash(){
       <div class="db-ct">${dbIc('calendar')} Latest entries</div>
       ${allActivity.length===0
         ?'<div class="empty">No entries yet. Use the quick actions above to get started.</div>'
-        :allActivity.map(a=>`
-        <div class="db-act">
+        :allActivity.map((a,_ai)=>`
+        <div class="db-act${_ai>=5?' db-xr':''}"${_ai>=5?' hidden':''}>
           <div class="db-act-ic">${dbIc(a.type==='rec'?'download':'upload')}</div>
           <div class="db-act-b">
             <div class="db-act-t">${a.desc}</div>
             <div class="db-act-s">${fmtDate(a.date)}${a.time?' · '+a.time:''}</div>
           </div>
           <div class="db-act-q">${a.qty}</div>
-        </div>`).join('')}
+        </div>`).join('')+_dbMoreBtn(allActivity.length,(_actSorted.length>allActivity.length?'View latest ':'View all ')+allActivity.length+' entries')}
     </div>` : ''}
 
     ${isDashWidgetOn('books') ? (()=>{
-      const books=_beVisibleBooks().sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0)).slice(0,4);   // v0.3.191: this login's own documents only
+      const _bkAll=_beVisibleBooks().sort((a,b)=>(b.updatedAt||b.createdAt||0)-(a.updatedAt||a.createdAt||0));   // v0.3.191: this login's own documents only
+      const books=_bkAll.slice(0,30);   // v0.4.0: 5 show; View all opens the latest 30
       if(!books.length) return '';
       return `
     <div class="sh">Books</div>
@@ -13472,8 +13479,8 @@ function renderDash(){
         <span>${dbIc('book')} Recent documents</span>
         <button class="db-btn" onclick="showTab('books')">All →</button>
       </div>
-      ${books.map(b=>`
-        <div class="db-act">
+      ${books.map((b,_bi)=>`
+        <div class="db-act${_bi>=5?' db-xr':''}"${_bi>=5?' hidden':''}>
           <div class="db-act-ic">${dbIc(b.type==='xlsx'?'table':'file')}</div>
           <div class="db-act-b">
             <div class="db-act-t">${esc(b.name)}</div>
@@ -13481,6 +13488,7 @@ function renderDash(){
           </div>
           ${_beSafeId(b.id)?`<button class="db-btn pri" onclick="openBookEditor('${b.id}')">Open</button>`:''}
         </div>`).join('')}
+      ${_dbMoreBtn(books.length,(_bkAll.length>books.length?'View latest ':'View all ')+books.length+' documents')}
     </div>`;
     })() : ''}
     </div>`;
