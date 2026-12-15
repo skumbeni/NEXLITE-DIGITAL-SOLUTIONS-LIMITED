@@ -25,7 +25,14 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.252 (2026-12-14) — the phone's Back button no longer closes the installed app from any screen (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
+// Current version: v0.3.253 (2026-12-15) — driver and vehicle details on every Receive and Issue entry (index.html, sw.js; NO new file; NO rules change expected; pos.html unchanged)
+//   - WHAT: a "Driver & vehicle (optional)" fold on Receive Item, Issue Item (the internal form, and the sale form where the Till is not available), Receive and Issue of a commodity, Multi Receive, Multi Issue and Scan Receive, and on the Edit form of each. Five optional fields: driver name, driver phone, driver NRC / licence no., vehicle reg. no., vehicle type. The fold opens by itself when the entry already has something in it.
+//   - WHERE IT IS KEPT: inside the same generalInventory / generalIssued / commodityReceived / commodityIssued rows (driverName, driverPhone, driverId, vehicleReg, vehicleType; the names the Transport log already uses). No new node. Old entries simply have none of the five and show nothing.
+//   - MULTI RECEIVE / MULTI ISSUE: one driver and vehicle per transaction, copied to every line it saves. Kept while the item picker is open. SCAN RECEIVE: kept in the unsaved-delivery draft on the phone.
+//   - SHOWN: a small line (person icon + driver and phone, truck icon + vehicle) under the item in the Received and Issued lists, in the confirm box before saving, and in the audit log. The NRC / licence number is kept and exported but not shown in the lists.
+//   - EXPORTS: the four CSV exports (Inventory Received, Inventory Issued, commodity Received, commodity Issued) have five new columns at the end.
+//   - NOT CHANGED: the commodity Issue "Transporter" box stays (still required); Till sales (pos.html) and receipts have no driver or vehicle; the Transport log is separate and untouched.
+// Previous version: v0.3.252 (2026-12-14) — the phone's Back button no longer closes the installed app from any screen (index.html, pos.html, sw.js; NO new file; NO data change; NO rules change)
 //   - WHY: Back could still close the app in three ways. (1) On the Dashboard, the start page, the blocked screen and the loading screen a second press within 2 s left for real. (2) Since v0.3.250 the app's own question / message box (appConfirm, appPrompt, appAlert, and askYes in the till) was invisible to Back: the press closed the pop-up behind the box, or on the Dashboard started the exit. The browser's own boxes took Back themselves. (3) The guard was put back AFTER the press had been answered, and answering can redraw a whole tab, so a second quick press on a slow phone found no guard and closed the app.
 //   - ROOT SCREENS (index.html): in the installed app Back on the Dashboard, the start page, the blocked screen and the loading screen only shows "Back stays in the app. Use the Home button to leave." (the loading screen: "Still loading. Back stays in the app."). There is no exit window any more. The phone's Home button or the app switcher leaves the app.
 //   - WHERE THIS APPLIES: window.mdmBackStays() in the page head. True in the installed app (display-mode standalone or minimal-ui, full screen without the in-app full-screen button, iOS standalone, the Google Play app (?src=play), or a first page whose referrer is android-app://). In an ordinary browser tab it is false and "Press back again to exit" stays, so a visitor of the website is never trapped. MDM_BACK_NEVER_EXITS in the same script: 'app' (default), 'always' (browser tabs too), false (the behaviour before v0.3.252).
@@ -4151,7 +4158,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.252';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.253';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
