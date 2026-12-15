@@ -2742,11 +2742,11 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
     <span style="font-size:15px;color:var(--muted);font-family:var(--fb)" id="hdr-menu-syncinfo">—</span>
   </div>
   <div class="hdr-menu-section-lbl hdr-hide-staff">Cloud Sync</div>
-  <button class="hdr-menu-navbtn hdr-hide-staff" id="menu-cloud-upload-btn" onclick="closeHdrMenu();tabCloudUpload(TAB||'dashboard',{stopPropagation:()=>{}})">
+  <button class="hdr-menu-navbtn hdr-hide-staff" id="menu-cloud-upload-btn" onclick="closeHdrMenu();tabCloudUpload(TAB||'dashboard')">
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V8M9 11l3-3 3 3"/><path d="M7 18a5 5 0 01-1-9.9A7 7 0 1117.9 13H17a3 3 0 010 6H7z"/></svg>
     <span>Upload to Cloud</span>
   </button>
-  <button class="hdr-menu-navbtn hdr-hide-staff" id="menu-cloud-download-btn" onclick="closeHdrMenu();tabCloudDownload(TAB||'dashboard',{stopPropagation:()=>{}})">
+  <button class="hdr-menu-navbtn hdr-hide-staff" id="menu-cloud-download-btn" onclick="closeHdrMenu();tabCloudDownload(TAB||'dashboard')">
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v8M9 13l3 3 3-3"/><path d="M7 18a5 5 0 01-1-9.9A7 7 0 1117.9 13H17a3 3 0 010 6H7z"/></svg>
     <span>Download from Cloud</span>
   </button>
@@ -8677,7 +8677,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.253';
+const SW_VERSION  = 'v0.3.254';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -10224,7 +10224,10 @@ function showAuthorizationDeniedInfo(){
 // login would (nothing new is stored — see the _fbAuthSessionLost comment
 // above), then retries the queued write and a pull so the pill recovers
 // immediately instead of waiting for the next 5-minute tick.
-function reconnectCloudSync(){
+function reconnectCloudSync(resume){
+  // v0.3.254: resume (optional function) runs once, right after the password is accepted. The ☰ menu's Upload to Cloud / Download from Cloud pass the
+  // action the person tapped, so it carries on by itself. The sync pill and the toasts call this with a click event as the argument: not a function, so ignored.
+  window._reconnectResume = (typeof resume === 'function') ? resume : null;
   if (!USER) return;
   openDialog(`
     <div class="mtitle">🔒 Reconnect Cloud Sync</div>
@@ -10257,6 +10260,8 @@ async function _confirmReconnectCloudSync(){
     closeModal();
     showToast('☁ Cloud sync reconnected');
     if (window._subResume) { const _d = window._subResume; window._subResume = null; setTimeout(() => _subReopen(_d), 350); }
+    // v0.3.254: carry on with what the person tapped in the ☰ menu (Upload to Cloud / Download from Cloud). Held back a moment so the flush and pull below are queued first.
+    if (window._reconnectResume) { const _again = window._reconnectResume; window._reconnectResume = null; setTimeout(() => { Promise.resolve().then(_again).catch(e => console.warn('[MDM] resume after reconnect failed', e)); }, 450); }
     flushOfflineQueue().then(() => scheduleFbSync()).catch(e => console.warn('[MDM] post-flush sync failed', e));
     fbRestoreData().catch(()=>{});
   } catch (e) {
@@ -37559,35 +37564,79 @@ function renderSupplierPerformance(){
 
 // ══════════════════════════════════════════════════════════
 // TAB CLOUD SYNC ICONS — Upload / Download handlers
-// Triggered by the small cloud icons on each nav tab button.
+// Triggered by Upload to Cloud / Download from Cloud in the ☰ menu (v0.3.254: the old tab-bar cloud icons are gone).
 // Both operate on the full DATA object (Firebase is all-or-nothing).
 // ══════════════════════════════════════════════════════════
-async function tabCloudUpload(tab, evt) {
-  if (evt) { evt.stopPropagation(); evt.preventDefault(); }
+// v0.3.254 — the ☰ menu's Upload to Cloud / Download from Cloud.
+//   BEFORE: the menu called these with a stand-in event that had only stopPropagation, and the first line of each called evt.preventDefault() on it. That threw
+//   before anything else ran, so both buttons did nothing. Upload also said "Data uploaded to cloud" whatever happened (doFbSync answers false when it fails, it
+//   does not throw), and neither button ever offered the password box when the cloud login had expired.
+//   NOW: they work, and they follow the sync pill. When the pill would read "Tap to reconnect" or "Tap to connect", tapping either button opens the password
+//   box at once, before any network call, and after the right password the same button carries on by itself (_reconnectResume). If the real try fails with a
+//   refused login, the box opens then. A try that follows a password never opens the box again (_retried), so a refusal that a password cannot fix (for
+//   example App Check) ends in the usual toast and not in a loop. "Not authorized" (a good login that the rules refuse) keeps its own details box.
+function _cloudEvtGuard(evt) {
+  // called with no event, a click event or a small stand-in: use only the parts that exist
+  try { if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation(); } catch (e) {}
+  try { if (evt && typeof evt.preventDefault === 'function') evt.preventDefault(); } catch (e) {}
+}
+// Does this phone need the password to get its cloud login back? The same states the sync pill shows as "Tap to reconnect" / "Tap to connect".
+// failText: the error of a try that just failed. Leave it out to judge the state as it is now, before any try.
+function _cloudNeedsPassword(failText) {
+  if (!USER || _fbAuthorizationDenied) return false;   // a good login that the rules refuse has its own box (showAuthorizationDeniedInfo); a password cannot fix that
+  if (failText !== undefined) return _fbAuthSessionLost || _syncErrIsAuth(failText);
+  if (_fbAuthSessionLost) {
+    const u = (typeof firebase !== 'undefined' && firebase.auth) ? firebase.auth().currentUser : null;
+    return !u;   // the phone got its login back after the flag was set: let the real try decide (a good sync clears the flag)
+  }
+  return _fbSyncFailCount >= 3 && _syncErrIsAuth();
+}
+// The menu has already closed when these run, so a short line says that something is happening. Every outcome replaces it; the password box clears it.
+function _cloudToastOff() {
+  const t = document.getElementById('update-toast');
+  if (!t) return;
+  if (_toastT1) { clearTimeout(_toastT1); _toastT1 = null; }
+  if (_toastT2) { clearTimeout(_toastT2); _toastT2 = null; }
+  t.style.display = 'none'; t.style.opacity = '0'; t.onclick = null;
+}
+
+async function tabCloudUpload(tab, evt, _retried) {
+  _cloudEvtGuard(evt);
   if (!hasFeature('cloud_sync')) { showUpgradePrompt('cloud_sync'); return; }
   if (!isFbConfigured()) { showToast('⚠️ Firebase not configured'); return; }
   if (!navigator.onLine) { showToast('⚠️ You are offline — upload queued'); scheduleFbSync(); return; }
+  // cloud login expired: ask for the password first, then this same button carries on
+  if (!_retried && _cloudNeedsPassword()) { reconnectCloudSync(() => tabCloudUpload(tab, null, true)); return; }
   const btn = document.getElementById('menu-cloud-upload-btn');
   if (btn) btn.classList.add('syncing');
+  showToast('☁️ Uploading to cloud…', 20000);
+  let ok = false, errText = '';
   try {
-    await doFbSync();
-    showToast('☁️ Data uploaded to cloud');
+    ok = await doFbSync();
+    errText = _lastFbSyncError || '';
   } catch(e) {
-    showToast('❌ Upload failed: ' + (e.message||'unknown error'));
+    errText = (e && e.message) || 'unknown error';
   } finally {
     if (btn) btn.classList.remove('syncing');
   }
+  if (ok) { showToast('☁️ Data uploaded to cloud'); return; }
+  // doFbSync answers false when it fails: say so, and if the login was refused, ask for the password now
+  if (!_retried && _cloudNeedsPassword(errText)) { _cloudToastOff(); reconnectCloudSync(() => tabCloudUpload(tab, null, true)); return; }
+  _syncFailureToast('❌ Upload failed: ' + (errText || 'unknown error'));
 }
 
-async function tabCloudDownload(tab, evt) {
-  if (evt) { evt.stopPropagation(); evt.preventDefault(); }
+async function tabCloudDownload(tab, evt, _retried) {
+  _cloudEvtGuard(evt);
   if (!hasFeature('cloud_sync')) { showUpgradePrompt('cloud_sync'); return; }
   if (!isFbConfigured()) { showToast('⚠️ Firebase not configured'); return; }
   if (!navigator.onLine) { showToast('⚠️ No internet connection'); return; }
   const key = DATA.installId || _loadPersistedInstallId();
   if (!key || key === 'MDM-????-????-????') { showToast('❌ No depot key found'); return; }
+  // cloud login expired: ask for the password first, then this same button carries on
+  if (!_retried && _cloudNeedsPassword()) { reconnectCloudSync(() => tabCloudDownload(tab, null, true)); return; }
   const btn = document.getElementById('menu-cloud-download-btn');
   if (btn) btn.classList.add('syncing');
+  showToast('☁️ Checking the cloud copy…', 20000);
   try {
     const val = await fbGet('depots/' + key + '/data');
     if (!val || !val._v) { showToast('❌ No cloud data found'); return; }
@@ -37602,18 +37651,26 @@ async function tabCloudDownload(tab, evt) {
     const cloudV = val._v || 0;
     const upToDate = noTsYet ? (cloudV <= localV) : !cloudHasNewerTs;
     if (upToDate) { showToast('✅ Already up to date'); return; }
+    _cloudToastOff();
     if (!await appConfirm('⬇ Replace local data with cloud copy?\n\nThis will overwrite unsaved local changes.')) return;
-    const localTrialStart = DATA.trialStart || 0;
-    const localUsers = Array.isArray(DATA.users) ? DATA.users : [];
-    DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), _fbDecode(val));
-    const cloudUsernames = new Set((DATA.users||[]).map(u=>(u.username||'').toLowerCase()));
-    const localOnlyUsers = localUsers.filter(u=>(u.username||'') && !cloudUsernames.has((u.username||'').toLowerCase()));
-    if (localOnlyUsers.length > 0) DATA.users = [...(DATA.users||[]), ...localOnlyUsers];
-    if (localTrialStart > 0 && (!DATA.trialStart || localTrialStart < DATA.trialStart)) DATA.trialStart = localTrialStart;
-    DATA._syncTs = val._syncTs || Date.now();
-    DATA._lastFbSync = Date.now();
-    if (DATA.installId) _persistInstallId(DATA.installId);
-    sv(DATA);
+    // v0.3.254: the swap runs inside the sync queue and stamps item ids, the same as Settings → Data & Backup → Download from Cloud (forceCloudRestore)
+    let swapped = false;
+    await _fbSerial(async () => {
+      const localTrialStart = DATA.trialStart || 0;
+      const localUsers = Array.isArray(DATA.users) ? DATA.users : [];
+      DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), _fbDecode(val));
+      const cloudUsernames = new Set((DATA.users||[]).map(u=>(u.username||'').toLowerCase()));
+      const localOnlyUsers = localUsers.filter(u=>(u.username||'') && !cloudUsernames.has((u.username||'').toLowerCase()));
+      if (localOnlyUsers.length > 0) DATA.users = [...(DATA.users||[]), ...localOnlyUsers];
+      if (localTrialStart > 0 && (!DATA.trialStart || localTrialStart < DATA.trialStart)) DATA.trialStart = localTrialStart;
+      DATA._syncTs = val._syncTs || Date.now();
+      DATA._lastFbSync = Date.now();
+      if (DATA.installId) _persistInstallId(DATA.installId);
+      DATA = _stampItemIds(DATA);
+      sv(DATA);
+      swapped = true;
+    });
+    if (!swapped) { showToast('❌ Download failed — please try again'); return; }
     render();
     showToast('✅ Data downloaded from cloud');
     updateLastSyncDisplay();
@@ -37621,7 +37678,10 @@ async function tabCloudDownload(tab, evt) {
     // made on another phone reaches this session now, not only at the next sync.
     if (USER) { setTimeout(_staffStatusEnforce, 0); setTimeout(_roleChangeEnforce, 0); }
   } catch(e) {
-    showToast('❌ Download failed: ' + (e.message||'unknown error'));
+    _flagIfAuthSessionLost(e);   // v0.3.254: a lost session or a missing grant found here is flagged, like the Settings button does
+    const msg = (e && e.message) || 'unknown error';
+    if (!_retried && _cloudNeedsPassword(msg)) { _cloudToastOff(); reconnectCloudSync(() => tabCloudDownload(tab, null, true)); }
+    else _syncFailureToast('❌ Download failed: ' + msg);
   } finally {
     if (btn) btn.classList.remove('syncing');
   }
@@ -37837,7 +37897,7 @@ const TIPS=new Map(Object.entries({
   split_tender:{t:'Paying with more than one method',b:'A sale can be split over cash, MTN Money, Airtel Money and card. Cash can be more than what is left (you give change). MTN Money, Airtel Money and card cannot be more than the balance. MTN and Airtel need the transaction reference.'},
   returns:{t:'Void and refund',b:'A sale is never edited or deleted. A void cancels a whole sale, only in the shift it was made, and the money goes back the way it came. A refund takes back some or all lines at any time. Both need a reason and an approver: an Admin or Manager can allow it themselves, anyone else needs a manager PIN. Cash given back comes out of your shift drawer, so you need an open shift. Untick Put the goods back in stock for damaged goods.'},
   xz:{t:'X and Z reports',b:'An X report is a reading of the open shift: sales, money by method and the cash that should be in the drawer. It changes nothing, so take it as often as you like. A Z report is the final figures of a closed shift. It prints right after Close shift, and the last one can be reprinted from the Open shift screen, marked COPY.'},
-  cloud_backup:{t:'Cloud backup',b:'When you are online the app saves your company data to the cloud by itself, so you can get it back on a new phone by signing in. You can also tap Upload to Cloud or Download from Cloud in the ☰ menu. Download replaces what is on the phone with the cloud copy, so use it only when you mean to.'},
+  cloud_backup:{t:'Cloud backup',b:'When you are online the app saves your company data to the cloud by itself, so you can get it back on a new phone by signing in. You can also tap Upload to Cloud or Download from Cloud in the ☰ menu. Download replaces what is on the phone with the cloud copy, so use it only when you mean to. If the cloud login on this phone has expired, these buttons ask for your password first and then carry on.'},
   edit_window:{t:'Record edit window',b:'After you save a record an Admin can edit or delete it only for a set time (24 hours unless changed). After that it is permanent, which protects your records from being changed later. Staff work logs, payments, leave and warnings can have their own window.'},
   auto_logout:{t:'Auto-logout',b:'The app logs a person out after a period of inactivity (10 minutes unless changed), with a one-minute warning first. You can set a different time for each role, for example longer for Admin and shorter for Staff.'},
   leave:{t:'Annual leave',b:'The days of paid leave each person earns per year (15 unless the Admin changes it). Leave taken is deducted from the balance in Staff → Leave.'},

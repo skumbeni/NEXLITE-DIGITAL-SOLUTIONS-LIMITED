@@ -25,7 +25,14 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.253 (2026-12-15) — driver and vehicle details on every Receive and Issue entry (index.html, sw.js; NO new file; NO rules change expected; pos.html unchanged)
+// Current version: v0.3.254 (2026-12-15) — the ☰ menu's Upload to Cloud and Download from Cloud work again, and open the password box when the cloud login has expired (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+//   - WHY: both buttons did nothing. The menu called tabCloudUpload / tabCloudDownload with a stand-in event that had only stopPropagation, and the first line of each called evt.preventDefault() on it, which threw before anything else ran. Upload also showed "Data uploaded to cloud" even when the sync had failed (doFbSync answers false, it does not throw). Neither button ever offered the password box.
+//   - EXPIRED CLOUD LOGIN: when the sync pill would read "Tap to reconnect" or "Tap to connect", tapping Upload to Cloud or Download from Cloud opens the Reconnect Cloud Sync password box at once, before any network call. After the right password the same button carries on by itself (the upload runs; the download goes on to its "Replace local data?" question). The box also opens if the real try fails with a refused login. A try that follows a password never opens the box a second time, so a refusal a password cannot fix shows the usual toast and does not loop. "Not authorized" (a good login the rules refuse) keeps its own details box.
+//   - HONEST RESULT: Upload says "Data uploaded to cloud" only when the sync really finished; otherwise it shows the real reason, or the password box. Both buttons show a short "Uploading to cloud…" / "Checking the cloud copy…" line, because the menu has already closed by then.
+//   - DOWNLOAD: swapping the phone's data for the cloud copy now runs inside the sync queue and stamps item ids, the same as Settings → Data & Backup → Download from Cloud (it did neither), and a failed download is flagged like the Settings button does.
+//   - SMALL: reconnectCloudSync(resume) takes an optional function to run after the password is accepted; the menu buttons no longer pass a stand-in event; the guide's Cloud backup text mentions the password question.
+//   - NOT CHANGED: the Settings → Data & Backup buttons, the sync pill, the sync engine, database_rules.json, pos.html.
+// Previous version: v0.3.253 (2026-12-15) — driver and vehicle details on every Receive and Issue entry (index.html, sw.js; NO new file; NO rules change expected; pos.html unchanged)
 //   - WHAT: a "Driver & vehicle (optional)" fold on Receive Item, Issue Item (the internal form, and the sale form where the Till is not available), Receive and Issue of a commodity, Multi Receive, Multi Issue and Scan Receive, and on the Edit form of each. Five optional fields: driver name, driver phone, driver NRC / licence no., vehicle reg. no., vehicle type. The fold opens by itself when the entry already has something in it.
 //   - WHERE IT IS KEPT: inside the same generalInventory / generalIssued / commodityReceived / commodityIssued rows (driverName, driverPhone, driverId, vehicleReg, vehicleType; the names the Transport log already uses). No new node. Old entries simply have none of the five and show nothing.
 //   - MULTI RECEIVE / MULTI ISSUE: one driver and vehicle per transaction, copied to every line it saves. Kept while the item picker is open. SCAN RECEIVE: kept in the unsaved-delivery draft on the phone.
@@ -4158,7 +4165,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.253';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.3.254';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
