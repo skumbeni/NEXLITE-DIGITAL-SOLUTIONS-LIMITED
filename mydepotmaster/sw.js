@@ -25,7 +25,13 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.3.254 (2026-12-15) — the ☰ menu's Upload to Cloud and Download from Cloud work again, and open the password box when the cloud login has expired (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+// Current version: v0.4.0 (2026-12-16) — Dashboard: Inventory balances and Commodities overview show the first 5 and a "View all" button (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+//   - WHY: with many items or commodities the dashboard became a very long scroll.
+//   - INVENTORY BALANCES: the first 5 rows show (same order as before). Below the table, "View all N items" opens the rest in the same table and turns into "Show fewer". Nothing changes when there are 5 or fewer items (no button).
+//   - COMMODITIES OVERVIEW: the first 5 commodity cards show, then "View all N commodities" / "Show fewer", the same way.
+//   - HOW: one function, dbToggleMore(btn); the extra rows / cards are marked .db-xr and hidden until it is tapped. New CSS: .db-more, .db-more.out, .db-xr[hidden], .db-tbl.open. The list closes again when the dashboard redraws.
+//   - NOT CHANGED: the alerts card (own View all), the figures, the statuses, any other tab.
+// Previous version: v0.3.254 (2026-12-15) — the ☰ menu's Upload to Cloud and Download from Cloud work again, and open the password box when the cloud login has expired (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
 //   - WHY: both buttons did nothing. The menu called tabCloudUpload / tabCloudDownload with a stand-in event that had only stopPropagation, and the first line of each called evt.preventDefault() on it, which threw before anything else ran. Upload also showed "Data uploaded to cloud" even when the sync had failed (doFbSync answers false, it does not throw). Neither button ever offered the password box.
 //   - EXPIRED CLOUD LOGIN: when the sync pill would read "Tap to reconnect" or "Tap to connect", tapping Upload to Cloud or Download from Cloud opens the Reconnect Cloud Sync password box at once, before any network call. After the right password the same button carries on by itself (the upload runs; the download goes on to its "Replace local data?" question). The box also opens if the real try fails with a refused login. A try that follows a password never opens the box a second time, so a refusal a password cannot fix shows the usual toast and does not loop. "Not authorized" (a good login the rules refuse) keeps its own details box.
 //   - HONEST RESULT: Upload says "Data uploaded to cloud" only when the sync really finished; otherwise it shows the real reason, or the password box. Both buttons show a short "Uploading to cloud…" / "Checking the cloud copy…" line, because the menu has already closed by then.
@@ -4165,7 +4171,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.3.254';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.4.0';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

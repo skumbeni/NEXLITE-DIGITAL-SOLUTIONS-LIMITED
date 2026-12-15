@@ -1976,6 +1976,12 @@ button.db-link{display:flex;align-items:center;gap:6px;width:100%;background:non
 .db-al-m{font-size:var(--db-body);color:var(--muted);line-height:1.6;}
 .db-al-more{display:block;width:100%;margin-top:4px;padding:12px 0 2px;background:none;border:0;border-top:1px solid var(--border);color:var(--green);font:600 var(--db-body)/1.3 var(--fb);text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
 .db-al-more:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+.db-xr[hidden]{display:none;}
+/* v0.4.0: long lists on the dashboard (Inventory balances, Commodities overview) show the first 5 and a View all button; the rest are .db-xr, hidden until it is tapped. */
+.db-more{display:block;width:100%;min-height:44px;margin:0;padding:12px 0 2px;background:none;border:0;color:var(--green);font:600 var(--db-body)/1.3 var(--fb);text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}
+.db-more:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+.db-more.out{background:var(--surface);border:1px solid var(--border);border-radius:var(--db-r);padding:12px;margin-bottom:12px;}
+.db-tbl.open tbody tr:last-child td{border-bottom:1px solid var(--border);padding-bottom:10px;}
 /* quick actions */
 .db-qa{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px;}
 @media (min-width:560px){.db-qa{grid-template-columns:repeat(4,1fr);}}
@@ -8677,7 +8683,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.3.254';
+const SW_VERSION  = 'v0.4.0';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -13041,6 +13047,16 @@ function dbToggleAlerts(btn){
   btn.textContent=open?btn.dataset.less:btn.dataset.more;
   btn.setAttribute('aria-expanded',open?'true':'false');
 }
+// Dashboard long lists (v0.4.0): the first 5 show; "View all" opens the rest in the same list and "Show fewer" closes them again.
+function dbToggleMore(btn){
+  const list=btn&&btn.parentElement;if(!list)return;
+  const rest=list.querySelectorAll('.db-xr');if(!rest.length)return;
+  const open=rest[0].hidden;                  // hidden now, so this tap opens them
+  rest.forEach(el=>{el.hidden=!open;});
+  const tbl=list.querySelector('.db-tbl');if(tbl)tbl.classList.toggle('open',open);
+  btn.textContent=open?btn.dataset.less:btn.dataset.more;
+  btn.setAttribute('aria-expanded',open?'true':'false');
+}
 // Money on the dashboard: thousands separators, and ".00" only when there are cents ("12,450" / "12,450.50").
 function _dbMoney(n){n=Number(n)||0;const frac=Math.abs(n-Math.round(n))>0.004;return n.toLocaleString('en-GB',{minimumFractionDigits:frac?2:0,maximumFractionDigits:2});}
 function _dbMoneyC(n){const c=cur();return(c?c+' ':'')+_dbMoney(n);}
@@ -13311,7 +13327,8 @@ function renderDash(){
   const allItems=[...(DATA.inventoryItems||[]).map(_invItemName).filter(Boolean),...new Set(DATA.generalInventory.map(x=>x.itemName)),...new Set(DATA.generalIssued.map(x=>x.itemName))];
   const uniqueItems=[...new Set(allItems)].sort();
   // v0.3.119: the balances are one table (Item, In, Out, Balance, Status); the status is a word as well as a colour
-  const invRows=uniqueItems.map(name=>{
+  const _dbShow=5;   // v0.4.0: rows / cards shown before "View all"
+  const invRows=uniqueItems.map((name,_ri)=>{
     const _gs=genStock(name);const rec=_gs.rec,iss=_gs.out,bal=_gs.bal;
     const invItemDef=(DATA.inventoryItems||[]).find(x=>_invItemName(x)===name);
     const reserved=invItemDef?_invItemReserved(invItemDef):0;
@@ -13320,7 +13337,7 @@ function renderDash(){
     // Out = nothing left; Low = at or below the item's minimum (an item with no minimum set: under 5, as before); otherwise OK
     const st=bal<=0?{t:'Out',c:'red'}:(minQ>0?bal<=minQ:bal<5)?{t:'Low',c:'amber'}:{t:'OK',c:'green'};
     const rsv=reserved>0?`<small>Reserved ${reserved.toLocaleString()} · Available <span${available<0?' class="db-red"':''}>${available.toLocaleString()}</span></small>`:'';
-    return `<tr><td class="n">${esc(name)}${rsv}</td><td>${rec.toLocaleString()}</td><td>${iss.toLocaleString()}</td><td class="b${st.c==='green'?'':' db-'+st.c}">${bal.toLocaleString()}</td><td><span class="db-flag db-${st.c}">${st.t}</span></td></tr>`;
+    return `<tr${_ri>=_dbShow?' class="db-xr" hidden':''}><td class="n">${esc(name)}${rsv}</td><td>${rec.toLocaleString()}</td><td>${iss.toLocaleString()}</td><td class="b${st.c==='green'?'':' db-'+st.c}">${bal.toLocaleString()}</td><td><span class="db-flag db-${st.c}">${st.t}</span></td></tr>`;
   }).join('');
 
   // Recent activity
@@ -13374,7 +13391,7 @@ function renderDash(){
     <!-- Commodities Overview -->
     ${isDashWidgetOn('commodities') ? `
     ${_coms.length>0?`<div class="sh">Commodities overview</div>
-    ${_coms.map(comObj=>{
+    <div class="db-more-list">${_coms.map((comObj,_ci)=>{
       const cid=comObj.id;
       const cRecs=[...(_allCRec[cid]||[]),...(cid==='maize'?DATA.maizeReceived||[]:[])];   // only for the latest unit price below
       const cSt=_comStats.find(x=>x.id===cid)||{rec:0,issued:0,bal:0,pct:0};          // v0.3.129: the one stock formula, same as the Commodity tab header and the till
@@ -13386,7 +13403,7 @@ function renderDash(){
       const cTone=cBal<=0?'red':cPct>=90?'amber':'mute';   // v0.3.120: neutral bar; amber when 90% or more has gone out, red when nothing is left
       const cUnit=esc(comObj.unit||'units');
       const cFlag=cBal<=0?{t:'Out of stock',c:'red'}:cPct>=90?{t:'Nearly all issued',c:'amber'}:null;   // v0.3.121: the red figure and the amber bar now also say it in words
-      return `<div class="db-card">
+      return `<div class="db-card${_ci>=_dbShow?' db-xr':''}"${_ci>=_dbShow?' hidden':''}>
         <div class="db-ct">${dbIc('box')} ${esc(comObj.name)}</div>
         <div class="db-l">In stock today</div>
         <div class="db-stock"><span class="db-stock-n${cBal<=0?' db-red':''}">${cBal.toLocaleString()}</span><span class="db-unit">${cUnit}</span>${cFlag?`<span class="db-flag db-${cFlag.c}">${cFlag.t}</span>`:''}</div>
@@ -13396,7 +13413,7 @@ function renderDash(){
           <div class="db-usage-f"><span>Received ${cRec.toLocaleString()} ${cUnit}</span><span>Issued ${cIssTotal.toLocaleString()} · ${cPct}%</span></div>
         </div>`:''}
       </div>`;
-    }).join('')}`:`<div class="db-card"><div class="empty db-empty">No commodities added yet.${isAdmin()?`<br><button type="button" class="db-btn pri" onclick="renderManageCommoditiesModal()">Add a commodity</button>`:'<br>Ask an Admin to add them.'}</div></div>`}
+    }).join('')}${_coms.length>_dbShow?`<button class="db-more out" type="button" aria-expanded="false" data-more="View all ${_coms.length} commodities" data-less="Show fewer" onclick="dbToggleMore(this)">View all ${_coms.length} commodities</button>`:''}</div>`:`<div class="db-card"><div class="empty db-empty">No commodities added yet.${isAdmin()?`<br><button type="button" class="db-btn pri" onclick="renderManageCommoditiesModal()">Add a commodity</button>`:'<br>Ask an Admin to add them.'}</div></div>`}
     ` : ''}
 
     <!-- General Inventory -->
@@ -13406,6 +13423,7 @@ function renderDash(){
       <div class="db-ct">${dbIc('box')} General inventory</div>
       <div class="db-line mb">Opening + Received − Issued = Balance</div>
       <div class="db-tw"><table class="db-tbl" aria-label="Inventory balances"><thead><tr><th scope="col">Item</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Balance</th><th scope="col">Status</th></tr></thead><tbody>${invRows}</tbody></table></div>
+      ${uniqueItems.length>_dbShow?`<button class="db-more" type="button" aria-expanded="false" data-more="View all ${uniqueItems.length} items" data-less="Show fewer" onclick="dbToggleMore(this)">View all ${uniqueItems.length} items</button>`:''}
     </div>` : ''}
 
     <!-- Staff Summary -->
