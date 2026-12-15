@@ -25,7 +25,12 @@
 //   - On activate the SW posts NEW_VERSION → index.html clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.4.0 (2026-12-16) — Dashboard: Inventory balances, Commodities overview, Till shifts, Recent activity and Books (Recent documents) show the first 5 and a "View all" button (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+// Current version: v0.4.1 (2026-12-16) — the floating full-screen button no longer covers the Close button of a pop-up (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+//   - WHY: the round full-screen button is fixed at the top right of every screen (z-index 5000), so it sat on top of the Close (X) button of the More actions sheet and of every pop-up page.
+//   - FIX: the button hides while a pop-up page (#modal-ovl, the More actions sheet included), the global search, the book editor or the first-run screen is open, and comes back when it closes. A small observer watches those four screens; the button gets the class .gfs-off.
+//   - FULL SCREEN IS NOT LOST: the ☰ menu still has Full Screen, and the button shows again on every normal screen.
+//   - NOT CHANGED: the button's look and place on normal screens (it still sits near the top-right of the page header).
+// Previous version: v0.4.0 (2026-12-16) — Dashboard: Inventory balances, Commodities overview, Till shifts, Recent activity and Books (Recent documents) show the first 5 and a "View all" button (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
 //   - WHY: with many items or commodities the dashboard became a very long scroll.
 //   - INVENTORY BALANCES: the first 5 rows show (same order as before). Below the table, "View all N items" opens the rest in the same table and turns into "Show fewer". Nothing changes when there are 5 or fewer items (no button).
 //   - COMMODITIES OVERVIEW: the first 5 commodity cards show, then "View all N commodities" / "Show fewer", the same way.
@@ -4174,7 +4179,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.4.0';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.4.1';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 
