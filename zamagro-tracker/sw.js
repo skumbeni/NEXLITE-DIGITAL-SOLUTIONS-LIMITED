@@ -8,7 +8,7 @@
 // instead of being stuck on a stale cached copy.
 // ONE number rules every deploy: this number must equal APP_UPDATE in index.html (the "app-version" script near the top).
 // Settings > About compares the two and shows a warning if they differ. Add a matching entry to RELEASES ("What's new") when there is news.
-const CACHE_VERSION = 'zamagro-shell-v90';
+const CACHE_VERSION = 'zamagro-shell-v91';
 
 // Libraries and fonts from other sites live in their own cache. Their addresses carry the version, so a deploy of
 // the app does not need to download them again. Only change this name to throw all of them away.
