@@ -12,8 +12,8 @@
 //   1. New SW installs → skipWaiting() fires immediately (always)
 //   2. activate purges old caches → clients.claim() takes over all tabs
 //   3. SW posts { type:'NEW_VERSION', version:CACHE } to every open tab
-//   4. index.html listener: Median → clears webview cache + hard reload
-//                           Browser → shows update toast
+//   4. index.html listener (v0.4.9): Median and browser alike → opens the new-version box (Later / Update now).
+//                           NOTHING reloads by itself; Update now first saves the work (drafts, waiting cloud push, typed text), then reloads.
 //
 // Median note:
 //   Median's webview caches the HTML shell independently of the SW cache.
@@ -22,10 +22,20 @@
 //     if the stamp is missing or outdated (medianUpdateCheck IIFE).
 //   - The SW strips _mv from cache keys so ?_mv=mdm-v22 and the bare URL
 //     resolve to the same cached entry — no double-fetching.
-//   - On activate the SW posts NEW_VERSION → index.html clears the webview
+//   - On activate the SW posts NEW_VERSION → index.html opens the new-version box;
+//     when Update now is tapped (after the work is saved) it clears the webview
 //     cache and navigates to the stamped URL.
 //
-// Current version: v0.4.8 (2026-12-16) — Contacts step 6: the Contacts tab is restyled to match Staff, Inventory and Settings (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+// Current version: v0.4.9 (2026-12-17) — New-version box: a new version no longer reloads the app by itself; the person chooses Update now, and their work is saved first (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
+//   - WHY: in the Android app (Median) the page was replaced the moment a new version arrived, and in a browser a bar reloaded it on a tap, with no warning. A reload while a form was half filled threw the typing away.
+//   - THE BOX: when this worker activates it posts NEW_VERSION (unchanged). index.html now answers it with the app's own box: "Update available", Later / Update now, the same in the Android app and in a browser. A message that names the version already on the screen (first install, or a page loaded fresh) opens nothing.
+//   - NOT ON TOP OF TYPING: the box waits while a text box has the keyboard and while the app is in the background. Later closes it; it is offered again when the app is next brought to the front an hour or more later. Settings > Help & About > Check for updates opens it at once. While the app is open it also asks the browser to look for a new sw.js when it comes to the front, at most every 30 minutes.
+//   - UPDATE NOW SAVES FIRST: the Books draft, the scanned-delivery and stocktake drafts and the tab trail are written; the cloud push that was waiting out its 2.5 s timer is sent now, and one already on its way is allowed to finish (8 s at most; offline or failing changes nothing, because every edit is already in localStorage and is sent after the update). A cover says "Saving your work" meanwhile.
+//   - UNSAVED SCREENS: typed text, a drop-down choice or a tick in an open form page, that is not saved, stops the update: "Go back and save" (the box comes back by itself once the screen is clear) or "Update anyway". Update anyway keeps a copy of the typed text on this phone and shows it after the update (Copy / Done), and the tab that was open is opened again after sign-in. Passwords, PINs, codes, search and filter boxes, and the sign-in and recovery screens are never kept. A half-filled sign-up counts.
+//   - NOT CHANGED: this worker's code (still skipWaiting + claim, so offline start and the caches behave as before), the data, the ledgers, the till (pos.html has no update box and picks the new version up when it is opened next), the Median load check (a page whose address has no current _mv stamp still reloads once, at load, before anything is typed).
+//   - FIRST UPDATE: a phone still on v0.4.8 meets this release with its old code, so that one update happens the old way (Median reloads at once; a browser shows the bar). From v0.4.9 on, every update uses the box.
+//   - CODE: index.html: new block "NEW VERSION DIALOG" (_upd, _updOffer, _updAsk, _updApply, _updFlush, the typed-field watch and the saved-text screen) in place of the two reload handlers; checkForUpdates() opens the same box.
+// Previous version: v0.4.8 (2026-12-16) — Contacts step 6: the Contacts tab is restyled to match Staff, Inventory and Settings (index.html, sw.js; NO new file; NO data change; NO rules change; pos.html unchanged)
 //   - WHY: the tab still had emoji icons, ALL-CAPS chips and labels and inline styles, while Staff, Inventory and Settings use line icons, sentence case and scoped classes.
 //   - HEADER: the purple box is now the same slim header as Staff (.invx-hd): the users icon and "Contacts" on the left, the number of contacts on the right. The "Contacts" heading above the list is gone (the header says it), and the add button is "Add contact" in the same action bar as Staff's Clock in.
 //   - SUMMARY: the Suppliers and Customers cards are quiet cards (no coloured edge, no capitals, no warning emoji): the count, the balance and, for customers, the credit owed.
@@ -4244,7 +4254,7 @@
 
 // ────────────────────────────────────────────────────────────────────────────
 
-const CACHE     = 'v0.4.8';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
+const CACHE     = 'v0.4.9';   // ← bump this whenever you deploy a new version (x.y.z, each group 0-9 then rolls over)
 const SHELL     = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 

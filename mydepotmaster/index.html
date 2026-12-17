@@ -2924,7 +2924,7 @@ body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!impor
   </div>
 </div>
 
-<div id="update-toast" role="status" aria-live="polite" aria-atomic="true">🔄 New version available — tap to update</div>
+<div id="update-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- Shared gating rules (tiers, feature table, licence status, read-only). Same file pos.html loads.
      Must be a plain synchronous script, placed before the main script below. Keep gate.js in the sw.js precache list. -->
@@ -8756,7 +8756,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.4.8';
+const SW_VERSION  = 'v0.4.9';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -8804,6 +8804,261 @@ if ('caches' in window) {
   }).catch(() => {});
 }
 
+// ── NEW VERSION DIALOG (v0.4.9) ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Before v0.4.9 a new version reloaded the app by itself inside the Android app (Median) and showed a "tap to update" bar in a browser. A reload while someone was typing threw away what was on the screen.
+// Now NOTHING reloads by itself. When the service worker brings a new version, a box (the app's own appDialog) says so and offers Later / Update now:
+//   (1) The box waits while a text box has the keyboard (someone is typing), and while the app is in the background; it never opens on top of typing.
+//   (2) Later closes it. It is offered again when the app is next brought to the front after an hour, and Settings > Help & About > Check for updates opens it at once.
+//   (3) Update now first saves the work: the Books draft, the scanned-delivery and stocktake drafts are written, the tab trail is saved, the cloud push that was waiting out its 2.5 s timer is sent now
+//       and one already on its way is allowed to finish (8 s at most; offline, or a push that fails, changes nothing: edits are already in localStorage on every change and are sent after the update).
+//   (4) If a form on the screen has typed text, a choice, or a tick that is not saved, the app says so and stops: "Go back and save" (the box comes back by itself once the screen is clear) or
+//       "Update anyway", which keeps a copy of the typed text on this phone and shows it after the update (Copy / Done). Passwords, PINs, codes, search boxes and sign-in / recovery screens are never kept.
+//   (5) The update then reloads the page (Median: clears its page cache and loads the new page stamped with the new version, as before). The tab that was open is opened again after sign-in.
+// Nothing here writes to DATA, the ledgers or the cloud except the push that was already waiting. If the box or the save step fails, the old page simply carries on.
+const _upd = { pending:false, ver:'', asked:0, busy:false, dlgOpen:false, timer:0, polled:Date.now(), msgAt:0, resume:0 };
+const _updTouched = new Set();
+const _UPD_RESCUE_KEY = 'mdm_upd_rescue';
+
+function _updNewer(a, b){   // is version a newer than b?  'v0.4.9' / 'v0.4.8'.  Anything that is not numbers counts as different.
+  const n = v => String(v || '').replace(/^v/i, '').split('.').map(x => parseInt(x, 10));
+  const x = n(a), y = n(b);
+  if (x.concat(y).some(isNaN)) return String(a) !== String(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+
+// ── which fields count as "work that is not saved" ──
+const _UPD_SKIP_TYPE = /^(password|hidden|file|button|submit|reset|image|search|color|range)$/i;
+const _UPD_SKIP_NAME = /search|filter|find|scan|barcode|lookup|pass|otp|secret|(^|[^a-z])pin([^a-z]|$)|[a-z]pin([^a-z]|$)/i;
+function _updFieldOk(el){
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName; let kind = '';
+  if (tag === 'TEXTAREA') kind = 'text';
+  else if (tag === 'SELECT') kind = 'pick';
+  else if (tag === 'INPUT') {
+    const t = String(el.type || 'text').toLowerCase();
+    if (_UPD_SKIP_TYPE.test(t)) return false;
+    kind = (t === 'checkbox' || t === 'radio') ? 'pick' : 'text';
+  } else if (el.isContentEditable) kind = 'text';
+  else return false;
+  if (el.closest && el.closest('[data-no-draft],#app-dlg,#upd-busy,#book-editor-screen,#login-screen,#recovery-screen')) return false;   // Books keeps its own draft; sign-in and recovery hold nothing worth keeping
+  if (/^(sr|st|be)-/.test(el.id || '')) return false;   // the scanned-delivery and stocktake screens keep their own drafts
+  const hay = (el.id || '') + ' ' + (el.name || '') + ' ' + (typeof el.className === 'string' ? el.className : '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute && el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute && el.getAttribute('autocomplete') || '');
+  if (_UPD_SKIP_NAME.test(hay)) return false;
+  if (kind === 'pick' && !(el.closest && el.closest('#modal-ovl'))) return false;   // a tick or a choice only counts inside an open form page; on the main screens it is saved as soon as it is made
+  return true;
+}
+function _updTrack(e){   // only what a person did (a script that fills a field is not work)
+  try {
+    if (!e.isTrusted) return;
+    const el = e.target;
+    if (!_updFieldOk(el)) return;
+    _updTouched.add(el);
+    if (_updTouched.size > 300) _updPrune();
+  } catch (_) {}
+}
+document.addEventListener('input', _updTrack, true);
+document.addEventListener('change', _updTrack, true);
+function _updPrune(){ _updTouched.forEach(el => { if (!el.isConnected) _updTouched.delete(el); }); }   // a field whose screen is gone was saved or closed
+
+function _updLabelOf(el){
+  try {
+    if (el.labels && el.labels.length) { const t = (el.labels[0].textContent || '').trim(); if (t) return t; }
+    const al = el.getAttribute('aria-label'); if (al && al.trim()) return al.trim();
+    let n = el;
+    for (let i = 0; i < 3 && n; i++, n = n.parentElement) {   // the small caption just above the field
+      const p = n.previousElementSibling;
+      if (p) { const t = (p.textContent || '').trim(); if (t && t.length <= 60 && !p.querySelector('input,select,textarea')) return t; }
+    }
+    if (el.placeholder && el.placeholder.trim()) return el.placeholder.trim();
+    const nm = el.name || el.id; if (nm) return String(nm).replace(/[-_]+/g, ' ');
+  } catch (_) {}
+  return 'Field';
+}
+function _updDescribe(el){   // {label, value} for a field that still holds something on the screen, else null
+  try {
+    if (!el.isConnected || !el.getClientRects().length) return null;
+    const tag = el.tagName, t = String(el.type || '').toLowerCase();
+    let value;
+    if (tag === 'SELECT') { const o = el.options && el.options[el.selectedIndex]; value = o ? String(o.text || '').trim() : ''; if (!value) return null; }
+    else if (t === 'checkbox') value = el.checked ? 'ticked' : 'not ticked';
+    else if (t === 'radio') { if (!el.checked) return null; value = 'chosen'; }
+    else { value = String((tag !== 'INPUT' && tag !== 'TEXTAREA' && el.isContentEditable) ? el.innerText : el.value || '').trim(); if (!value) return null; }
+    return { label: _updLabelOf(el).slice(0, 60), value: value.slice(0, 2000) };
+  } catch (_) { return null; }
+}
+function _updUnsaved(){ _updPrune(); const out = []; _updTouched.forEach(el => { const d = _updDescribe(el); if (d) out.push(d); }); return out; }
+
+// ── saving the work before the update ──
+async function _updFlush(){
+  try { if (typeof _beDraftWrite === 'function') _beDraftWrite(); } catch (e) {}   // the open Books document
+  try { if (typeof _srDraft === 'function') _srDraft(); } catch (e) {}              // a scanned delivery on the screen
+  try { if (typeof _stDraft === 'function') _stDraft(); } catch (e) {}              // a stocktake on the screen
+  try { if (typeof _bkTrailSave === 'function') _bkTrailSave(); } catch (e) {}      // the tab trail for the phone's Back button
+  try {
+    if (typeof USER !== 'undefined' && USER && navigator.onLine && typeof _fbSerial === 'function') {
+      let job;
+      if (typeof _fbSyncTimer !== 'undefined' && _fbSyncTimer && typeof doFbSync === 'function') { clearTimeout(_fbSyncTimer); _fbSyncTimer = null; job = doFbSync(); }   // the push that was waiting out its timer goes now
+      else job = _fbSerial(() => {});                                                                                                                              // nothing waiting: let one already on its way finish
+      await Promise.race([Promise.resolve(job).catch(() => {}), new Promise(r => setTimeout(r, 8000))]);
+    }
+  } catch (e) {}
+  await new Promise(r => setTimeout(r, 300));   // a moment for the write to the phone's database to settle
+}
+
+// ── a copy of typed text, for "Update anyway" ──
+function _updRescueSave(items){
+  try {
+    const u = (typeof USER !== 'undefined' && USER && USER.username) ? String(USER.username).toLowerCase() : '';
+    localStorage.setItem(_UPD_RESCUE_KEY, JSON.stringify({ at: Date.now(), user: u, tab: (typeof TAB !== 'undefined' ? TAB : ''), items: (items || []).slice(0, 30) }));
+  } catch (e) {}
+}
+async function _updRescueShow(r){
+  const items = Array.isArray(r.items) ? r.items : [];
+  const txt = items.map(x => String((x && x.label) || 'Field') + ': ' + String((x && x.value) || '')).join('\n');
+  for (;;) {
+    const v = await appDialog({ title: 'Text from before the update', msg: 'The app was updated while this was typed but not saved. Nothing was lost:\n\n' + txt, cancel: 'keep', dflt: 1,
+      buttons: [{ t: 'Copy', k: 'bo', v: 'copy' }, { t: 'Done', k: 'bg', v: 'done' }] });
+    if (v === 'copy') { try { await navigator.clipboard.writeText(txt); showToast('Copied'); } catch (e) { showToast('Could not copy. Press and hold the text to select it.'); } continue; }
+    if (v === 'done') { try { localStorage.removeItem(_UPD_RESCUE_KEY); } catch (e) {} }   // closed any other way (Escape, Back): it stays and is shown again next time
+    return;
+  }
+}
+let _updRescueRun = false;
+function _updRescueCheck(){   // true = stop watching
+  let r = null;
+  try { r = JSON.parse(localStorage.getItem(_UPD_RESCUE_KEY) || 'null'); } catch (e) {}
+  if (!r || typeof r !== 'object') return true;
+  if (Date.now() - (Number(r.at) || 0) > 7 * 24 * 3600 * 1000) { try { localStorage.removeItem(_UPD_RESCUE_KEY); } catch (e) {} return true; }
+  if (typeof USER === 'undefined' || !USER) return false;   // not signed in yet: keep watching
+  if (r.user && r.user !== String(USER.username || '').toLowerCase()) return true;   // it belongs to someone else; leave it for them
+  if (_updRescueRun) return true; _updRescueRun = true;
+  setTimeout(() => {   // a moment for the sign-in to finish drawing the first screen
+    try { if (r.tab && r.tab !== 'dashboard' && Date.now() - (Number(r.at) || 0) < 10 * 60 * 1000 && typeof TAB !== 'undefined' && TAB === 'dashboard' && typeof showTab === 'function') showTab(r.tab); } catch (e) {}
+    if (Array.isArray(r.items) && r.items.length) _updRescueShow(r).catch(() => {});
+    else { try { localStorage.removeItem(_UPD_RESCUE_KEY); } catch (e) {} }
+  }, 1500);
+  return true;
+}
+(function(){
+  try { if (!localStorage.getItem(_UPD_RESCUE_KEY)) return; } catch (e) { return; }
+  const iv = setInterval(() => { try { if (_updRescueCheck()) clearInterval(iv); } catch (e) { clearInterval(iv); } }, 1500);
+})();
+
+// ── the "Saving your work" cover (blocks taps while the work is saved and the page is replaced) ──
+function _updBusyShow(txt){
+  let b = document.getElementById('upd-busy');
+  if (!b) {
+    b = document.createElement('div'); b.id = 'upd-busy'; b.setAttribute('role', 'status'); b.setAttribute('aria-live', 'polite');
+    b.style.cssText = 'position:fixed;top:0;right:0;bottom:0;left:0;z-index:4900;display:none;align-items:center;justify-content:center;padding:20px;background:var(--movl-bg);';
+    b.innerHTML = '<div style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-md,14px);padding:18px 22px;max-width:360px;font-size:18px;font-weight:600;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.35)"><span id="upd-busy-t"></span></div>';
+    document.body.appendChild(b);
+  }
+  document.getElementById('upd-busy-t').textContent = txt; b.style.display = 'flex';
+}
+function _updBusyHide(){ const b = document.getElementById('upd-busy'); if (b) b.style.display = 'none'; }
+
+// ── the box ──
+function _updTypingNow(){
+  const a = document.activeElement;
+  if (!a || a === document.body || a === document.documentElement) return false;
+  if (a.isContentEditable || a.tagName === 'TEXTAREA') return true;
+  if (a.tagName === 'INPUT') return !/^(button|submit|reset|checkbox|radio|range|color|file|image|hidden)$/i.test(String(a.type || 'text'));
+  return false;
+}
+function _updWhenIdle(now){   // open the box at once when the person asked (Check for updates), otherwise only when nobody is typing and the app is in front
+  if (_upd.timer) { if (now) { clearTimeout(_upd.timer); _upd.timer = 0; } else return; }
+  const tick = () => {
+    _upd.timer = 0;
+    if (!_upd.pending || _upd.dlgOpen || _upd.busy) return;
+    if (!now && (_updTypingNow() || document.hidden)) { _upd.timer = setTimeout(tick, 2000); return; }
+    _updAsk();
+  };
+  tick();
+}
+function _updMsg(){
+  let m = (_upd.ver ? 'Version ' + _upd.ver + ' is ready.' : 'A new version is ready.') + ' You have ' + SW_VERSION + '.\n\n' +
+          'Your data stays on this phone. Before the update starts, the app saves your work and sends anything that is waiting to upload.\n\n' +
+          'Tap Update now when you reach a good stopping point.';
+  try { if (typeof USER !== 'undefined' && USER && !_checkStaySignedIn()) m += '\n\nYou will need to sign in again after the update.'; } catch (e) {}
+  return m;
+}
+async function _updAsk(){
+  if (_upd.dlgOpen || _upd.busy || !_upd.pending) return;
+  _upd.dlgOpen = true; _upd.asked = Date.now();
+  try {
+    const v = await appDialog({ title: 'Update available', msg: _updMsg(), cancel: 'later', dflt: 0,   // the focus starts on Later: a box nobody asked for must not be answered by a stray key
+      buttons: [{ t: 'Later', k: 'bo', v: 'later' }, { t: 'Update now', k: 'bg', v: 'now', ok: true }] });
+    if (v === 'now') await _updApply();
+  } catch (e) { console.warn('[MDM] update box failed', e); }
+  finally { _upd.dlgOpen = false; }
+}
+function _updGo(){
+  const ver = _upd.ver;
+  _updBusyShow('Updating\u2026');
+  setTimeout(() => {   // the page is replaced before this runs; if it is still here, say so and let the person try again
+    _upd.busy = false; _updBusyHide();
+    try { showToast('The update did not start. Tap Update now again, or close and reopen the app.', 6000); } catch (e) {}
+  }, 20000);
+  if (typeof median !== 'undefined') {   // the Android app: clear its page cache and load the new page, stamped with the new version so it does not reload twice
+    try { if (median.webview && median.webview.clearCache) median.webview.clearCache(); } catch (e) {}
+    try {
+      const u = new URL(location.href); u.searchParams.set('_mv', ver || SW_VERSION);
+      if (median.navigate) median.navigate({ url: u.toString() }); else location.replace(u.toString());
+      return;
+    } catch (e) {}
+  }
+  location.reload();
+}
+async function _updApply(){
+  if (_upd.busy) return;
+  _upd.busy = true;
+  _updBusyShow('Saving your work\u2026');
+  let items = [];
+  try { await _updFlush(); items = _updUnsaved(); } catch (e) { console.warn('[MDM] update: save step failed', e); }
+  if (items.length) {
+    _updBusyHide();
+    const shown = items.slice(0, 6).map(x => '\u2022 ' + x.label + (x.value && x.value.length <= 40 ? ': ' + x.value : '')).join('\n') + (items.length > 6 ? '\n\u2022 and ' + (items.length - 6) + ' more' : '');
+    const v = await appDialog({ title: 'This screen has work that is not saved', cancel: 'back', dflt: 0,
+      msg: 'You have filled in:\n' + shown + '\n\nGo back and save it first. If you update now, a copy of the text you typed is kept on this phone and shown after the update, so you can enter it again.',
+      buttons: [{ t: 'Go back and save', k: 'bg', v: 'back' }, { t: 'Update anyway', k: 'bo', v: 'go' }] });
+    if (v !== 'go') { _upd.busy = false; _updResumeWatch(); return; }
+    _updBusyShow('Keeping a copy of your text\u2026');
+  }
+  _updRescueSave(items);   // also remembers the tab, so the app opens where the person was
+  _updGo();
+}
+function _updResumeWatch(){   // after "Go back and save": offer the box again once the screen has nothing unsaved (one watch, 10 minutes at most)
+  if (_upd.resume) clearInterval(_upd.resume);
+  const until = Date.now() + 10 * 60 * 1000;
+  _upd.resume = setInterval(() => {
+    if (Date.now() > until || !_upd.pending) { clearInterval(_upd.resume); _upd.resume = 0; return; }
+    if (_upd.dlgOpen || _upd.busy || _updTypingNow() || document.hidden) return;
+    if (_updUnsaved().length) return;
+    clearInterval(_upd.resume); _upd.resume = 0; _updAsk();
+  }, 3000);
+}
+
+// ── how a new version is noticed ──
+function _updOffer(ver, userAsked){   // ver: the version the service worker named ('' = not named yet)
+  if (ver && !_updNewer(ver, SW_VERSION)) return;   // not newer than the page on the screen: nothing to offer
+  _upd.pending = true;
+  if (ver) _upd.ver = ver;
+  if (_upd.dlgOpen || _upd.busy) return;
+  _updWhenIdle(!!userAsked);
+}
+function _updPoll(){   // ask the browser to look for a new sw.js: when the app comes to the front, at most every 30 minutes
+  if (!('serviceWorker' in navigator) || !navigator.onLine) return;
+  if (Date.now() - _upd.polled < 30 * 60 * 1000) return;
+  _upd.polled = Date.now();
+  navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (_upd.pending) { if (!_upd.dlgOpen && !_upd.busy && !_upd.timer && Date.now() - _upd.asked > 3600 * 1000) _updWhenIdle(false); }   // Later was an hour or more ago
+  else _updPoll();
+});
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     // Register the real same-origin sw.js — this is what makes offline work on Android.
@@ -8814,22 +9069,10 @@ if ('serviceWorker' in navigator) {
           if (!nw) return;
           nw.addEventListener('statechange', () => {
             if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              // New SW installed — force reload to activate it
-              if (typeof median !== 'undefined') {
-                // Inside Median webview: clear cache and reload immediately (no toast needed)
-                if (median.webview && median.webview.clearCache) median.webview.clearCache();
-                const vUrl = new URL(location.href);
-                vUrl.searchParams.set('_mv', SW_VERSION);
-                if (median.navigate) {
-                  median.navigate({ url: vUrl.toString() });
-                } else {
-                  location.replace(vUrl.toString());
-                }
-              } else {
-                // Regular browser: show the update toast
-                const t = document.getElementById('update-toast');
-                if (t) { t.style.display = 'block'; t.onclick = () => location.reload(); }
-              }
+              // v0.4.9: a new copy is saved on the phone. Nothing reloads by itself any more (Median included): the new-version box is opened by the
+              // NEW_VERSION message below, which names the version and arrives a moment after this. Only if that message never comes is the box
+              // opened from here, after 8 seconds.
+              setTimeout(() => { if (!_upd.pending && !_upd.asked && !_upd.msgAt) _updOffer(''); }, 8000);
             }
           });
         });
@@ -8838,25 +9081,12 @@ if ('serviceWorker' in navigator) {
         // sw.js not found (local file:// access or old path) — no SW, app still works
       });
 
-    // Handle NEW_VERSION message posted by the SW on activate.
-    // This fires when the SW takes over on a tab that was already open,
-    // ensuring Median users get the latest version without a manual refresh.
+    // Handle NEW_VERSION message posted by the SW on activate: the new version is ready, so the box (Later / Update now) is offered.
+    // A message that names the version already on the screen (first install, or a page that was loaded fresh) offers nothing.
     navigator.serviceWorker.addEventListener('message', event => {
       if (!event.data || event.data.type !== 'NEW_VERSION') return;
-      if (typeof median !== 'undefined') {
-        if (median.webview && median.webview.clearCache) median.webview.clearCache();
-        const vUrl = new URL(location.href);
-        vUrl.searchParams.set('_mv', SW_VERSION);
-        if (median.navigate) {
-          median.navigate({ url: vUrl.toString() });
-        } else {
-          location.replace(vUrl.toString());
-        }
-      } else {
-        // Regular browser fallback
-        const t = document.getElementById('update-toast');
-        if (t) { t.style.display = 'block'; t.onclick = () => location.reload(); }
-      }
+      _upd.msgAt = Date.now();
+      _updOffer(String(event.data.version || ''));
     });
   });
 }
@@ -28256,9 +28486,8 @@ function _renderAppInfoCard(){
     </div>`;
 }
 // CHECK FOR UPDATES. The service worker file names the version it ships (const CACHE = 'vX.Y.Z'), and it is the file the browser itself compares to know whether there is an update, so the answer is read from it:
-// fetched from the network with the cache off and a changing query (the service worker passes sw.js through). Same or older version: "You have the latest version". Newer: the update is started the way the app already
-// does it. In the Android app (Median) its page cache is cleared and the new page is loaded, stamped with the new version so it does not reload twice. In a browser the service worker is asked to update, and the
-// existing "New version available" bar appears when it is ready. A server that cannot be reached, or a file that does not name a version, is said plainly and nothing changes.
+// fetched from the network with the cache off and a changing query (the service worker passes sw.js through). Same or older version: "You have the latest version". Newer (v0.4.9): the new-version box opens (Later / Update now), in the Android app (Median)
+// and in a browser alike. Nothing reloads until Update now is tapped, and that saves the work first (see NEW VERSION DIALOG, near the service worker registration). A server that cannot be reached, or a file that does not name a version, is said plainly and nothing changes.
 let _stgxUpdBusy = false;
 function _stgxVerCmp(a, b){   // 'v0.3.243' vs 'v0.3.244': <0, 0, >0; anything that is not numbers sorts as different
   const n = v => String(v).replace(/^v/i, '').split('.').map(x => parseInt(x, 10));
@@ -28286,15 +28515,11 @@ async function checkForUpdates(){
   if (!remote) { done(); _fbErr(slot, 'Could not read the latest version. Try again later.'); return; }
   const cmp = _stgxVerCmp(remote, SW_VERSION);
   if (cmp <= 0) { done(); _fbOk(slot, SW_VERSION, { title: 'You have the latest version' }); return; }   // the same, or newer than the server's
-  if (typeof median !== 'undefined') {                                                                  // the Android app: clear its page cache and load the new page
-    _fbInfo(slot, 'Version ' + remote + ' found. Updating\u2026');
-    try { if (median.webview && median.webview.clearCache) median.webview.clearCache(); } catch (e) {}
-    const u = new URL(location.href); u.searchParams.set('_mv', remote);
-    setTimeout(() => { if (median.navigate) median.navigate({ url: u.toString() }); else location.replace(u.toString()); }, 700);
-    return;                                                                                             // the page is replaced: the button stays busy until then
-  }
-  try { const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null; if (reg) await reg.update(); } catch (e) {}
-  done(); _fbInfo(slot, 'Version ' + remote + ' found. It is downloading: tap the bar that appears at the top to update.');
+  // v0.4.9: a newer version found here is offered in the same box as one the service worker brings (Later / Update now), in the Android app and in a browser alike. Nothing reloads until Update now is tapped,
+  // and that first saves the work (see NEW VERSION DIALOG). The service worker is also asked to fetch the new files now, so they are on the phone when the box is answered.
+  try { const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null; if (reg) reg.update().catch(() => {}); } catch (e) {}
+  done(); _fbInfo(slot, 'Version ' + remote + ' is ready. Choose Update now in the box when you reach a good stopping point.');
+  _updOffer(remote, true);
 }
 function _stgxStatus(id){
   try {
