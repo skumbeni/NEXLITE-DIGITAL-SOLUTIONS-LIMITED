@@ -536,7 +536,7 @@ function idbData(){
 async function loadData(){
   let ls=null;try{ls=JSON.parse(localStorage.getItem(DATA_LK)||'null');}catch{}
   const db=await idbData();
-  if(ls&&db)return (db._v||0)>(ls._v||0)?db:ls;
+  if(ls&&db){const d=(db._v||0)-(ls._v||0);if(d)return d>0?db:ls;return (db._lastFbSync||0)>(ls._lastFbSync||0)?db:ls;}   // v0.5.4: on a tie the copy that synced last wins (a full phone can fail to save one of the two)
   return ls||db;
 }
 
@@ -664,7 +664,48 @@ addEventListener('popstate',function(e){
 });
 const toApp=()=>_bkGo('index.html');
 const isCashier=()=>!!USER&&String(USER.role)==='cashier';   // till roadmap step 14: no main app behind this login, so hints say "ask your admin"
+// v0.5.5/v0.5.6 Keep cloud connected: the same switch, saved password and key as the main app (same origin). The till can turn it on and off itself (Till settings, and the
+// Reconnect cloud box), because a cashier login has no Settings in the main app. The password is scrambled with a key that stays on this phone (AES-GCM, non-extractable).
+const KC_PREF='mdm_keepcloud:';
+const kcName=()=>String((USER&&USER.username)||'').trim().toLowerCase();
+const kcOn=()=>{try{return localStorage.getItem(KC_PREF+kcName())==='1';}catch{return false;}};
+const kcOk=()=>!!(window.crypto&&crypto.subtle&&window.indexedDB);
+const kcDb=()=>new Promise((res,rej)=>{const q=indexedDB.open('mdm_keepcloud_db',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});
+async function kcGet(k){const db=await kcDb();return new Promise((res,rej)=>{const g=db.transaction('k').objectStore('k').get(k);g.onsuccess=()=>res(g.result);g.onerror=()=>rej(g.error);});}
+async function kcPut(k,v){const db=await kcDb();return new Promise((res,rej)=>{const t=db.transaction('k','readwrite');t.objectStore('k').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);});}
+async function kcDel(k){const db=await kcDb();return new Promise((res,rej)=>{const t=db.transaction('k','readwrite');t.objectStore('k').delete(k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);});}
+async function kcTillSave(pw){
+  if(!kcOk())throw new Error('This phone cannot keep it safely');
+  const name=kcName();let key=await kcGet('key');
+  if(!key){key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await kcPut('key',key);}
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(name)},key,new TextEncoder().encode(pw));
+  await kcPut('cred:'+name,{iv,ct});
+  localStorage.setItem(KC_PREF+name,'1');
+}
+async function kcTillOff(){const n=kcName();try{localStorage.removeItem(KC_PREF+n);}catch{}try{await kcDel('cred:'+n);}catch{}}
+let _kcP=null;
+function kcTillSignIn(){
+  if(_kcP)return _kcP;
+  _kcP=(async()=>{
+    const name=kcName();
+    try{
+      if(!USER||!navigator.onLine||!kcOn())return null;
+      const key=await kcGet('key'),rec=await kcGet('cred:'+name);
+      if(!key||!rec)return null;
+      const pw=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:rec.iv,additionalData:new TextEncoder().encode(name)},key,rec.ct));
+      return (await firebase.auth().signInWithEmailAndPassword(name+'@'+AUTH_DOMAIN,pw)).user;
+    }catch(e){
+      const c=e&&e.code;
+      if(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials'||c==='auth/user-not-found')kcTillOff();   // the password changed elsewhere: stop trying, ask normally
+      return null;
+    }
+  })();
+  _kcP.then(()=>{setTimeout(()=>{_kcP=null;},30000);});   // after a miss, not again for 30 s
+  return _kcP;
+}
 async function logout(){
+  try{const n=String((USER&&USER.username)||'').trim().toLowerCase();if(n){const q=indexedDB.open('mdm_keepcloud_db',1);q.onsuccess=()=>{try{q.result.transaction('k','readwrite').objectStore('k').delete('cred:'+n);}catch(e){}};}}catch(e){}   // v0.5.5: signing out removes the saved cloud password
   yCancelAll();   // v0.3.250
   parkOnExit();
   try{sessionStorage.removeItem(SESSION_KEY);}catch{}
@@ -680,7 +721,7 @@ async function cloudPill(){
   setPill('p-cloud','Cloud: checking…');
   try{
     await window._fbAuthSdkReady;
-    const u=firebase.auth().currentUser;
+    let u=firebase.auth().currentUser;if(!u)u=await kcTillSignIn();
     setPill('p-cloud',u?'Cloud: signed in':'Cloud: no session \u00b7 tap to fix',u?'ok':'bad');
     const pe=$('p-cloud');pe.onclick=u?null:reconnectCloud;pe.style.cursor=u?'':'pointer';   // no session: tapping the pill asks for the password
   }catch{setPill('p-cloud','Cloud: unavailable','bad');}
@@ -702,7 +743,8 @@ function reconnectCloud(){
   const inp=el('input','',null,{type:'password',autocomplete:'current-password',autocapitalize:'none',spellcheck:'false','aria-label':'Your password'});
   f.append(el('span','','Type the password for '+String(USER.username)+' to connect this till to the cloud, so its sales can upload.'),inp);
   const err=el('div','pay-err','');
-  body.append(f,err);
+  const kl=el('label','st-chk'),kk=el('input','',null,{type:'checkbox'});kk.checked=kcOn();kl.append(kk,el('span','','Keep this phone connected (saves the password on this phone only)'));
+  body.append(f,...(kcOk()?[kl]:[]),err);
   const foot=el('div','pay-f'),ok=el('button','pri','Connect',{type:'button'});
   foot.append(ok);box.append(head,body,foot);ovl.append(box);
   ovl.addEventListener('click',e=>{if(e.target===ovl)closeCloud();});
@@ -727,6 +769,7 @@ function reconnectCloud(){
     ok.disabled=false;ok.textContent='Connect';
     if(!CLOUDOVL)return;                              // cancelled while connecting
     if(msg){err.textContent=msg;inp.value='';inp.focus();return;}
+    if(kk.checked&&!kcOn()){try{await kcTillSave(pw);}catch{}}   // v0.5.6
     closeCloud();cloudPill();setupTill();syncAll();paintSales();
   }
   ok.onclick=submit;
@@ -736,7 +779,7 @@ function reconnectCloud(){
 // Shared with the next steps (sales writes, sync): the same Firebase token and depot key index.html uses.
 window.POS={
   data:()=>DATA,user:()=>USER,hasFeature,isReadOnly,depotKey:()=>DATA&&DATA.installId,
-  idToken:async(force)=>{await window._fbAuthSdkReady;const u=firebase.auth().currentUser;return u?u.getIdToken(!!force):null;}
+  idToken:async(force)=>{await window._fbAuthSdkReady;let u=firebase.auth().currentUser;if(!u)u=await kcTillSignIn();return u?u.getIdToken(!!force):null;}
 };
 
 // ── RECEIPT NUMBERS (roadmap step 8) ──────────────────────────────────────────
@@ -1255,6 +1298,7 @@ function renderSettings(){
   b.replaceChildren();
   const c=cfgGet();
   if(SETVIEW==='pin'||SETVIEW==='rm'){renderPinForm(c);return;}
+  if(SETVIEW==='kc'){renderKcForm();return;}
   if(SETTTL)SETTTL.textContent='Till settings';
   if(SETNOTE){b.append(el('div','st-ok',SETNOTE));SETNOTE='';}
   // appearance
@@ -1310,6 +1354,42 @@ function renderSettings(){
   const pw=el('button','sm','Change password',{type:'button'});
   pw.onclick=()=>exitGuard(goChangePassword);
   b.append(pw);
+  // v0.5.6: keep the cloud connected (a cashier has no Settings in the main app, so the switch lives here)
+  b.append(el('div','st-h','Keep cloud connected'));
+  b.append(el('div','st-n','Saves your password on this phone only, scrambled with a key that stays on this phone, so the till reconnects to the cloud by itself and sales keep uploading. Anyone who can use this till while you are signed in could use it, so leave it off on a shared phone. Logging out removes it.'));
+  if(kcOk()){
+    const kr=el('label','st-chk'),kb=el('input','',null,{type:'checkbox'});kb.checked=kcOn();kr.append(kb,el('span','','Keep cloud connected on this phone'));
+    kb.onchange=async()=>{if(kb.checked){SETVIEW='kc';renderSettings();}else{await kcTillOff();SETNOTE='Saved password removed.';renderSettings();}};
+    b.append(kr);
+  }else b.append(el('div','st-n','This phone cannot store it safely, so this switch is not available.'));
+  // v0.5.6: customers come from the main app on this phone; this fetches the newest list
+  b.append(el('div','st-h','Customers'));
+  b.append(el('div','st-n','The customer list comes from the main app. Tap to get the newest list: the main app opens for a moment, then brings you back to the till.'));
+  const cr=el('button','sm','Refresh customers',{type:'button'});
+  cr.onclick=()=>exitGuard(()=>goMain('sync'));
+  b.append(cr);
+}
+function renderKcForm(){
+  const b=SETBODY;if(SETTTL)SETTTL.textContent='Keep cloud connected';
+  const f=el('label','fld'),pw=el('input','',null,{type:'password',autocomplete:'current-password',autocapitalize:'none',spellcheck:'false'});f.append(el('span','','Your account password'),pw);
+  b.append(el('div','st-n','Type your account password once. It is saved on this phone only, so the till can reconnect to the cloud by itself.'),f);
+  const err=el('div','pay-err','');b.append(err);
+  const foot=el('div','st-row'),back=el('button','','Back',{type:'button'}),ok=el('button','pri','Turn on',{type:'button'});foot.append(back,ok);b.append(foot);
+  back.onclick=()=>{SETVIEW='main';renderSettings();};
+  async function go(){
+    err.textContent='';
+    if(!pw.value){err.textContent='Type your account password.';return;}
+    if(!navigator.onLine){err.textContent='No signal. Go online and try again.';return;}
+    ok.disabled=true;ok.textContent='Checking\u2026';
+    let msg='';
+    try{await window._fbAuthSdkReady;await firebase.auth().signInWithEmailAndPassword(kcName()+'@'+AUTH_DOMAIN,pw.value);await kcTillSave(pw.value);}
+    catch(e){const c=e&&e.code;msg=(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials')?'Wrong password.':c==='auth/too-many-requests'?'Too many tries. Wait a few minutes and try again.':c==='auth/network-request-failed'?'No signal. Try again.':'Could not turn it on ('+(c||(e&&e.message)||'error')+').';}
+    if(!SETOVL||!SETBODY||SETBODY!==b)return;
+    ok.disabled=false;ok.textContent='Turn on';
+    if(msg){err.textContent=msg;pw.value='';pw.focus();return;}
+    cloudPill();SETNOTE='Cloud will stay connected on this phone.';SETVIEW='main';renderSettings();
+  }
+  ok.onclick=go;pw.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go();}});
 }
 function renderPinForm(c){
   const b=SETBODY,rm=SETVIEW==='rm';
@@ -2537,7 +2617,7 @@ function settle(totalC,tenders){
 }
 const payStatus=S=>S.rem<=0?'paid':(S.paid>0?'partial':'credit');
 const payReady=S=>!S.over&&(S.rem<=0||(PAY.onAccount&&!!PAY.customer));
-const customers=()=>(DATA.contacts||[]).filter(c=>c&&c.type==='customer'&&c.id).slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+const customers=()=>(DATA.contacts||[]).filter(c=>c&&c.type==='customer'&&c.id&&!c.archived).slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
 function fld(label,input){const w=el('label','fld');w.append(el('span','',label),input);return w;}
 
 // BEGIN TILL CREDIT (the tests read everything up to END TILL CREDIT)
