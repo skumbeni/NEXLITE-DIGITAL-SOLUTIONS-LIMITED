@@ -2684,13 +2684,13 @@ function creditLimitOf(c){
 function creditCashOnly(c){return !!c&&c.type==='customer'&&String(c.paymentTerms==null?'':c.paymentTerms)==='COD';}
 function customerOwes(c){
   if(c.openingBalance==null)return _c2(c.balance);
-  const D=DATA||{},arr=v=>Array.isArray(v)?v:[],id=String(c.id);
+  const D=DATA||{},arr=v=>Array.isArray(v)?v:[],ids=new Set([String(c.id)].concat((Array.isArray(c.mergedFrom)?c.mergedFrom:[]).map(String)));   // v0.6.0: a contact that holds merged ones counts their records too
   const opAt=Number(c.openingAt)||0,opDate=String(c.openingDate||'');
   const counts=(date,at)=>opAt&&at?at>opAt:(!opDate||String(date||'')>=opDate);
   const r2=v=>Math.round(Number(v||0)*100)/100;
   let sum=_c2(c.openingBalance);
   const add=(x,qty,price,ledger)=>{
-    if(!x||String(x.customerId==null?'':x.customerId)!==id||!isApproved(x)||x.condition==='rejected'||(!ledger&&x._sale))return;
+    if(!x||!ids.has(String(x.customerId==null?'':x.customerId))||!isApproved(x)||x.condition==='rejected'||(!ledger&&x._sale))return;
     const val=r2(Number(qty||0)*Number(price||0)),cs=x.creditStatus||'paid';
     const paid=cs==='paid'?val:cs==='partial'?Number(x.partialPaid||0):0;
     if(!counts(x.date,Number(x.enteredAt)||0))return;
@@ -2699,11 +2699,11 @@ function customerOwes(c){
   arr(D.generalIssued).forEach(x=>x&&add(x,x.issued,x.sellingPrice,false));
   const ci=D.commodityIssued||{};Object.keys(ci).forEach(k=>arr(ci[k]).forEach(x=>x&&add(x,x.issued,x.salePrice,false)));
   arr(D.maizeIssued).forEach(x=>x&&add(x,x.issued,x.salePrice,false));
-  const R=Sales.issuedRows(SALES_ALL.filter(s=>s&&!s._digest&&String(s.customerId||'')===id),RETS_ALL.filter(r=>r&&String(r.customerId||'')===id));
+  const R=Sales.issuedRows(SALES_ALL.filter(s=>s&&!s._digest&&ids.has(String(s.customerId||''))),RETS_ALL.filter(r=>r&&ids.has(String(r.customerId||''))));
   R.gen.forEach(x=>add(x,x.issued,x.sellingPrice,true));
   Object.keys(R.com).forEach(k=>R.com[k].forEach(x=>add(x,x.issued,x.salePrice,true)));
   arr(D.contactPayments).forEach(p=>{
-    if(!p||String(p.contactId==null?'':p.contactId)!==id||p.voided||!isApproved(p))return;
+    if(!p||!ids.has(String(p.contactId==null?'':p.contactId))||p.voided||!isApproved(p))return;
     const n=Number(p.amount),a=Math.round(Math.abs(isFinite(n)?n:0)*100);
     if(!(a>0)||!counts(p.date,Number(p.enteredAt)||0))return;
     sum+=p.dir==='out'?a:-a;
@@ -2840,7 +2840,7 @@ function renderPay(){
 
   const cs=customers(),sel=el('select','','',{'aria-label':'Customer'});
   sel.append(el('option','','Walk-in / no customer',{value:''}));
-  cs.forEach(c=>sel.append(el('option','',String(c.name||'')+(c.phone?' · '+c.phone:''),{value:c.id})));
+  cs.forEach(c=>sel.append(el('option','',String(c.name||'')+(c.businessName?' ('+c.businessName+')':'')+(c.phone?' · '+c.phone:''),{value:c.id})));
   if(!cs.some(c=>c.id===PAY.customer))PAY.customer='';
   sel.value=PAY.customer;
   if(LV&&LV.cust)sel.disabled=true;                          // step 27: the wholesale prices were given to this customer
