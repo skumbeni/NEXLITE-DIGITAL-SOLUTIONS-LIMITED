@@ -352,6 +352,7 @@ body.light .login-card{box-shadow:var(--shadow-md);}
 .fi:focus{border-color:var(--green);box-shadow:var(--focus-ring);}
 .fi.ci-bad{border-color:var(--red);}   /* v0.4.4: a contact field that failed its check */
 .ci-hint{font-size:14px;color:var(--muted);margin-top:4px;line-height:1.6;}
+.ci-grp{font-size:15px;font-weight:700;color:var(--muted);letter-spacing:.8px;text-transform:uppercase;margin:6px 0 8px;}   /* v0.5.9: the heading of the details both customers and suppliers have */
 .ct-more{display:block;width:100%;min-height:44px;margin:4px 0 12px;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:12px;color:var(--green);font:600 17px/1.3 var(--fb);text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;}   /* v0.4.5: Contacts "View all" */
 .ct-more:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
 /* v0.4.6: Contacts search, balance filter and sort. The toolbar reuses the Inventory/Staff toolbar (.invx-tb: search, then a select); only the clear button, the filter chips, the result line and the empty state are new. */
@@ -8786,7 +8787,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.5.8';
+const SW_VERSION  = 'v0.6.2';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -9448,7 +9449,7 @@ const DEFAULT={
   promotions:[],      // till offers (step 25) {id,name,type:'pct'|'price'|'multi'|'bogo',on,items[],cats[],pct|price|buy+bundlePrice|buy+free,minQty?,from,to,days[]} — see Sales.promoCheck
   books:[],          // {id,name,type,size,createdAt,updatedAt,data,mimeType}
   bookVersions:[],   // v0.3.248 (Books step 15): earlier saved states of a document, one row each {id:'bv_<ms>_<n>',bookId,type,name,at,by,madeAt,bytes, htmlContent | gridData[,gridFmt]}; at most 5 per document, 1 MB per document, 2 MB in all
-  contacts:[],       // {id,type,name,phone,email,address,openingBalance,openingDate,openingAt,notes,contactPerson,taxNumber,bankDetails,paymentTerms,creditLimit,leadTimeDays,category,rating,lastOrderDate} type=supplier|customer. v0.5.1: the balance is worked out (openingBalance + records - payments, see BEGIN CONTACT LEDGER); the old typed 'balance' is only read by the upgrade
+  contacts:[],       // {id,type,name,phone,email,address,openingBalance,openingDate,openingAt,notes,businessName,contactPerson,taxNumber,deliveryAddress,whatsapp,bankDetails,paymentTerms,creditLimit,leadTimeDays,category,rating,lastOrderDate} type=supplier|customer. v0.5.1: the balance is worked out (openingBalance + records - payments, see BEGIN CONTACT LEDGER); the old typed 'balance' is only read by the upgrade
   contactPayments:[], // v0.5.1 (Contacts step 8): money a customer paid us or we paid a supplier {id,contactId,dir:'in'|'out',date,time,amount,method,ref,note,approvalStatus,enteredBy..,voided?,voidedAt?,voidedBy?}. One row each (synced by id like staffLoans)
   budgets:[],        // {id,period,itemName,itemType,budgetQty,budgetValue,budgetLabour?,notes} itemType=general|commodity
   transportLog:[],      // {id,date,time,vehicleReg,driverName,commodity,batchName,qty,unit,origin,destination,notes,status}
@@ -36623,8 +36624,7 @@ function exportCurrentTabCSV(){
     return exportCSV_StaffLogs();
   }
   if(TAB==='contacts'){
-    const rows=[_csvRow(['Type','Name','Phone','Email','Address','Balance','Notes','Status','Opening balance'])];   // v0.5.1: Balance is worked out from the records; Opening balance is the figure it starts from
-    (DATA.contacts||[]).forEach(c=>rows.push(_csvRow([c.type||'',c.name||'',c.phone||'',c.email||'',c.address||'',_ctBalOf(c),c.notes||'',c.archived?'Archived':'Active',_ctOpening(c).balance])));
+    const rows=_ctCsvRows();   // v0.6.0: every field, the same columns the import reads
     return _csvDownload(rows,_csvFilename('Contacts'));
   }
 }
@@ -36655,19 +36655,19 @@ function _ctRow(x,label,qty,price){
 let _ctIx=null;
 function _ctIxKey(){
   const D=DATA, ci=D.commodityIssued||{}, cr=D.commodityReceived||{};
-  const refs=[D.contactPayments,D.generalIssued,D.maizeIssued,D.generalInventory,D.maizeReceived,D.commodityIssued,D.commodityReceived].concat(Object.keys(ci).map(k=>ci[k]),Object.keys(cr).map(k=>cr[k]));
+  const refs=[D.contacts,D.contactPayments,D.generalIssued,D.maizeIssued,D.generalInventory,D.maizeReceived,D.commodityIssued,D.commodityReceived].concat(Object.keys(ci).map(k=>ci[k]),Object.keys(cr).map(k=>cr[k]));
   return refs.concat(refs.map(a=>Array.isArray(a)?a.length:-1));   // the lengths too, so a list that grew in place is not missed (the app replaces lists, but this costs nothing)
 }
 function _ctIndex(){
   const k=_ctIxKey();
   if(_ctIx&&_ctIx.key.length===k.length){let same=true;for(let i=0;i<k.length;i++){if(_ctIx.key[i]!==k[i]){same=false;break;}}if(same)return _ctIx;}
-  const D=DATA, cust=new Map(), sup=new Map(), pay=new Map(), names={}, arr=v=>Array.isArray(v)?v:[];
+  const D=DATA, cust=new Map(), sup=new Map(), pay=new Map(), names={}, arr=v=>Array.isArray(v)?v:[], al=_ctAliasMap(), cn=id=>{id=String(id);return al.get(id)||id;};   // v0.6.0: a merged contact's records are counted under the contact it was merged into
   const put=(m,id,r)=>{const a=m.get(id);if(a)a.push(r);else m.set(id,[r]);};
   const com=(cid,x)=>(names[cid]||(names[cid]=getCom(cid).name))+(x.batchName?' \u00b7 '+x.batchName:'');
   const add=(m,key,x,label,qty,price)=>{
     const id=x[key]; if(id==null||id==='')return;
     if(!isApproved(x)&&!isPending(x))return;   // a rejected entry never happened
-    put(m,String(id),_ctRow(x,label,qty,price));
+    put(m,cn(id),_ctRow(x,label,qty,price));
   };
   arr(D.generalIssued).forEach(x=>x&&add(cust,'customerId',x,x.itemName,x.issued,x.sellingPrice));
   const ci=D.commodityIssued||{}; Object.keys(ci).forEach(cid=>arr(ci[cid]).forEach(x=>x&&add(cust,'customerId',x,com(cid,x),x.issued,x.salePrice)));
@@ -36675,7 +36675,7 @@ function _ctIndex(){
   arr(D.generalInventory).forEach(x=>x&&add(sup,'supplierId',x,x.itemName,x.received,x.purchasePrice));
   const cr=D.commodityReceived||{}; Object.keys(cr).forEach(cid=>arr(cr[cid]).forEach(x=>x&&add(sup,'supplierId',x,com(cid,x),x.received,x.unitPrice)));
   arr(D.maizeReceived).forEach(x=>x&&add(sup,'supplierId',x,x.batchName||'Maize',x.received,x.unitPrice));
-  arr(D.contactPayments).forEach(p=>{if(!p||p.contactId==null)return;if(!isApproved(p)&&!isPending(p))return;put(pay,String(p.contactId),p);});
+  arr(D.contactPayments).forEach(p=>{if(!p||p.contactId==null)return;if(!isApproved(p)&&!isPending(p))return;put(pay,cn(p.contactId),p);});
   _ctIx={key:k,cust,sup,pay,bal:new WeakMap()};
   return _ctIx;
 }
@@ -36694,6 +36694,7 @@ function _ctCounts(op,date,at){
 function _ctLedger(c){
   const op=_ctOpening(c), sup=c.type==='supplier';
   const out={legacy:op.legacy,opening:_ctR2(op.balance),openingDate:op.date,openingAt:op.at,lines:[],pending:[],voided:[],skipped:{n:0,amount:0},balance:0};
+  if(c.mergedInto){out.opening=0;out.openingDate='';out.openingAt=0;return out;}   // v0.6.0: a merged contact has no ledger of its own: its records are on the contact it was merged into
   if(op.legacy){out.balance=_ctR2(op.balance);return out;}
   const I=_ctIndex(), id=String(c.id), L=out.lines;
   if(op.balance!==0)L.push({k:'open',id:'open',date:op.date,time:'',at:0,label:'Opening balance',amount:_ctR2(op.balance)});
@@ -36791,7 +36792,9 @@ function _pickContacts(type, keepId){
 }
 function _contactUsage(id){
   id=String(id);
-  const cnt=(arr,f)=>(Array.isArray(arr)?arr:[]).reduce((a,x)=>a+((x&&x[f]!=null&&String(x[f])===id)?1:0),0);
+  const ids=new Set([id]), me=(DATA.contacts||[]).find(x=>x&&String(x.id)===id);   // v0.6.0: a contact that holds merged ones counts their records too
+  if(me&&Array.isArray(me.mergedFrom))me.mergedFrom.forEach(o=>ids.add(String(o)));
+  const cnt=(arr,f)=>(Array.isArray(arr)?arr:[]).reduce((a,x)=>a+((x&&x[f]!=null&&ids.has(String(x[f])))?1:0),0);
   const cntMap=(m,f)=>Object.keys(m||{}).reduce((a,k)=>a+cnt(m[k],f),0);
   const received=cnt(DATA.generalInventory,'supplierId')+cntMap(DATA.commodityReceived,'supplierId')+cnt(DATA.maizeReceived,'supplierId');
   const issued=cnt(DATA.generalIssued,'customerId')+cntMap(DATA.commodityIssued,'customerId')+cnt(DATA.maizeIssued,'customerId');
@@ -36815,7 +36818,7 @@ function _contactWhy(c,u){
   if(bal!==0)why.push('a balance ('+_ctBal(bal)+')');
   return why;
 }
-const _CONTACT_FIELDS={name:'Name',type:'Type',phone:'Phone',email:'Email',address:'Address',notes:'Notes',priceLevel:'Price level',contactPerson:'Contact person',category:'Category',paymentTerms:'Payment terms',leadTimeDays:'Lead time',taxNumber:'TPIN',bankDetails:'Bank details',rating:'Rating'};
+const _CONTACT_FIELDS={name:'Name',type:'Type',phone:'Phone',email:'Email',address:'Address',businessName:'Business name',whatsapp:'WhatsApp',deliveryAddress:'Delivery address',notes:'Notes',priceLevel:'Price level',contactPerson:'Contact person',category:'Category',paymentTerms:'Payment terms',leadTimeDays:'Lead time',taxNumber:'TPIN',bankDetails:'Bank details',rating:'Rating'};
 // What an edit changed, for the audit log: field names only (a name or type change shows old to new). Phone, email and bank details are never copied into the log.
 function _contactChanges(a,b){
   const norm=v=>{const s=(v==null?'':String(v)).trim();return s==='0'?'':s;};
@@ -36847,6 +36850,7 @@ async function restoreContact(id){
   if(!requireAdmin('restore a contact'))return;
   const c=(DATA.contacts||[]).find(x=>String(x.id)===String(id));
   if(!c||!c.archived)return;
+  if(c.mergedInto){await appAlert(c.name+' was merged into '+_ctNameOf(c.mergedInto)+'. To bring it back, open '+_ctNameOf(c.mergedInto)+' and use Undo merge.');return;}   // v0.6.1: a merged contact comes back only by Undo merge
   const dup=(DATA.contacts||[]).find(x=>!x.archived&&x.type===c.type&&String(x.id)!==String(id)&&String(x.name||'').trim().toUpperCase()===String(c.name||'').trim().toUpperCase());
   if(dup&&!(await appConfirm(`There is already an active ${c.type} called ${dup.name}. Restore this one as well?`,{title:'Same name',yes:'Restore',danger:false})))return;
   updateData(d=>({...d,contacts:(d.contacts||[]).map(x=>{ if(String(x.id)!==String(id))return x; const {archived,archivedAt,archivedBy,...rest}=x; return rest; })}));
@@ -36901,7 +36905,7 @@ function _ctRowHtml(c){
   return `<button type="button" class="ct-row" data-ct-row aria-haspopup="dialog" onclick="openContactPage('${c.id}')">
       <span class="ct-id">
         <span class="ct-nm">${esc(c.name)}</span>
-        <span class="ct-sub">${_stc('neu',sup?'Supplier':'Customer')}${c.archived?_stc('neu','Archived'):''}${(!sup&&!c.archived&&_ctCreditCheck(c,bal,0).over)?_stc('bad','Over limit'):''}${c.phone?`<span class="ct-ph">${esc(c.phone)}</span>`:''}</span>
+        <span class="ct-sub">${_stc('neu',sup?'Supplier':'Customer')}${c.archived?_stc('neu','Archived'):''}${(!sup&&!c.archived&&_ctCreditCheck(c,bal,0).over)?_stc('bad','Over limit'):''}${c.businessName?`<span class="ct-ph">${esc(c.businessName)}</span>`:''}${c.phone?`<span class="ct-ph">${esc(c.phone)}</span>`:''}</span>
       </span>
       <span class="ct-bal ${bk}">${bal!==0?`<span class="ct-bal-n">${zm(Math.abs(bal))}</span><span class="ct-bal-l">${bal>0?'owes you':'you owe'}</span>`:'<span class="ct-bal-l">No balance</span>'}</span>
       <span class="ct-go" aria-hidden="true"></span>
@@ -36910,7 +36914,7 @@ function _ctRowHtml(c){
 // The empty state of a sub-tab that has no contacts at all: a line icon, what is missing, and the way to add one.
 function _ctEmptyHtml(){
   const w=CTAB==='all'?'contacts':CTAB+'s';
-  return `<div class="ct-empty">${dbIc('users')}<div class="ct-empty-t">No ${w} yet</div><div class="ct-empty-h">Add a ${CTAB==='all'?'supplier or customer':CTAB} to start tracking balances.</div><button type="button" class="btn bg bsm" onclick="openContactForm()">${dbIc('plus')}<span>Add contact</span></button></div>`;
+  return `<div class="ct-empty">${dbIc('users')}<div class="ct-empty-t">No ${w} yet</div><div class="ct-empty-h">Add a ${CTAB==='all'?'supplier or customer':CTAB} to start tracking balances.</div><button type="button" class="btn bg bsm" onclick="openContactForm()">${dbIc('plus')}<span>Add contact</span></button> <button type="button" class="btn bo bsm" onclick="openContactImport()">${dbIc('upload')}<span>Import</span></button></div>`;
 }
 function _ctNoun(){return CTAB==='supplier'?'suppliers':CTAB==='customer'?'customers':CTAB==='archived'?'archived contacts':'contacts';}
 // ── v0.4.6: SEARCH, BALANCE FILTER AND SORT (Contacts plan, step 4) ─────────────────────────────────────────────────────────
@@ -36922,8 +36926,8 @@ const _ctKeyCache=(typeof WeakMap!=='undefined')?new WeakMap():null;   // a cont
 function _ctKeys(c){
   let k=_ctKeyCache&&_ctKeyCache.get(c);
   if(k)return k;
-  const phone=String(c.phone==null?'':c.phone);
-  k={text:(String(c.name==null?'':c.name)+'\n'+String(c.email==null?'':c.email)+'\n'+phone).toLowerCase(), digits:phone?_ctPhoneDigits(phone):''};
+  const phone=String(c.phone==null?'':c.phone), wa=String(c.whatsapp==null?'':c.whatsapp);
+  k={text:(String(c.name==null?'':c.name)+'\n'+String(c.email==null?'':c.email)+'\n'+phone+'\n'+String(c.businessName==null?'':c.businessName)+'\n'+String(c.contactPerson==null?'':c.contactPerson)).toLowerCase(), digits:[phone?_ctPhoneDigits(phone):'',wa?_ctPhoneDigits(wa):''].filter(Boolean).join(' ')};   // v0.5.9: also the business name, the contact person and the WhatsApp number
   if(_ctKeyCache)_ctKeyCache.set(c,k);
   return k;
 }
@@ -37057,7 +37061,7 @@ function renderContacts(){
       </div>
     </div>
     <span class="sync-chip-live">${_syncStatusChip()}</span>
-    ${isEmpty?'':`<div class="abwrap"><div class="abar abar-m"><button class="btn bg bsm pri" id="btn-add-contact">${dbIc('plus')}<span>Add contact</span></button></div></div>`}
+    ${isEmpty?'':`<div class="abwrap"><div class="abar abar-m"><button class="btn bg bsm pri" id="btn-add-contact">${dbIc('plus')}<span>Add contact</span></button><button type="button" class="btn bo bsm" onclick="openContactImport()">${dbIc('upload')}<span>Import</span></button><button type="button" class="btn bo bsm" onclick="openContactDuplicates()">${dbIc('copy')}<span>Duplicates</span></button></div></div>`}
     ${suppliers.length||customers.length?`<div class="ct-sums">
       <div class="ct-s">
         <div class="ct-s-l">Suppliers</div>
@@ -37179,18 +37183,20 @@ function _ctPhoneLinks(raw){
   const m=_ctMsisdn(raw);
   return m?{tel:'tel:+'+m,wa:'https://wa.me/'+m}:null;
 }
+// v0.5.9: the number WhatsApp opens on: the contact's own WhatsApp number when it has one that can be read, otherwise its phone
+function _ctWaLinks(c){return _ctPhoneLinks(c.whatsapp)||_ctPhoneLinks(c.phone);}
 function _ctMailLink(raw){
   const t=_ctEmailTidy(raw);
   return (t.ok&&t.value)?'mailto:'+encodeURIComponent(t.value).replace(/%40/g,'@'):'';
 }
 // The row of buttons, or '' when the contact has no usable phone and no usable email.
 function _ctActHtml(c){
-  const p=_ctPhoneLinks(c.phone), m=_ctMailLink(c.email);
-  if(!p&&!m)return '';
+  const p=_ctPhoneLinks(c.phone), w=_ctWaLinks(c), t=p||_ctPhoneLinks(c.whatsapp), m=_ctMailLink(c.email);   // v0.5.9: Call uses the phone (or the WhatsApp number when there is no phone), WhatsApp its own number
+  if(!t&&!w&&!m)return '';
   const nm=esc(c.name||'contact');
   const a=(cls,href,ic,label,ext)=>`<a class="btn bo bsm ct-a ${cls}" href="${esc(href)}"${ext?' target="_blank" rel="noopener noreferrer"':''} aria-label="${label} ${nm}">${dbIc(ic)}<span>${label}</span></a>`;
   return `<div class="ct-act" role="group" aria-label="Reach ${nm}">`
-    +(p?a('ct-a-call',p.tel,'call','Call')+a('ct-a-wa',p.wa,'message','WhatsApp',true):'')
+    +(t?a('ct-a-call',t.tel,'call','Call'):'')+(w?a('ct-a-wa',w.wa,'message','WhatsApp',true):'')
     +(m?a('ct-a-mail',m,'mail','Email'):'')
     +`</div>`;
 }
@@ -37237,16 +37243,19 @@ function _cpOvHtml(c){
   const L=_ctLedger(c), bal=L.balance, u=_contactUsage(c.id), sup=c.type==='supplier';   // v0.5.1: the balance is worked out (BEGIN CONTACT LEDGER)
   const rate=Math.max(0,Math.min(5,Math.round(Number(c.rating)||0)));
   const det=[
-    c.phone&&['Phone',esc(c.phone)], c.email&&['Email',esc(c.email)], c.address&&['Address',esc(c.address)],
+    c.businessName&&['Business',esc(c.businessName)],
+    c.phone&&['Phone',esc(c.phone)], c.whatsapp&&['WhatsApp',esc(c.whatsapp)], c.email&&['Email',esc(c.email)], c.address&&['Address',esc(c.address)], c.deliveryAddress&&['Delivery address',esc(c.deliveryAddress)],
     !sup&&['Price level',c.priceLevel==='wholesale'?'Wholesale':'Retail'],
-    sup&&c.contactPerson&&['Contact person',esc(c.contactPerson)],
+    c.contactPerson&&['Contact person',esc(c.contactPerson)],
     sup&&c.category&&['Category',esc(c.category)],
     !sup&&_ctLimit(c)!=null&&['Credit limit',esc(zm(_ctLimit(c)))],
     c.paymentTerms&&['Payment terms',esc(_ctTermsLabel(c.paymentTerms,c.type))],
     sup&&Number(c.leadTimeDays)>0&&['Lead time',esc(c.leadTimeDays)+' days'],
-    sup&&c.taxNumber&&['TPIN',esc(c.taxNumber)],
+    c.taxNumber&&['TPIN',esc(c.taxNumber)],
     sup&&rate>0&&['Rating',rate+' of 5'],
     c.createdAt&&['Added',fmtDate(c.createdAt)],
+    c.mergedInto&&['Merged into',esc(_ctNameOf(c.mergedInto))],
+    _ctHoldsMerged(c)&&['Merged from',esc(c.mergedFrom.map(_ctNameOf).join(', '))],
     c.archived&&['Archived',fmtDate(c.archivedAt)+(c.archivedBy?' by '+esc(c.archivedBy):'')]
   ].filter(Boolean);
   return `<div class="sp-fig" role="group" aria-label="Summary">
@@ -37260,8 +37269,10 @@ function _cpOvHtml(c){
     ${det.length?`<div class="sfx-st">Details</div><dl class="mf-l">${det.map(r=>`<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>`:''}
     <div class="mact">
       <button type="button" class="btn bg" onclick="cpAct('edit')">${dbIc('edit')}<span>Edit</span></button>
-      ${c.archived?`<button type="button" class="btn bo" onclick="cpAct('restore')">${dbIc('undo')}<span>Restore</span></button>`:`<button type="button" class="btn bo" onclick="cpAct('archive')">${dbIc('folder')}<span>Archive</span></button>`}
-      <button type="button" class="btn rd" onclick="cpAct('delete')">${dbIc('trash')}<span>Delete</span></button>
+      ${c.mergedInto?'':(c.archived?`<button type="button" class="btn bo" onclick="cpAct('restore')">${dbIc('undo')}<span>Restore</span></button>`:`<button type="button" class="btn bo" onclick="cpAct('archive')">${dbIc('folder')}<span>Archive</span></button>`)}
+      ${c.mergedInto?'':`<button type="button" class="btn rd" onclick="cpAct('delete')">${dbIc('trash')}<span>Delete</span></button>`}
+      ${(!c.archived&&!c.mergedInto&&isAdmin())?`<button type="button" class="btn bo" onclick="cpAct('merge')">${dbIc('copy')}<span>Merge…</span></button>`:''}
+      ${(c.mergeUndo&&isAdmin())?`<button type="button" class="btn bo" onclick="cpAct('unmerge')">${dbIc('undo')}<span>Undo merge</span></button>`:''}
     </div>`;
 }
 function _cpTxHtml(c,all){
@@ -37349,6 +37360,8 @@ function cpAct(a){
   if(a==='pdf'){cpStatementPdf(id);return;}      // v0.5.2: the page stays open under the print window
   if(a==='wa'){cpStatementWa(id);return;}
   if(a==='remind'){openContactReminder(id);return;}   // opens in this page's place; Cancel comes back to the Statement
+  if(a==='merge'){openContactMerge(id);return;}   // v0.6.0: opens in this page's place
+  if(a==='unmerge'){closeModal();ctUnmerge(id);return;}
   closeModal();
   if(a==='archive')archiveContact(id); else if(a==='restore')restoreContact(id); else if(a==='delete')deleteContact(id);
 }
@@ -37516,7 +37529,7 @@ function _ctStmtHtml(c,asAt){
   const kv=(k,v)=>v?`<tr><th>${k}</th><td>${v}</td></tr>`:'';
   const termsRow=(!sup&&A.termsDays!=null)?kv('Payment terms',esc(_ctTermsLabel(c.paymentTerms,'customer'))):'';   // v0.5.3
   const pastRow=(!sup&&A.termsDays!=null&&A.past>0.004)?kv('Past due',`<b>${esc(zm(A.past))}</b>`):'';
-  const acct=`<table><tbody>${kv(sup?'Supplier':'Customer',nm)}${kv('Phone',esc(c.phone||''))}${kv('Address',esc(c.address||''))}${kv('TPIN',esc(c.taxNumber||''))}${termsRow}${kv('Statement date',esc(fmtDate(asAt)))}${kv(_ctBalParts(c,owedNow)[0],`<b>${esc(_ctBalParts(c,owedNow)[1])}</b>`)}${pastRow}</tbody></table>`;
+  const acct=`<table><tbody>${kv(sup?'Supplier':'Customer',nm)}${kv('Business',esc(c.businessName||''))}${kv('Phone',esc(c.phone||''))}${kv('Address',esc(c.address||''))}${kv('Delivery address',esc(c.deliveryAddress||''))}${kv('TPIN',esc(c.taxNumber||''))}${termsRow}${kv('Statement date',esc(fmtDate(asAt)))}${kv(_ctBalParts(c,owedNow)[0],`<b>${esc(_ctBalParts(c,owedNow)[1])}</b>`)}${pastRow}</tbody></table>`;
   let body=`<div class="pay-section-title">${sup?'Supplier statement':'Statement of account'}</div>${acct}`;
   if(L.legacy)return body+'<p>This contact has not been updated to the new balances yet, so only the saved balance is shown. Open the app again and print a new statement.</p>';
   if(A.owed>0.004){
@@ -37578,7 +37591,7 @@ function _ctRemindText(c,asAt){
   if(shop)out.push(shop+(ph?', '+ph:'')); else if(ph)out.push(ph);
   return out.join('\n');
 }
-function _ctWaUrl(c,text){const p=_ctPhoneLinks(c.phone);return (p?p.wa:'https://wa.me/')+'?text='+encodeURIComponent(String(text||'').slice(0,3000));}
+function _ctWaUrl(c,text){const p=_ctWaLinks(c);return (p?p.wa:'https://wa.me/')+'?text='+encodeURIComponent(String(text||'').slice(0,3000));}
 function _ctOpenUrl(u){try{window.open(u,'_blank','noopener,noreferrer');}catch(e){}}
 // The age of the balance, as four tiles under the Statement's balance.
 function _cpAgeHtml(c,L){
@@ -37606,7 +37619,7 @@ function cpStatementPdf(id){
 }
 function cpStatementWa(id){
   const c=_cpContact(id); if(!c)return;
-  const has=!!_ctPhoneLinks(c.phone);
+  const has=!!_ctWaLinks(c);
   logAuditEvent('EXPORT','Contact statement',`${c.name} \u00b7 WhatsApp \u00b7 as at ${today()}`);
   _ctOpenUrl(_ctWaUrl(c,_ctStmtText(c)));
   showToast(has?'Opening WhatsApp. Tap send there.':'No usable phone number is saved. Choose the chat in WhatsApp.',5000);
@@ -37615,7 +37628,7 @@ function openContactReminder(id){
   const c=_cpContact(id); if(!c)return;
   const txt=_ctRemindText(c);
   if(!txt){showToast(c.type==='customer'?c.name+' owes nothing.':'Reminders are for customers who owe you.');return;}
-  const sid=esc(String(c.id)), has=!!_ctPhoneLinks(c.phone);
+  const sid=esc(String(c.id)), has=!!_ctWaLinks(c);
   openModal(`<div class="sfx ctx cprem" role="dialog" aria-modal="true" aria-labelledby="crem-t">
     <div class="sfx-h"><div class="mtitle" id="crem-t">${dbIc('bell')} Payment reminder</div>${_sfxX()}</div>
     <div class="sp-note">To ${esc(c.name)}.${has?'':' No usable phone number is saved, so you will choose the chat in WhatsApp.'} Change the words if you like, then send.</div>
@@ -37671,8 +37684,8 @@ function _ctMark(id,on){
 }
 // Called when a box is left: shows the tidied number or email in the box so what is saved is what was seen. A bad value is left alone (Save explains it).
 function _ctTidyField(which){
-  const el=document.getElementById(which==='phone'?'ci-phone':'ci-email'); if(!el)return;
-  const t=which==='phone'?_ctPhoneTidy(el.value):_ctEmailTidy(el.value);
+  const el=document.getElementById(which==='phone'?'ci-phone':which==='wa'?'ci-wa':'ci-email'); if(!el)return;
+  const t=(which==='phone'||which==='wa')?_ctPhoneTidy(el.value):_ctEmailTidy(el.value);
   if(t.ok&&el.value!==t.value)el.value=t.value;
 }
 
@@ -37699,6 +37712,14 @@ function openContactForm(id){
       <div class="ci-hint">Saved as +260 977 123 456. For another country, start with + and its country code.</div></div>
     <div class="fw"><div class="fl">Email</div><input class="fi" id="ci-email" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(v.email||'')}" placeholder="email@example.com" onblur="_ctTidyField('email')" oninput="_ctMark('ci-email',false)"></div>
     <div class="fw"><div class="fl">Address</div><input class="fi" id="ci-address" value="${esc(v.address||'')}" placeholder="Street, town"></div>
+    <!-- v0.5.9 (Contacts plan, step 11): details a customer and a supplier both can have (a supplier had some of these before) -->
+    <div class="ci-grp">More details</div>
+    <div class="fw"><div class="fl">Business name</div><input class="fi" id="ci-bizname" value="${esc(v.businessName||'')}" placeholder="Shop or company, if the name above is a person"></div>
+    <div class="fw"><div class="fl">Contact person</div><input class="fi" id="ci-contactperson" value="${esc(v.contactPerson||'')}" placeholder="Who to ask for at this business"></div>
+    <div class="fw"><div class="fl">WhatsApp number</div><input class="fi" id="ci-wa" type="text" inputmode="tel" autocomplete="off" value="${esc(v.whatsapp||'')}" placeholder="Only if it is not the phone above" onblur="_ctTidyField('wa')" oninput="_ctMark('ci-wa',false)">
+      <div class="ci-hint">The WhatsApp button, statements and reminders use this number. Leave it empty to use the phone.</div></div>
+    <div class="fw"><div class="fl">Tax / TPIN Number</div><input class="fi" id="ci-taxno" value="${esc(v.taxNumber||'')}" placeholder="Tax or TPIN number"></div>
+    <div class="fw"><div class="fl">Delivery address</div><input class="fi" id="ci-deliv" value="${esc(v.deliveryAddress||'')}" placeholder="Where goods are delivered, if not the address above"></div>
     <div class="fw"><div class="fl">Opening balance (${cur()||'currency'})</div><input class="fi" id="ci-balance" type="number" step="0.01" value="${_opBal||''}" placeholder="0.00 — positive = they owe you, negative = you owe them">
       <div class="ci-hint">What was owed before you started recording here. The balance is this figure plus the sales, purchases, returns and payments recorded after the date below.</div></div>
     <div class="fw"><div class="fl">Opening balance as at</div><input class="fi" id="ci-opendate" type="date" value="${esc(_opDate)}" max="${today()}">
@@ -37717,7 +37738,6 @@ function openContactForm(id){
     <div id="ci-supplier-fields" style="${isSupplier?'':'display:none'}">
       <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px">
         <div style="font-size:15px;font-weight:700;color:var(--amber);letter-spacing:.8px;text-transform:uppercase;margin-bottom:8px">⭐ Supplier Details</div>
-        <div class="fw"><div class="fl">Contact Person</div><input class="fi" id="ci-contactperson" value="${esc(v.contactPerson||'')}" placeholder="Main contact at this supplier"></div>
         <div class="fw"><div class="fl">Category</div><input class="fi" id="ci-category" value="${esc(v.category||'')}" placeholder="e.g. Grain, Fuel, Packaging"></div>
         <div class="fw"><div class="fl">Payment Terms</div><select class="fi" id="ci-payterms">
           <option value="">— Select —</option>
@@ -37729,7 +37749,6 @@ function openContactForm(id){
           <option value="credit"${v.paymentTerms==='credit'?' selected':''}>Credit Account</option>
         </select></div>
         <div class="fw"><div class="fl">Lead Time (days)</div><input class="fi" id="ci-leadtime" type="number" min="0" step="1" value="${v.leadTimeDays||''}" placeholder="e.g. 3" inputmode="numeric"></div>
-        <div class="fw"><div class="fl">Tax / TPIN Number</div><input class="fi" id="ci-taxno" value="${esc(v.taxNumber||'')}" placeholder="Tax or TPIN number"></div>
         <div class="fw"><div class="fl">Bank / Payment Details</div><textarea class="fi" id="ci-bank" rows="2" placeholder="Bank name, branch, account number…">${esc(v.bankDetails||'')}</textarea></div>
         <div class="fw"><div class="fl">Rating (1–5 ⭐)</div><select class="fi" id="ci-rating">
           <option value="">— Not rated —</option>
@@ -37761,7 +37780,7 @@ async function saveContact(id){
     if (isAtCap('contacts', (DATA.contacts||[]).length)) { closeModal(); showCapReachedPrompt('contacts', 'Contacts'); return; }
   }
   const errEl=document.getElementById('ci-err');
-  ['ci-name','ci-phone','ci-email','ci-opendate','ci-climit'].forEach(f=>_ctMark(f,false));
+  ['ci-name','ci-phone','ci-email','ci-wa','ci-opendate','ci-climit'].forEach(f=>_ctMark(f,false));
   errEl.style.display='none';
   // v0.4.4: show the first problem under the form, mark its box and put the cursor in it
   const fail=(msg,fieldId)=>{errEl.textContent=msg;errEl.style.display='block';_ctMark(fieldId,true);const f=document.getElementById(fieldId);if(f)f.focus();};
@@ -37788,8 +37807,14 @@ async function saveContact(id){
   if(pt.ok)phone=pt.value; else if(!(prev&&rawPhone===String(prev.phone||'').trim())){fail(pt.msg,'ci-phone');return;}
   const et=_ctEmailTidy(rawEmail);
   if(et.ok)email=et.value; else if(!(prev&&rawEmail===String(prev.email||'').trim())){fail(et.msg,'ci-email');return;}
-  const pEl=document.getElementById('ci-phone'), eEl=document.getElementById('ci-email');
-  if(pEl)pEl.value=phone; if(eEl)eEl.value=email;
+  // v0.5.9: the separate WhatsApp number gets the same tidy and check as the phone; the same number as the phone is not stored twice
+  const rawWa=((document.getElementById('ci-wa')||{}).value||'').trim();
+  let whatsapp=rawWa;
+  const wt=_ctPhoneTidy(rawWa);
+  if(wt.ok)whatsapp=wt.value; else if(!(prev&&rawWa===String(prev.whatsapp||'').trim())){fail('WhatsApp number: '+wt.msg,'ci-wa');return;}
+  if(whatsapp&&wt.ok&&pt.ok&&wt.digits&&wt.digits===pt.digits)whatsapp='';
+  const pEl=document.getElementById('ci-phone'), eEl=document.getElementById('ci-email'), wEl=document.getElementById('ci-wa');
+  if(pEl)pEl.value=phone; if(eEl)eEl.value=email; if(wEl)wEl.value=whatsapp;
   // v0.4.4: the same name (same type) or the same phone as another contact: ask before making a second one. Go back keeps the form open.
   let dupAccepted=false;
   const dups=_ctDupsToWarn(prev,{id,type,name,phone},_ctFindDuplicates({id,type,name,phone},DATA.contacts));
@@ -37814,6 +37839,14 @@ async function saveContact(id){
     openingDate:opDate,
     notes:(document.getElementById('contact-notes').value||'').trim()
   };
+  {                                                                               // v0.5.9: details for a customer and a supplier alike (empty ones are not stored, except the two a supplier always had)
+    const biz=(document.getElementById('ci-bizname')?.value||'').trim(), dl=(document.getElementById('ci-deliv')?.value||'').trim();
+    if(biz)contact.businessName=biz;
+    if(dl)contact.deliveryAddress=dl;
+    if(whatsapp)contact.whatsapp=whatsapp;
+    contact.contactPerson=(document.getElementById('ci-contactperson')?.value||'').trim();
+    contact.taxNumber=(document.getElementById('ci-taxno')?.value||'').trim();
+  }
   if(type==='customer'&&document.getElementById('ci-level')?.value==='wholesale')contact.priceLevel='wholesale';   // step 27
   if(type==='customer'){                                                          // v0.5.3: credit limit and payment terms (a supplier keeps its own terms, below)
     if(creditLimit!=null)contact.creditLimit=creditLimit;
@@ -37822,16 +37855,14 @@ async function saveContact(id){
   }
   // Supplier-specific fields
   if(type==='supplier'){
-    contact.contactPerson=(document.getElementById('ci-contactperson')?.value||'').trim();
     contact.category=(document.getElementById('ci-category')?.value||'').trim();
     contact.paymentTerms=document.getElementById('ci-payterms')?.value||'';
     contact.leadTimeDays=Number(document.getElementById('ci-leadtime')?.value||0)||0;
-    contact.taxNumber=(document.getElementById('ci-taxno')?.value||'').trim();
     contact.bankDetails=(document.getElementById('ci-bank')?.value||'').trim();
     contact.rating=Number(document.getElementById('ci-rating')?.value||0)||0;
   }
   // v0.4.3: an edit keeps what the form does not show (when it was created, the archive flags) instead of dropping it
-  if(prev){ ['createdAt','lastOrderDate','archived','archivedAt','archivedBy'].forEach(k=>{ if(prev[k]!==undefined)contact[k]=prev[k]; }); }
+  if(prev){ ['createdAt','lastOrderDate','archived','archivedAt','archivedBy','mergedFrom','mergeUndo','mergedInto'].forEach(k=>{ if(prev[k]!==undefined)contact[k]=prev[k]; }); }
   else contact.createdAt=today();
   // v0.5.1: an edit that leaves the opening balance and its date as they were keeps the moment the upgrade stamped (openingAt), so records are still counted from that moment.
   // Changing either one means the person has set the opening by hand: from then on it is counted by its date.
@@ -37854,6 +37885,379 @@ async function saveContact(id){
   }
   closeModal();
   showToast((id?'✏️ Contact updated: ':'🤝 Contact added: ')+contact.name);
+}
+
+// ══ v0.6.0: IMPORT, EXPORT AND MERGE (Contacts plan, step 12) ═══════════════════════════════════════════════════════════════
+// EXPORT: Contacts CSV now has every field (the old one left out the supplier fields, the wholesale level and the credit terms). The columns are the ones the import reads,
+//   so an export can be edited in a spreadsheet and imported again. "Balance" is worked out from the records and is NOT read back; "Opening balance" is.
+// IMPORT: from a CSV file, or from the phone's own contacts (the browser's contact picker, where the phone offers one). Always a PREVIEW first: rows that look like a contact you
+//   already have are skipped unless you tick them, rows without a name or with an unreadable opening balance are listed and left out, and a phone number or email that cannot be
+//   read is KEPT AS TYPED (no Call / WhatsApp / Email button until it is fixed) so nothing typed is lost.
+// MERGE: two contacts of the same type become one. Records are not rewritten (a till sale is kept by the till and cannot be): the kept contact lists the merged contact's id in
+//   mergedFrom and every place that finds a contact's records (the ledger index, the linked-records count, the till's balance) counts those ids too. The merged contact stays,
+//   archived, with mergedInto, and shows no balance of its own. The kept contact's OPENING BALANCE is set so that its balance = the two balances added together, and the merge
+//   checks that and undoes itself if it does not hold. Admin password. One level of undo (the latest merge of a contact): its opening balance goes back and the other contact returns.
+// BEGIN CONTACT IMPORT (the tests read everything up to END CONTACT IMPORT)
+const _CT_COLS=[['Type','type'],['Name','name'],['Business name','businessName'],['Contact person','contactPerson'],['Phone','phone'],['WhatsApp','whatsapp'],['Email','email'],['Address','address'],['Delivery address','deliveryAddress'],['TPIN','taxNumber'],['Notes','notes'],['Balance','balanceCol'],['Opening balance','openingBalance'],['Opening date','openingDate'],['Status','status'],['Price level','priceLevel'],['Credit limit','creditLimit'],['Payment terms','paymentTerms'],['Category','category'],['Lead time (days)','leadTimeDays'],['Bank details','bankDetails'],['Rating','rating'],['Added','createdAt']];
+function _ctCsvRows(){
+  const rows=[_csvRow(_CT_COLS.map(x=>x[0]))];
+  (DATA.contacts||[]).filter(c=>c&&!c.mergedInto).forEach(c=>{
+    const op=_ctOpening(c);
+    rows.push(_csvRow(_CT_COLS.map(([h,k])=>{
+      if(k==='type')return c.type==='supplier'?'Supplier':'Customer';   // the words the import template uses
+      if(k==='balanceCol')return _ctBalOf(c);
+      if(k==='openingBalance')return op.balance;
+      if(k==='openingDate')return op.date||'';
+      if(k==='status')return c.archived?'Archived':'Active';
+      if(k==='priceLevel')return c.priceLevel==='wholesale'?'Wholesale':'';
+      if(k==='creditLimit'){const l=c.type==='customer'?_ctLimit(c):null;return l==null?'':l;}
+      if(k==='leadTimeDays')return Number(c.leadTimeDays)>0?c.leadTimeDays:'';
+      if(k==='rating')return Number(c.rating)>0?c.rating:'';
+      return c[k]==null?'':c[k];
+    })));
+  });
+  return rows;
+}
+const _CT_HDR={type:['type','contacttype','kind'],name:['name','fullname','contactname','displayname'],businessName:['businessname','business','company','companyname','organisation','organization'],contactPerson:['contactperson','contact','attention'],phone:['phone','phonenumber','tel','telephone','mobile','mobilenumber','cell','cellphone'],whatsapp:['whatsapp','whatsappnumber'],email:['email','emailaddress'],address:['address','street','location'],deliveryAddress:['deliveryaddress'],taxNumber:['tpin','taxnumber','taxno','tax','taxid'],notes:['notes','note','comments','remarks'],balanceCol:['balance'],openingBalance:['openingbalance'],openingDate:['openingdate','openingbalanceasat','asat'],status:['status'],priceLevel:['pricelevel'],creditLimit:['creditlimit'],paymentTerms:['paymentterms','terms'],category:['category'],leadTimeDays:['leadtimedays','leadtime'],bankDetails:['bankdetails','bank'],rating:['rating'],createdAt:['added','createdat','created']};
+function _ctHdrKey(h){const n=String(h==null?'':h).toLowerCase().replace(/[^a-z0-9]/g,'');for(const k in _CT_HDR)if(_CT_HDR[k].indexOf(n)>=0)return k;return '';}
+// The rows of a CSV as objects keyed by the field names (_n = the row number in the file), or {err}.
+function _ctImpRowsFromCsv(text){
+  const rows=_parseCSV(text).rows;
+  if(rows.length<2)return {err:'The file has no contact rows. The first row must be the column names.'};
+  const keys=rows[0].map(_ctHdrKey);
+  if(keys.indexOf('name')<0)return {err:'No Name column found. The first row must be the column names, and one of them must be Name.'};
+  if(rows.length>2001)return {err:'The file has more than 2000 rows. Split it and import it in parts.'};
+  const out=rows.slice(1).map((r,i)=>{const o={_n:i+2};keys.forEach((k,j)=>{if(k&&o[k]===undefined)o[k]=r[j]==null?'':String(r[j]);});return o;});
+  return {rows:out,hasOpening:keys.indexOf('openingBalance')>=0,hasBalance:keys.indexOf('balanceCol')>=0};
+}
+// A money figure that may be negative: K1,200.50  1 200,50  -500  (500). {v:null} = empty, {err:true} = not a number.
+function _ctImpNum(raw){
+  let t=String(raw==null?'':raw).trim(); if(t==='')return {v:null};
+  let neg=false;
+  if(/^\(.*\)$/.test(t)){neg=true;t=t.slice(1,-1);}
+  if(/^-/.test(t.replace(/^[^\d\-.,]*/,'')))neg=true;
+  t=t.replace(/[^\d.,]/g,'');
+  if(!/\d/.test(t))return {err:true};
+  if(t.indexOf(',')>=0&&t.indexOf('.')>=0){ if(t.lastIndexOf(',')>t.lastIndexOf('.'))t=t.replace(/\./g,'').replace(',','.'); else t=t.replace(/,/g,''); }
+  else if(t.indexOf(',')>=0){ if(/^\d+,\d{1,2}$/.test(t))t=t.replace(',','.'); else t=t.replace(/,/g,''); }
+  const n=Number(t);
+  if(!isFinite(n)||n>1e12)return {err:true};
+  return {v:_ctR2(neg?-n:n)};
+}
+// 2026-12-19 or 19/12/2026 (also . and -) as YYYY-MM-DD; '' for empty; null for a date that is not one.
+function _ctImpDate(raw){
+  const s=String(raw==null?'':raw).trim(); if(!s)return '';
+  let m=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s), y, mo, d;
+  if(m){y=+m[1];mo=+m[2];d=+m[3];}
+  else if((m=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/.exec(s))){d=+m[1];mo=+m[2];y=+m[3];}
+  else return null;
+  const dt=new Date(y,mo-1,d);
+  if(dt.getFullYear()!==y||dt.getMonth()!==mo-1||dt.getDate()!==d)return null;
+  return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+}
+// A payment terms code from a code or its words ("Net 30 days" or 30days); '' = empty, null = not one this contact type has.
+function _ctImpTerms(raw,type){
+  const n=x=>String(x==null?'':x).toLowerCase().replace(/[^a-z0-9]/g,''), v=n(raw);
+  if(!v)return '';
+  const list=type==='customer'?_CT_TERMS_CUST.filter(t=>t[0]):Object.keys(_CT_TERMS_SUP).map(k=>[k,_CT_TERMS_SUP[k]]);
+  const hit=list.find(t=>n(t[0])===v||n(t[1])===v);
+  return hit?hit[0]:null;
+}
+// One imported row as a contact (without id), or {err}. warns = the fields that could not be read (kept as typed or left empty).
+function _ctImpBuild(r,defType){
+  const warns=[];
+  let type=String(r.type==null?'':r.type).trim().toLowerCase();
+  if(!type)type=defType;
+  else if(/^(cust|client)/.test(type))type='customer';
+  else if(/^(sup|vend)/.test(type))type='supplier';
+  else return {err:'Type "'+String(r.type).trim()+'" is not Customer or Supplier'};
+  const name=String(r.name==null?'':r.name).replace(/\s+/g,' ').trim();
+  if(!name)return {err:'No name'};
+  if(name.length>120)return {err:'The name is longer than 120 characters'};
+  const c={type,name,phone:'',email:'',address:'',notes:''};
+  const txt=(k,max)=>{const v=String(r[k]==null?'':r[k]).trim();if(v)c[k]=v.slice(0,max||200);};
+  txt('businessName',120);txt('contactPerson',120);txt('address',200);txt('deliveryAddress',200);txt('taxNumber',60);txt('notes',1000);
+  const ph=String(r.phone==null?'':r.phone).trim(), pt=ph?_ctPhoneTidy(ph):{ok:true,value:'',digits:''};
+  if(ph){ if(pt.ok)c.phone=pt.value; else{c.phone=ph.slice(0,60);warns.push('phone');} }
+  const wa=String(r.whatsapp==null?'':r.whatsapp).trim();
+  if(wa){const t=_ctPhoneTidy(wa); if(t.ok){ if(!(pt.ok&&pt.digits&&t.digits===pt.digits))c.whatsapp=t.value; } else{c.whatsapp=wa.slice(0,60);warns.push('WhatsApp');}}
+  const em=String(r.email==null?'':r.email).trim();
+  if(em){const t=_ctEmailTidy(em); if(t.ok)c.email=t.value; else{c.email=em.slice(0,120);warns.push('email');}}
+  const ob=(r.openingBalance!==undefined&&String(r.openingBalance).trim()!=='')?r.openingBalance:r.balanceCol;   // a file with only a Balance column: that figure is the opening balance
+  const nb=_ctImpNum(ob);
+  if(nb.err)return {err:'The opening balance "'+String(ob).trim()+'" is not a number'};
+  c.openingBalance=nb.v==null?0:nb.v;
+  const od=_ctImpDate(r.openingDate);
+  if(od===null||(od&&od>today())){warns.push('opening date');c.openingDate='';} else c.openingDate=od;
+  if(type==='customer'){
+    if(/^wholesale/i.test(String(r.priceLevel==null?'':r.priceLevel).trim()))c.priceLevel='wholesale';
+    const cl=_ctImpNum(r.creditLimit);
+    if(cl.err||(cl.v!=null&&cl.v<0))warns.push('credit limit'); else if(cl.v!=null)c.creditLimit=cl.v;
+  }
+  const tm=_ctImpTerms(r.paymentTerms,type);
+  if(tm===null)warns.push('payment terms'); else if(tm)c.paymentTerms=tm;
+  if(type==='supplier'){
+    txt('category',80);txt('bankDetails',300);
+    const lts=String(r.leadTimeDays==null?'':r.leadTimeDays).trim();
+    if(lts!==''){const lt=Number(lts); if(isFinite(lt)&&lt>=0&&lt<=365)c.leadTimeDays=Math.round(lt); else warns.push('lead time');}
+    const rts=String(r.rating==null?'':r.rating).trim();
+    if(rts!==''){const rt=Number(rts); if(isFinite(rt)&&rt>=1&&rt<=5)c.rating=Math.round(rt); else warns.push('rating');}
+  }
+  if(/^archiv/i.test(String(r.status==null?'':r.status).trim()))c.archived=true;
+  c.createdAt=_ctImpDate(r.createdAt)||today();
+  return {c,warns};
+}
+// END CONTACT IMPORT
+let _CT_IMP=null;
+function _ctImpPrepare(rows,label,defType){
+  const existing=(DATA.contacts||[]).filter(c=>c&&!c.mergedInto), seen=[], items=[];
+  rows.forEach(r=>{
+    const b=_ctImpBuild(r,defType), it={n:r._n,err:b.err||'',c:b.c,warns:b.warns||[],dups:[]};
+    if(!it.err){ it.dups=_ctFindDuplicates({type:it.c.type,name:it.c.name,phone:it.c.phone},existing.concat(seen)); seen.push(it.c); }
+    items.push(it);
+  });
+  _CT_IMP={items,label,defType,addDups:false};
+}
+function _ctImpRoom(){let k=0;while(k<5000&&!isAtCap('contacts',(DATA.contacts||[]).length+k))k++;return k;}
+const _CT_WARN_TXT={phone:'kept as typed (no Call or WhatsApp button until fixed)',WhatsApp:'kept as typed (no WhatsApp button until fixed)',email:'kept as typed (no Email button until fixed)'};
+function _ctImpPaint(){
+  const S=_CT_IMP, el=document.getElementById('ct-imp-body'); if(!S||!el)return;
+  const bad=S.items.filter(i=>i.err), ok=S.items.filter(i=>!i.err), dup=ok.filter(i=>i.dups.length), fresh=ok.filter(i=>!i.dups.length);
+  const toAdd=fresh.concat(S.addDups?dup:[]), room=_ctImpRoom(), n=Math.min(toAdd.length,room);
+  const wc={}; ok.forEach(i=>i.warns.forEach(w=>{wc[w]=(wc[w]||0)+1;}));
+  const dupLine=i=>{const d=i.dups[0];return '<li>'+esc(i.c.name)+' · '+esc(d.c.name||'')+(d.sameName&&d.samePhone?' has the same name and phone':d.sameName?' has the same name':' has the same phone')+'</li>';};
+  el.innerHTML=`
+    <div class="ci-hint" style="margin:0 0 10px">From ${esc(S.label)}: ${S.items.length} row${S.items.length===1?'':'s'}.</div>
+    <div class="sp-fig" role="group" aria-label="Import summary">
+      <div class="sp-tile"><div class="sp-tv gn">${fresh.length}</div><div class="sp-tl">Ready to add</div></div>
+      <div class="sp-tile"><div class="sp-tv ${dup.length?'am':''}">${dup.length}</div><div class="sp-tl">Look like duplicates</div></div>
+      <div class="sp-tile"><div class="sp-tv ${bad.length?'rd':''}">${bad.length}</div><div class="sp-tl">Cannot be added</div></div>
+    </div>
+    ${dup.length?`<label style="display:flex;gap:10px;align-items:flex-start;margin:12px 0 6px;font-size:16px;color:var(--text)"><input type="checkbox" ${S.addDups?'checked':''} onchange="_ctImpDup(this.checked)" style="width:22px;height:22px;flex-shrink:0;margin-top:2px"/><span>Add the ${dup.length} possible duplicate${dup.length===1?'':'s'} too. They are skipped otherwise.</span></label><ul class="ci-hint" style="margin:0 0 8px 18px">${dup.slice(0,5).map(dupLine).join('')}${dup.length>5?`<li>and ${dup.length-5} more</li>`:''}</ul>`:''}
+    ${bad.length?`<div class="ci-hint" style="margin:10px 0 4px">Left out:</div><ul class="ci-hint" style="margin:0 0 8px 18px">${bad.slice(0,6).map(i=>`<li>Row ${i.n}: ${esc(i.err)}</li>`).join('')}${bad.length>6?`<li>and ${bad.length-6} more</li>`:''}</ul>`:''}
+    ${Object.keys(wc).length?`<div class="ci-hint" style="margin:10px 0 4px">Could not be read:</div><ul class="ci-hint" style="margin:0 0 8px 18px">${Object.keys(wc).map(w=>`<li>${wc[w]} ${esc(w)}${wc[w]===1?'':'s'}: ${_CT_WARN_TXT[w]||'left empty'}</li>`).join('')}</ul>`:''}
+    ${n<toAdd.length?`<div class="ci-hint" style="color:var(--amber)">Your plan allows ${room} more contact${room===1?'':'s'}, so only the first ${room} will be added.</div>`:''}
+    <div id="ct-imp-err" style="color:var(--red);font-size:17px;display:none;margin:8px 0"></div>
+    <div class="mact">
+      <button class="btn bo" onclick="openContactImport()">Back</button>
+      <button class="btn bg" ${n?'':'disabled'} onclick="ctImpCommit()">${n?'Add '+n+' contact'+(n===1?'':'s'):'Nothing to add'}</button>
+    </div>`;
+}
+function _ctImpDup(on){if(_CT_IMP){_CT_IMP.addDups=!!on;_ctImpPaint();}}
+function ctImpCommit(){
+  const S=_CT_IMP; if(!S)return;
+  if(!hasFeature('contacts_edit')){closeModal();showUpgradePrompt('contacts_edit');return;}
+  const ok=S.items.filter(i=>!i.err), pick=ok.filter(i=>!i.dups.length).concat(S.addDups?ok.filter(i=>i.dups.length):[]).sort((a,b)=>a.n-b.n);
+  const room=_ctImpRoom(), use=pick.slice(0,room), t=Date.now(), by=(USER||{}).username||'';
+  if(!use.length){const e=document.getElementById('ct-imp-err');if(e){e.textContent='Nothing to add.';e.style.display='block';}return;}
+  const adds=use.map((i,k)=>{const c={...i.c,id:'c'+(t+k)}; if(c.archived){c.archivedAt=today();c.archivedBy=by;} return c;});
+  updateData(d=>({...d,contacts:[...(d.contacts||[]),...adds]}));
+  const skipped=S.items.length-adds.length;
+  logAuditEvent('CREATE','Contact import',`${adds.length} contact${adds.length===1?'':'s'} from ${S.label}${skipped?' · '+skipped+' not added (duplicates, problems or plan limit)':''}`);
+  _CT_IMP=null;
+  closeModal();
+  showToast('Imported '+adds.length+' contact'+(adds.length===1?'':'s')+(skipped?' ('+skipped+' not added)':'')+'.',6000);
+}
+function openContactImport(){
+  if(!hasFeature('contacts_edit')){showUpgradePrompt('contacts_edit');return;}
+  if(isAtCap('contacts',(DATA.contacts||[]).length)){showCapReachedPrompt('contacts','Contacts');return;}
+  const pick=!!(window.isSecureContext&&navigator.contacts&&window.ContactsManager&&navigator.contacts.select);
+  openModal(`
+    <div class="mtitle">Import contacts</div>
+    <div id="ct-imp-body">
+      <div class="ci-hint" style="margin:0 0 12px">Add many contacts at once from a CSV file${pick?' or from this phone\'s contacts':''}. You see a preview before anything is added.</div>
+      <div class="fw"><div class="fl">Rows with no Type are added as</div>
+        <select class="fi" id="ct-imp-type"><option value="customer">Customer</option><option value="supplier">Supplier</option></select></div>
+      <div class="fw"><div class="fl">CSV file</div><input type="file" id="ct-imp-file" accept=".csv,.txt,text/csv,text/plain" class="fi" style="padding:9px" onchange="_ctImpFile(this)"/>
+        <div class="ci-hint">Made in Excel or Google Sheets? Save it as CSV first. Columns: Name is needed; Type, Phone, WhatsApp, Email, Address, Opening balance and the rest are optional. Export CSV from this tab gives a file in the same shape.</div></div>
+      ${pick?`<button type="button" class="btn bo" style="width:100%;margin-bottom:10px" onclick="_ctImpPick()">${dbIc('users')}<span>Choose from this phone's contacts</span></button>`:''}
+      <div id="ct-imp-err" style="color:var(--red);font-size:17px;display:none;margin:8px 0"></div>
+      <div class="mact">
+        <button class="btn bo" onclick="closeModal()">Cancel</button>
+        <button class="btn bo" onclick="ctImpTemplate()">${dbIc('download')}<span>Blank template</span></button>
+      </div>
+    </div>`);
+}
+function _ctImpErr(msg){const e=document.getElementById('ct-imp-err');if(e){e.textContent=msg;e.style.display='block';}}
+async function _ctImpFile(inp){
+  const f=inp&&inp.files&&inp.files[0]; if(!f)return;
+  const dt=(document.getElementById('ct-imp-type')||{}).value==='supplier'?'supplier':'customer';
+  if(/\.xlsx?$/i.test(f.name)){_ctImpErr('That is an Excel file. Open it and use Save as, CSV, then choose the CSV file.');inp.value='';return;}
+  if(f.size>2*1024*1024){_ctImpErr('That file is over 2 MB. Split it and import it in parts.');inp.value='';return;}
+  let text='';
+  try{ text=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result||''));r.onerror=()=>rej(r.error);r.readAsText(f);}); }
+  catch(e){_ctImpErr('The file could not be read.');return;}
+  const P=_ctImpRowsFromCsv(text);
+  if(P.err){_ctImpErr(P.err);inp.value='';return;}
+  _ctImpPrepare(P.rows,f.name,dt);
+  _ctImpPaint();
+}
+function _ctAddrText(a){
+  if(!a)return '';
+  const parts=[].concat(a.addressLine||[],[a.city,a.region,a.country]).map(x=>String(x||'').trim()).filter(Boolean);
+  return parts.join(', ');
+}
+async function _ctImpPick(){
+  const dt=(document.getElementById('ct-imp-type')||{}).value==='supplier'?'supplier':'customer';
+  try{
+    const sel=await navigator.contacts.select(['name','tel','email','address'],{multiple:true});
+    if(!sel||!sel.length)return;
+    const rows=sel.map((x,i)=>{
+      const tel=(x.tel||[]).map(v=>String(v).trim()).filter(Boolean);
+      return {_n:i+1,name:(x.name||[])[0]||'',phone:tel[0]||'',email:(x.email||[])[0]||'',address:_ctAddrText((x.address||[])[0]),notes:tel.length>1?'Other numbers: '+tel.slice(1).join(', '):''};
+    });
+    _ctImpPrepare(rows,'this phone\'s contacts',dt);
+    _ctImpPaint();
+  }catch(e){
+    if(e&&e.name==='AbortError')return;
+    _ctImpErr('The phone would not share its contacts'+(e&&e.message?': '+e.message:'.'));
+  }
+}
+function ctImpTemplate(){
+  const ex=[{type:'Customer',name:'Mary Banda',businessName:'Banda Groceries',phone:'0977 123 456',address:'Kasama',openingBalance:'0',creditLimit:'500',paymentTerms:'30days',status:'Active'},{type:'Supplier',name:'Kasama Millers',phone:'0966 000 111',openingBalance:'-1500',openingDate:today(),category:'Grain',paymentTerms:'14days',leadTimeDays:'3',status:'Active'}];
+  const rows=[_csvRow(_CT_COLS.map(x=>x[0]))].concat(ex.map(o=>_csvRow(_CT_COLS.map(([h,k])=>o[k]===undefined?'':o[k]))));
+  _csvDownload(rows,'Contacts_import_template.csv');
+}
+// ── MERGE ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Which old ids belong to which kept contact (the ledger index, the linked-record count and the till all read this).
+function _ctAliasMap(){
+  const m=new Map();
+  (DATA.contacts||[]).forEach(c=>{ if(c&&Array.isArray(c.mergedFrom))c.mergedFrom.forEach(o=>m.set(String(o),String(c.id))); });
+  return m;
+}
+function _ctNameOf(id){const x=(DATA.contacts||[]).find(y=>y&&String(y.id)===String(id));return x?x.name:'(deleted contact)';}
+function _ctHoldsMerged(c){return !!(c&&Array.isArray(c.mergedFrom)&&c.mergedFrom.length);}
+let _CT_MG=null;
+function _ctMgCandidates(k){
+  return (DATA.contacts||[]).filter(x=>x&&String(x.id)!==String(k.id)&&x.type===k.type&&!x.archived&&!x.mergedInto&&!_ctHoldsMerged(x)).sort((a,b)=>_ctCmp(a.name,b.name));
+}
+function openContactMerge(keepId,dupId){
+  if(!requireAdmin('merge contacts'))return;
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(keepId)); if(!k)return;
+  if(k.archived||k.mergedInto){appAlert('Restore '+k.name+' first. An archived or merged contact cannot be the one that is kept.');return;}
+  if(_ctOpening(k).legacy){appAlert('Open the app again so every balance is updated first, then merge.');return;}
+  const cands=_ctMgCandidates(k);
+  if(!cands.length){appAlert('There is no other '+k.type+' to merge with '+k.name+'.');return;}
+  _CT_MG={keep:String(k.id),dup:dupId?String(dupId):''};
+  openModal(`
+    <div class="mtitle">Merge contacts</div>
+    <div class="ci-hint" style="margin:0 0 12px">Keep <b style="color:var(--white)">${esc(k.name)}</b>. Choose the ${k.type} that is the same person or business. Its records, payments and balance move to ${esc(k.name)}. Its details fill any empty ones. It is archived, not deleted, and you can undo the merge from ${esc(k.name)}'s page.</div>
+    <div class="fw"><div class="fl">Merge this ${k.type} into ${esc(k.name)}</div>
+      <select class="fi" id="ct-mg-dup" onchange="_ctMgPick(this.value)"><option value="">Choose…</option>${cands.map(x=>`<option value="${esc(String(x.id))}"${String(x.id)===_CT_MG.dup?' selected':''}>${esc(x.name)}${x.phone?' · '+esc(x.phone):''}</option>`).join('')}</select></div>
+    <div id="ct-mg-pv"></div>
+    <div id="ct-mg-err" style="color:var(--red);font-size:17px;display:none;margin:8px 0"></div>
+    <div class="mact">
+      <button class="btn bo" onclick="openContactPage('${esc(String(k.id))}')">Cancel</button>
+      <button class="btn bg" id="ct-mg-go" onclick="ctMergeGo()">Merge</button>
+    </div>`);
+  _ctMgPaint();
+}
+function _ctMgPick(v){if(_CT_MG){_CT_MG.dup=String(v||'');_ctMgPaint();}}
+function _ctMgPaint(){
+  const S=_CT_MG, pv=document.getElementById('ct-mg-pv'); if(!S||!pv)return;
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===S.keep), d=S.dup?(DATA.contacts||[]).find(x=>x&&String(x.id)===S.dup):null;
+  if(!k||!d){pv.innerHTML='';return;}
+  const bk=_ctBalOf(k), bd=_ctBalOf(d), uk=_contactUsage(k.id).total, ud=_contactUsage(d.id).total;
+  pv.innerHTML=`<dl class="mf-l"><div><dt>${esc(d.name)}</dt><dd>${ud} linked record${ud===1?'':'s'} · ${_ctBal(bd)}</dd></div><div><dt>${esc(k.name)}</dt><dd>${uk} linked record${uk===1?'':'s'} · ${_ctBal(bk)}</dd></div><div><dt>After the merge</dt><dd><b>${esc(k.name)}</b>: ${uk+ud} record${uk+ud===1?'':'s'} · ${_ctBal(_ctR2(bk+bd))}</dd></div></dl>
+    <button type="button" class="btn bo bsm" onclick="ctMergeSwap()">Keep ${esc(d.name)} instead</button>`;
+}
+function ctMergeSwap(){const S=_CT_MG; if(S&&S.dup)openContactMerge(S.dup,S.keep);}
+function ctMergeGo(){
+  const S=_CT_MG, err=document.getElementById('ct-mg-err');
+  if(!S||!S.dup){if(err){err.textContent='Choose the contact to merge first.';err.style.display='block';}return;}
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===S.keep), d=(DATA.contacts||[]).find(x=>x&&String(x.id)===S.dup); if(!k||!d)return;
+  requireAdminPassword('merge "'+d.name+'" into "'+k.name+'"',()=>_ctMergeCommit(S.keep,S.dup));
+}
+function _ctMergeCommit(kid,did){
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(kid)), d=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(did));
+  if(!k||!d||k.type!==d.type||k.archived||d.archived||k.mergedInto||d.mergedInto||_ctHoldsMerged(d)||_ctOpening(k).legacy||_ctOpening(d).legacy){appAlert('These contacts changed while the password box was open, so nothing was merged. Try again.');return;}
+  const me=(USER||{}).username||'', bk=_ctBalOf(k), bd=_ctBalOf(d), want=_ctR2(bk+bd), recs=_contactUsage(k.id).total+_contactUsage(d.id).total;
+  const prevOp={openingBalance:k.openingBalance,openingDate:k.openingDate||'',openingAt:k.openingAt||0};
+  const nk={...k}, filled=[];
+  ['businessName','contactPerson','phone','whatsapp','email','address','deliveryAddress','taxNumber','category','bankDetails','paymentTerms'].forEach(f=>{ if(!String(nk[f]==null?'':nk[f]).trim()&&String(d[f]==null?'':d[f]).trim()){nk[f]=d[f];filled.push(f);} });
+  if(!nk.priceLevel&&d.priceLevel)nk.priceLevel=d.priceLevel;
+  if(nk.creditLimit==null&&d.creditLimit!=null)nk.creditLimit=d.creditLimit;
+  if(!(Number(nk.leadTimeDays)>0)&&Number(d.leadTimeDays)>0)nk.leadTimeDays=d.leadTimeDays;
+  if(!(Number(nk.rating)>0)&&Number(d.rating)>0)nk.rating=d.rating;
+  const dn=String(d.notes||'').trim();
+  if(dn&&String(nk.notes||'').indexOf(dn)<0)nk.notes=(String(nk.notes||'').trim()?String(nk.notes).trim()+'\n':'')+'Merged from '+d.name+': '+dn;
+  nk.mergedFrom=(Array.isArray(k.mergedFrom)?k.mergedFrom:[]).concat([String(d.id)]);
+  nk.mergeUndo={dupId:String(d.id),prev:prevOp,at:Date.now(),by:me};
+  const nd={...d,archived:true,archivedAt:today(),archivedBy:me,mergedInto:String(k.id)};
+  updateData(dd=>({...dd,contacts:(dd.contacts||[]).map(x=>String(x.id)===String(k.id)?nk:String(x.id)===String(d.id)?nd:x)}));
+  // the opening balance that makes the combined balance the two balances added together, under this contact's own cut-off
+  const cur=(DATA.contacts||[]).find(x=>String(x.id)===String(k.id));
+  const rows=_ctLedger({...cur,openingBalance:0}).balance, newOpen=_ctR2(want-rows);
+  updateData(dd=>({...dd,contacts:(dd.contacts||[]).map(x=>String(x.id)===String(k.id)?{...x,openingBalance:newOpen}:x)}));
+  const done=(DATA.contacts||[]).find(x=>String(x.id)===String(k.id)), got=_ctBalOf(done);
+  if(Math.abs(got-want)>0.005){
+    _ctUnmergeCore(k.id);
+    appAlert('The merge was undone because the balances did not add up ('+_ctBal(got)+' instead of '+_ctBal(want)+'). Nothing was changed. Please tell support.');
+    return;
+  }
+  logAuditEvent('EDIT','Contact merge',`${d.name} merged into ${k.name} · ${recs} records · balances ${_ctBal(bk)} + ${_ctBal(bd)} = ${_ctBal(want)}${filled.length?' · filled: '+filled.join(', '):''}`);
+  closeModal();
+  showToast('Merged '+d.name+' into '+k.name+'.',6000);
+  openContactPage(k.id);
+}
+function _ctUnmergeCore(kid){
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(kid));
+  if(!k||!k.mergeUndo)return false;
+  const u=k.mergeUndo, dupId=String(u.dupId);
+  updateData(dd=>({...dd,contacts:(dd.contacts||[]).map(x=>{
+    if(String(x.id)===String(kid)){
+      const n={...x}; delete n.mergeUndo;
+      n.mergedFrom=(Array.isArray(x.mergedFrom)?x.mergedFrom:[]).filter(o=>String(o)!==dupId); if(!n.mergedFrom.length)delete n.mergedFrom;
+      n.openingBalance=u.prev.openingBalance; n.openingDate=u.prev.openingDate||'';
+      if(u.prev.openingAt)n.openingAt=u.prev.openingAt; else delete n.openingAt;
+      return n;
+    }
+    if(String(x.id)===dupId){const n={...x}; delete n.archived; delete n.archivedAt; delete n.archivedBy; delete n.mergedInto; return n;}
+    return x;
+  })}));
+  return true;
+}
+function ctUnmerge(kid){
+  if(!requireAdmin('undo a merge'))return;
+  const k=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(kid)); if(!k||!k.mergeUndo)return;
+  const dn=_ctNameOf(k.mergeUndo.dupId);
+  requireAdminPassword('undo the merge of "'+dn+'" into "'+k.name+'"',()=>{
+    const now=(DATA.contacts||[]).find(x=>x&&String(x.id)===String(kid));
+    if(!now||!now.mergeUndo)return;
+    if(_ctUnmergeCore(kid)){
+      logAuditEvent('EDIT','Contact merge',`Undone: ${dn} separated from ${now.name} · opening balance back to ${_ctBal(now.mergeUndo.prev.openingBalance)}`);
+      showToast('Merge undone: '+dn+' is a contact again.',6000);
+      openContactPage(kid);
+    }
+  });
+}
+// Pairs of active contacts of the same type with the same name or the same phone.
+function _ctDupPairs(){
+  const keys=(DATA.contacts||[]).filter(c=>c&&!c.archived&&!c.mergedInto).map(c=>({c,nk:_ctNameKey(c.name),pd:c.phone?_ctPhoneDigits(c.phone):''})), pairs=[];
+  for(let i=0;i<keys.length;i++)for(let j=i+1;j<keys.length;j++){
+    const x=keys[i], y=keys[j]; if(x.c.type!==y.c.type)continue;
+    const sn=!!x.nk&&x.nk===y.nk, sp=!!x.pd&&x.pd===y.pd;
+    if(!(sn||sp))continue;
+    if(_ctHoldsMerged(x.c)&&_ctHoldsMerged(y.c))continue;   // neither could be merged into the other
+    pairs.push({a:x.c,b:y.c,sn,sp});
+    if(pairs.length>=60)return pairs;
+  }
+  return pairs;
+}
+function openContactDuplicates(){
+  if(!requireAdmin('merge contacts'))return;
+  const pairs=_ctDupPairs();
+  const row=p=>{
+    let keep=p.a, dup=p.b;
+    if(_ctHoldsMerged(p.b)&&!_ctHoldsMerged(p.a)){keep=p.b;dup=p.a;}
+    else if(!_ctHoldsMerged(p.a)&&_contactUsage(p.b.id).total>_contactUsage(p.a.id).total){keep=p.b;dup=p.a;}   // keep the one with more records
+    const why=p.sn&&p.sp?'same name and phone':p.sn?'same name':'same phone';
+    return `<div class="sp-row"><div class="sp-rt"><div class="sp-r1"><b>${esc(keep.name)}</b> and <b>${esc(dup.name)}</b></div><div class="sp-r2">${esc(keep.type)} · ${why} · ${_ctBal(_ctBalOf(keep))} / ${_ctBal(_ctBalOf(dup))}</div></div><button type="button" class="btn bo bsm" onclick="openContactMerge('${esc(String(keep.id))}','${esc(String(dup.id))}')">Merge…</button></div>`;
+  };
+  openModal(`
+    <div class="mtitle">Possible duplicates</div>
+    ${pairs.length?`<div class="ci-hint" style="margin:0 0 10px">${pairs.length}${pairs.length>=60?' or more':''} pair${pairs.length===1?'':'s'} with the same name or phone. Merge keeps the first name shown.</div>${pairs.map(row).join('')}`:`<div class="ct-empty">${dbIc('check')}<div class="ct-empty-t">No duplicates found</div><div class="ct-empty-h">No two contacts of the same type share a name or a phone number.</div></div>`}
+    <div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div>`);
 }
 
 // ══════════════════════════════════════════════════════════
