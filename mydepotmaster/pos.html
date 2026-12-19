@@ -668,7 +668,8 @@ const isCashier=()=>!!USER&&String(USER.role)==='cashier';   // till roadmap ste
 // Reconnect cloud box), because a cashier login has no Settings in the main app. The password is scrambled with a key that stays on this phone (AES-GCM, non-extractable).
 const KC_PREF='mdm_keepcloud:';
 const kcName=()=>String((USER&&USER.username)||'').trim().toLowerCase();
-const kcOn=()=>{try{return localStorage.getItem(KC_PREF+kcName())==='1';}catch{return false;}};
+const kcOn=()=>{try{return localStorage.getItem(KC_PREF+kcName())!=='0';}catch{return true;}};   // v0.5.7: ON unless the person turned it off ('0')
+const kcHas=()=>{try{return localStorage.getItem('mdm_keepcloud_has:'+kcName())==='1';}catch{return false;}};
 const kcOk=()=>!!(window.crypto&&crypto.subtle&&window.indexedDB);
 const kcDb=()=>new Promise((res,rej)=>{const q=indexedDB.open('mdm_keepcloud_db',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});
 async function kcGet(k){const db=await kcDb();return new Promise((res,rej)=>{const g=db.transaction('k').objectStore('k').get(k);g.onsuccess=()=>res(g.result);g.onerror=()=>rej(g.error);});}
@@ -681,9 +682,10 @@ async function kcTillSave(pw){
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(name)},key,new TextEncoder().encode(pw));
   await kcPut('cred:'+name,{iv,ct});
-  localStorage.setItem(KC_PREF+name,'1');
+  localStorage.setItem(KC_PREF+name,'1');localStorage.setItem('mdm_keepcloud_has:'+name,'1');
 }
-async function kcTillOff(){const n=kcName();try{localStorage.removeItem(KC_PREF+n);}catch{}try{await kcDel('cred:'+n);}catch{}}
+async function kcTillForget(){const n=kcName();try{localStorage.removeItem('mdm_keepcloud_has:'+n);}catch{}try{await kcDel('cred:'+n);}catch{}}   // drops the saved password only
+async function kcTillOff(){const n=kcName();try{localStorage.setItem(KC_PREF+n,'0');}catch{}await kcTillForget();}   // the person turned it off: remembered, because the default is on
 let _kcP=null;
 function kcTillSignIn(){
   if(_kcP)return _kcP;
@@ -697,7 +699,7 @@ function kcTillSignIn(){
       return (await firebase.auth().signInWithEmailAndPassword(name+'@'+AUTH_DOMAIN,pw)).user;
     }catch(e){
       const c=e&&e.code;
-      if(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials'||c==='auth/user-not-found')kcTillOff();   // the password changed elsewhere: stop trying, ask normally
+      if(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials'||c==='auth/user-not-found')kcTillForget();   // the password changed elsewhere: drop it, stop trying, ask normally
       return null;
     }
   })();
@@ -705,7 +707,7 @@ function kcTillSignIn(){
   return _kcP;
 }
 async function logout(){
-  try{const n=String((USER&&USER.username)||'').trim().toLowerCase();if(n){const q=indexedDB.open('mdm_keepcloud_db',1);q.onsuccess=()=>{try{q.result.transaction('k','readwrite').objectStore('k').delete('cred:'+n);}catch(e){}};}}catch(e){}   // v0.5.5: signing out removes the saved cloud password
+  try{const n=String((USER&&USER.username)||'').trim().toLowerCase();if(n){try{localStorage.removeItem('mdm_keepcloud_has:'+n);}catch(e){}const q=indexedDB.open('mdm_keepcloud_db',1);q.onsuccess=()=>{try{q.result.transaction('k','readwrite').objectStore('k').delete('cred:'+n);}catch(e){}};}}catch(e){}   // v0.5.5: signing out removes the saved cloud password
   yCancelAll();   // v0.3.250
   parkOnExit();
   try{sessionStorage.removeItem(SESSION_KEY);}catch{}
@@ -769,7 +771,7 @@ function reconnectCloud(){
     ok.disabled=false;ok.textContent='Connect';
     if(!CLOUDOVL)return;                              // cancelled while connecting
     if(msg){err.textContent=msg;inp.value='';inp.focus();return;}
-    if(kk.checked&&!kcOn()){try{await kcTillSave(pw);}catch{}}   // v0.5.6
+    if(kk.checked){if(!kcHas()){try{await kcTillSave(pw);}catch{}}}else if(kcOn()){await kcTillOff();}   // v0.5.6; on by default since v0.5.7: ticked = saved, unticked = off
     closeCloud();cloudPill();setupTill();syncAll();paintSales();
   }
   ok.onclick=submit;
@@ -1356,11 +1358,12 @@ function renderSettings(){
   b.append(pw);
   // v0.5.6: keep the cloud connected (a cashier has no Settings in the main app, so the switch lives here)
   b.append(el('div','st-h','Keep cloud connected'));
-  b.append(el('div','st-n','Saves your password on this phone only, scrambled with a key that stays on this phone, so the till reconnects to the cloud by itself and sales keep uploading. Anyone who can use this till while you are signed in could use it, so leave it off on a shared phone. Logging out removes it.'));
+  b.append(el('div','st-n','On by default. Saves your password on this phone only, scrambled with a key that stays on this phone, so the till reconnects to the cloud by itself and sales keep uploading. Anyone who can use this till while you are signed in could use it, so turn it off on a shared phone. Logging out removes it; it is saved again the next time you sign in with your password.'));
   if(kcOk()){
     const kr=el('label','st-chk'),kb=el('input','',null,{type:'checkbox'});kb.checked=kcOn();kr.append(kb,el('span','','Keep cloud connected on this phone'));
     kb.onchange=async()=>{if(kb.checked){SETVIEW='kc';renderSettings();}else{await kcTillOff();SETNOTE='Saved password removed.';renderSettings();}};
     b.append(kr);
+    if(kcOn()&&!kcHas())b.append(el('div','st-n','Your password is saved the next time you sign in with it, or reconnect with it.'));
   }else b.append(el('div','st-n','This phone cannot store it safely, so this switch is not available.'));
   // v0.5.6: customers come from the main app on this phone; this fetches the newest list
   b.append(el('div','st-h','Customers'));

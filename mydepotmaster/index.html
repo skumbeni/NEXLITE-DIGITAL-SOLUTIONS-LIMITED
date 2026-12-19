@@ -4833,7 +4833,7 @@ async function _getIdToken(forceRefresh) {
     if (typeof firebase === 'undefined' || !firebase.auth) return null;
     let user = firebase.auth().currentUser;
     if (!user && USER && Date.now() >= _authWaitGaveUpUntil) {
-      const kc = _kcOn(USER.username);   // v0.5.5: with a saved password there is no reason to wait 8 s for a restore that is not coming
+      const kc = _kcOn(USER.username) && _kcHas(USER.username);   // v0.5.5: with a saved password there is no reason to wait 8 s for a restore that is not coming
       const deadline = Date.now() + (kc ? 2000 : 8000);
       while (!user && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, 250));
@@ -8786,7 +8786,7 @@ function copyNum(num) {
 // requests and serve the cached shell when the device is offline.
 // The blob-URL SW trick is removed — it cannot intercept navigate requests
 // on Android Chrome, which is why the app previously failed offline.
-const SW_VERSION  = 'v0.5.6';
+const SW_VERSION  = 'v0.5.7';
 
 // ── MEDIAN UPDATE HANDLER ────────────────────────────────────────────────────
 // Problem: Median's webview caches the HTML shell itself, so when a new version
@@ -10581,7 +10581,9 @@ function showAuthorizationDeniedInfo(){
 // Honest limit: while the app is signed in, code running in this app can use the key, so this is for phones the person alone uses.
 const _KC_PREF = 'mdm_keepcloud:', _KC_DB = 'mdm_keepcloud_db', _KC_STORE = 'k';
 function _kcName(u) { return String(u || '').trim().toLowerCase(); }
-function _kcOn(u) { try { return localStorage.getItem(_KC_PREF + _kcName(u)) === '1'; } catch (e) { return false; } }
+function _kcOn(u) { try { return localStorage.getItem(_KC_PREF + _kcName(u)) !== '0'; } catch (e) { return true; } }   // v0.5.7: ON unless the person turned it off (stored as '0')
+const _KC_HAS = 'mdm_keepcloud_has:';   // marker: a saved password exists on this phone for this login
+function _kcHas(u) { try { return localStorage.getItem(_KC_HAS + _kcName(u)) === '1'; } catch (e) { return false; } }
 function _kcSupported() { return !!(window.crypto && crypto.subtle && window.indexedDB); }
 function _kcIdb() { return new Promise((res, rej) => { const q = indexedDB.open(_KC_DB, 1); q.onupgradeneeded = () => q.result.createObjectStore(_KC_STORE); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
 async function _kcGet(k) { const db = await _kcIdb(); return new Promise((res, rej) => { const g = db.transaction(_KC_STORE).objectStore(_KC_STORE).get(k); g.onsuccess = () => res(g.result); g.onerror = () => rej(g.error); }); }
@@ -10595,13 +10597,14 @@ async function _kcSave(u, pw) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: ad }, key, new TextEncoder().encode(pw));
   await _kcPut('cred:' + name, { iv, ct });
+  try { localStorage.setItem(_KC_HAS + name, '1'); } catch (e) {}
 }
 async function _kcLoad(u) {
   const name = _kcName(u), rec = await _kcGet('cred:' + name), key = await _kcGet('key');
   if (!rec || !key) return null;
   try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv, additionalData: new TextEncoder().encode(name) }, key, rec.ct)); } catch (e) { return null; }
 }
-async function _kcForget(u) { try { await _kcDel('cred:' + _kcName(u)); } catch (e) {} }
+async function _kcForget(u) { try { localStorage.removeItem(_KC_HAS + _kcName(u)); } catch (e) {} try { await _kcDel('cred:' + _kcName(u)); } catch (e) {} }
 let _kcBusy = null;
 function _kcSilentSignIn() {   // resolves true when the cloud session is signed in again without asking
   if (_kcBusy) return _kcBusy;
@@ -10617,11 +10620,10 @@ async function _kcDoSignIn() {
     if (!pw) return false;
     try { await fbAuthSignIn(_authEmailFor(USER.username), pw); }
     catch (e) {
-      if (e && (e.code === 'INVALID_PASSWORD' || e.code === 'EMAIL_NOT_FOUND')) {   // the password changed somewhere else: stop trying and ask normally
-        try { localStorage.removeItem(_KC_PREF + _kcName(USER.username)); } catch (e2) {}
+      if (e && (e.code === 'INVALID_PASSWORD' || e.code === 'EMAIL_NOT_FOUND')) {   // the password changed somewhere else: drop the old one, stop trying and ask normally (the new one is saved at the next password sign-in)
         await _kcForget(USER.username);
         _fbAuthSessionLost = true; updPill();
-        showToast('🔒 Your saved password no longer works, so Keep cloud connected was switched off. Tap to reconnect.', 9000, reconnectCloudSync);
+        showToast('🔒 Your saved password no longer works. Tap to reconnect with your password.', 9000, reconnectCloudSync);
       }
       return false;
     }
@@ -10637,7 +10639,7 @@ function _renderKeepCloudSection() {
     <div class="sh">Keep Cloud Connected</div>
     <div class="card">
       <div style="font-size:17px;color:var(--muted);margin-bottom:12px;line-height:1.7">
-        Saves your password on this phone only, scrambled with a key that stays on this phone, so cloud sync reconnects by itself instead of asking for your password. Anyone who can use this app while you are signed in could use it, so leave it off on a shared or borrowed phone. Signing out removes the saved password.
+        On by default. Saves your password on this phone only, scrambled with a key that stays on this phone, so cloud sync reconnects by itself instead of asking for your password. Anyone who can use this app while you are signed in could use it, so turn it off on a shared or borrowed phone. Signing out removes the saved password; it is saved again the next time you sign in with your password.
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:${on?'14px':'0'}">
         <span style="font-size:17px;color:var(--text)">Keep cloud connected on this phone</span>
@@ -10648,13 +10650,13 @@ function _renderKeepCloudSection() {
         </label>
       </div>
       ${can ? '' : '<div class="err-box" style="margin-top:10px">This phone cannot store it safely, so the switch is not available.</div>'}
-      ${on ? `<div class="ok-msg">✅ On for <strong style="color:var(--white)">${esc(USER.username)}</strong>. Cloud sync reconnects by itself on this phone.</div>` : ''}
+      ${on ? (_kcHas(USER.username) ? `<div class="ok-msg">✅ On for <strong style="color:var(--white)">${esc(USER.username)}</strong>. Cloud sync reconnects by itself on this phone.</div>` : `<div class="ok-msg">On for <strong style="color:var(--white)">${esc(USER.username)}</strong>. Your password is saved the next time you sign in with it, or reconnect with it.</div>`) : ''}
     </div>`;
 }
 function onToggleKeepCloud(checked) {
   if (!USER) return;
   if (!checked) {
-    try { localStorage.removeItem(_KC_PREF + _kcName(USER.username)); } catch (e) {}
+    try { localStorage.setItem(_KC_PREF + _kcName(USER.username), '0'); } catch (e) {}   // v0.5.7: off is remembered, because the default is on
     _kcForget(USER.username);
     showToast('🔒 Keep cloud connected is off. The saved password was removed.');
     renderSettings();
@@ -10747,6 +10749,7 @@ async function _confirmReconnectCloudSync(){
   try {
     await fbAuthSignIn(_authEmailFor(USER.username), pw);
     _fbAuthSessionLost = false;
+    if (_kcOn(USER.username) && !_kcHas(USER.username)) { try { await _kcSave(USER.username, pw); } catch (kce) {} }   // v0.5.7: on by default: a typed password is saved, so the next reconnect is silent
     closeModal();
     showToast('☁ Cloud sync reconnected');
     if (window._subResume) { const _d = window._subResume; window._subResume = null; setTimeout(() => _subReopen(_d), 350); }
@@ -12078,7 +12081,11 @@ async function doLogin(){
     // ─────────────────────────────────────────────────────────────────────────
 
     err.style.display='none';
-    if (_kcOn(userObj.username)) { try { await _kcSave(userObj.username, p); } catch (kce) { console.warn('[MDM] keep-connected save skipped', kce); } }   // v0.5.5
+    if (_kcOn(userObj.username)) {   // v0.5.5, on by default since v0.5.7: a notice the first time, so it is never a surprise
+      const _kcFirst = !_kcHas(userObj.username);
+      try { await _kcSave(userObj.username, p); if (_kcFirst) setTimeout(() => showToast('☁ Cloud stays connected on this phone. Turn it off in Settings > Keep Cloud Connected.', 9000), 1800); }
+      catch (kce) { console.warn('[MDM] keep-connected save skipped', kce); }
+    }
     _enterSession(userObj, 'password');   // v0.3.222: the session start now lives in one place, shared with the stay-signed-in restore and the site switch
   } catch(e) {
     // Catch-all: never leave the button frozen or the user stranded
