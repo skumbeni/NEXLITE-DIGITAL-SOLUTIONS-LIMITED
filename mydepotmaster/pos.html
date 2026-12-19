@@ -1000,7 +1000,7 @@ const HELP_TXT=[
   ['3. Check the cart','Change the quantity or remove a line. Offers the Admin set up are applied by themselves and shown on the line.'],
   ['4. Hold a sale','Tap Hold to park the sale and serve the next customer. Tap Held to bring it back. A discount or wholesale choice is not kept: apply it again.'],
   ['5. Discount or wholesale','Only if the Admin switched them on. A cashier can give a small discount alone. A bigger discount, or a wholesale sale, needs a manager PIN. The manager types the PIN, not you.'],
-  ['6. Charge','Tap Charge and choose how the customer pays: Cash (type what you received, the change is shown), MTN Money or Airtel Money (type the transaction reference), or Card. A sale can be split over several methods. If the customer pays only part, the rest goes on their account.'],
+  ['6. Charge','Tap Charge and choose how the customer pays: Cash (type what you received, the change is shown), MTN Money or Airtel Money (type the transaction reference), or Card. A sale can be split over several methods. If the customer pays only part, the rest goes on their account. A customer can have a credit limit: if the sale would take them over it, or they are set to cash only, a warning shows and you choose whether to go ahead.'],
   ['7. Receipt','The receipt shows after the sale and can be printed. Use the Printer button at the top to choose the printer on this phone, and to switch on the cash drawer if one is plugged into the printer.'],
   ['8. Returns','Tap Returns. A void cancels a whole sale, only in the shift it was made. A refund takes back some or all lines at any time. Both need a reason. An Admin or Manager approves it, anyone else needs a manager PIN. A sale is never edited or deleted.'],
   ['9. Check your day','My sales shows what you sold, and each sale lists the items sold. It opens on today; pick From and To dates, or a quick button such as Yesterday or 30 days, to see your sales for any span of days. Your sales also show in your Profile. Shift then X report shows how the open shift stands and changes nothing.'],
@@ -2540,6 +2540,62 @@ const payReady=S=>!S.over&&(S.rem<=0||(PAY.onAccount&&!!PAY.customer));
 const customers=()=>(DATA.contacts||[]).filter(c=>c&&c.type==='customer'&&c.id).slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
 function fld(label,input){const w=el('label','fld');w.append(el('span','',label),input);return w;}
 
+// BEGIN TILL CREDIT (the tests read everything up to END TILL CREDIT)
+// Contacts step 10 (v0.5.3): a customer can have a CREDIT LIMIT and PAYMENT TERMS (main app: Contacts > Edit). When a sale puts a balance on a customer's account, the till works out what the customer
+// owes NOW and warns if this sale takes them over the limit, or if the customer is set to cash only (terms COD). It is a WARNING: the cashier can still go ahead, and nothing about it is stored on the sale.
+// customerOwes() is the main app's balance for a customer (index.html BEGIN CONTACT LEDGER, _ctLedger), kept to the same rules: the opening balance, plus what is unpaid on each approved credit record counted
+// after the opening (the main books, and this till's own sales and returns), less payments received (plus payments made). A pending, rejected or voided entry never counts. A contact the main app has not
+// updated yet (no openingBalance) is its typed balance. Everything is in ngwee. contacts_test.js compares it with the main app's own balance on the same data. It knows only what this phone holds: a sale
+// another till has not uploaded yet is not in it.
+const _c2=v=>Math.round((Number(v)||0)*100);
+function creditLimitOf(c){
+  if(!c||c.type!=='customer')return null;
+  const v=c.creditLimit;if(v==null||v==='')return null;
+  const n=Number(v);return isFinite(n)&&n>=0?_c2(n):null;
+}
+function creditCashOnly(c){return !!c&&c.type==='customer'&&String(c.paymentTerms==null?'':c.paymentTerms)==='COD';}
+function customerOwes(c){
+  if(c.openingBalance==null)return _c2(c.balance);
+  const D=DATA||{},arr=v=>Array.isArray(v)?v:[],id=String(c.id);
+  const opAt=Number(c.openingAt)||0,opDate=String(c.openingDate||'');
+  const counts=(date,at)=>opAt&&at?at>opAt:(!opDate||String(date||'')>=opDate);
+  const r2=v=>Math.round(Number(v||0)*100)/100;
+  let sum=_c2(c.openingBalance);
+  const add=(x,qty,price,ledger)=>{
+    if(!x||String(x.customerId==null?'':x.customerId)!==id||!isApproved(x)||x.condition==='rejected'||(!ledger&&x._sale))return;
+    const val=r2(Number(qty||0)*Number(price||0)),cs=x.creditStatus||'paid';
+    const paid=cs==='paid'?val:cs==='partial'?Number(x.partialPaid||0):0;
+    if(!counts(x.date,Number(x.enteredAt)||0))return;
+    sum+=Math.round(r2(val-paid)*100);
+  };
+  arr(D.generalIssued).forEach(x=>x&&add(x,x.issued,x.sellingPrice,false));
+  const ci=D.commodityIssued||{};Object.keys(ci).forEach(k=>arr(ci[k]).forEach(x=>x&&add(x,x.issued,x.salePrice,false)));
+  arr(D.maizeIssued).forEach(x=>x&&add(x,x.issued,x.salePrice,false));
+  const R=Sales.issuedRows(SALES_ALL.filter(s=>s&&!s._digest&&String(s.customerId||'')===id),RETS_ALL.filter(r=>r&&String(r.customerId||'')===id));
+  R.gen.forEach(x=>add(x,x.issued,x.sellingPrice,true));
+  Object.keys(R.com).forEach(k=>R.com[k].forEach(x=>add(x,x.issued,x.salePrice,true)));
+  arr(D.contactPayments).forEach(p=>{
+    if(!p||String(p.contactId==null?'':p.contactId)!==id||p.voided||!isApproved(p))return;
+    const n=Number(p.amount),a=Math.round(Math.abs(isFinite(n)?n:0)*100);
+    if(!(a>0)||!counts(p.date,Number(p.enteredAt)||0))return;
+    sum+=p.dir==='out'?a:-a;
+  });
+  return sum;
+}
+// addC = what the sale puts on account, in ngwee. warn = something goes on account AND (it is over the limit OR the customer is cash only).
+function creditCheck(c,addC){
+  const limC=creditLimitOf(c),cash=creditCashOnly(c),nowC=customerOwes(c),add=Math.max(0,Math.round(Number(addC)||0)),after=nowC+add,over=limC!=null&&after>limC;
+  return {limC,cash,nowC,addC:add,afterC:after,over,overC:over?after-limC:0,warn:add>0&&(over||cash)};
+}
+function creditWords(k,name){
+  const m=c=>money(c/100),out=[];
+  if(k.over)out.push(name+(k.nowC>0?' owes '+m(k.nowC)+' now.':k.nowC<0?' has '+m(-k.nowC)+' credit on account.':' owes nothing now.')+' This sale puts '+m(k.addC)+' on account, so the balance would be '+m(k.afterC)+', against a credit limit of '+m(k.limC)+(k.limC===0?' (no credit allowed)':'')+': '+m(k.overC)+' over.');
+  if(k.cash)out.push(name+' is set to cash only (no credit).');
+  return out.join(' ');
+}
+let CREDITASK=false;
+// END TILL CREDIT
+
 function openPay(){
   if(!CART.length||PAYOVL)return;
   {const was=toC(cartTotal());promoClock();if(!reconcileLevel()){renderCart();return;}if(toC(cartTotal())!==was){renderCart();say('An offer has ended, so the total changed.','warn',6000);}}   // step 25: an offer that ended since the cart was drawn; step 27: wholesale prices that are no longer allowed
@@ -2660,8 +2716,18 @@ function renderPay(){
   if(!cs.some(c=>c.id===PAY.customer))PAY.customer='';
   sel.value=PAY.customer;
   if(LV&&LV.cust)sel.disabled=true;                          // step 27: the wholesale prices were given to this customer
-  sel.onchange=()=>{PAY.customer=sel.value;renderPayFoot(settle(toC(cartTotal()),PAY.tenders));};
+  sel.onchange=()=>{PAY.customer=sel.value;paintCredit();renderPayFoot(settle(toC(cartTotal()),PAY.tenders));};
   fr.append(fld(S.rem>0&&PAY.onAccount?'Customer (required for credit)':'Customer (optional)',sel));
+  const crn=el('div','pay-note mu','',{role:'status'});fr.append(crn);   // contacts step 10: the credit line under the customer
+  function paintCredit(){
+    crn.textContent='';crn.className='pay-note mu';
+    const c=cs.find(x=>x.id===PAY.customer),S2=settle(toC(cartTotal()),PAY.tenders);
+    if(!c||PAY.practice||!PAY.onAccount||!(S2.rem>0))return;
+    const k=creditCheck(c,S2.rem),nm=String(c.name||'');
+    if(k.warn){crn.className='pay-note';crn.textContent=creditWords(k,nm);}
+    else if(k.limC!=null&&k.afterC>0)crn.textContent='After this sale '+nm+' owes '+money(k.afterC/100)+' (credit limit '+money(k.limC/100)+').';
+  }
+  paintCredit();
   if(LV&&LV.cust)fr.append(el('div','pay-note mu','These are the wholesale prices of this customer. To sell to someone else, go back and change the prices first.'));
   if(S.rem>0&&PAY.onAccount&&!cs.length)fr.append(el('div','pay-note',isCashier()?'No customers yet. Ask your admin or a manager to add the customer.':'No customers yet. Add the customer in the main app under Contacts, then come back.'));
 
@@ -2693,12 +2759,25 @@ function renderPayFoot(S){
   if(msg)F.append(el('div','pay-note',msg));
   F.append(el('div','pay-note mu',PAY.practice?'Practice: nothing is recorded and no number is used.':'The sale is saved on this phone first, then uploaded when there is signal.'));
 }
-function completePay(){
-  if(!PAY||FINALIZING)return;
+async function completePay(){
+  if(!PAY||FINALIZING||CREDITASK)return;
   if(!reconcileLevel()||!reconcileDisc()){renderCart();renderPay();return;}   // step 18: the total changed; the payments entered stay, the screen is redrawn (step 27: the same for wholesale prices)
-  const S=settle(toC(cartTotal()),PAY.tenders);
+  let S=settle(toC(cartTotal()),PAY.tenders);
   if(!payReady(S))return;
-  const cust=customers().find(c=>c.id===PAY.customer);
+  let cust=customers().find(c=>c.id===PAY.customer);
+  if(!PAY.practice&&cust&&S.rem>0){                  // contacts step 10: a sale going on account over the credit limit, or for a cash-only customer, asks first (a warning: the cashier can go ahead)
+    const k=creditCheck(cust,S.rem);
+    if(k.warn){
+      CREDITASK=true;let go=false;
+      try{go=await askYes(creditWords(k,String(cust.name||''))+' Sell on credit anyway?',{title:'Credit warning',yes:'Sell on credit',no:'Go back',danger:false});}
+      finally{CREDITASK=false;}
+      if(!go||!PAY||FINALIZING)return;
+      if(!reconcileLevel()||!reconcileDisc()){renderCart();renderPay();return;}
+      S=settle(toC(cartTotal()),PAY.tenders);
+      if(!payReady(S))return;
+      cust=customers().find(c=>c.id===PAY.customer);
+    }
+  }
   finalizeSale(makeBasket({
     payments:PAY.tenders.map((t,i)=>({method:t.method,label:METHODS[t.method].label,amount:fromC(S.applied[i]),tendered:t.tendered,ref:t.ref||''})),
     amountPaid:fromC(S.paid),change:fromC(S.change),balance:fromC(S.rem),creditStatus:payStatus(S),
