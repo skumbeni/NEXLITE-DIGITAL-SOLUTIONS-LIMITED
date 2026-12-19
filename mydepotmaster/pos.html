@@ -432,8 +432,8 @@ document.documentElement.setAttribute('data-theme',l?'light':'dark');var m=docum
 <header id="hdr" hidden>
   <div><b>🧾 Till <span id="tillcode"></span></b><small id="depot"></small></div>
   <div class="hr">
-    <div class="pills"><span class="pill" id="p-shift"></span><span class="pill" id="p-net"></span><span class="pill" id="p-cloud"></span><span class="pill" id="p-till"></span><span class="pill" id="p-sales"></span><span class="pill" id="p-user"></span></div>
-    <div class="hb"><button class="sm" id="b-help" type="button" aria-label="How to use the Till" title="How to use the Till">?</button><button class="sm" id="b-fs" type="button" aria-label="Full screen" title="Full screen" hidden></button><button class="sm" id="b-ask" type="button" aria-label="Shop Assistant" title="Ask the Shop Assistant">Assistant</button><button class="sm" id="b-print" type="button">Printer</button><button class="sm" id="b-ret" type="button">Returns</button><button class="sm" id="b-shift" type="button">Shift</button><button class="sm" id="b-lock" type="button" hidden>🔒 Lock</button><button class="sm" id="b-set" type="button">Settings</button><button class="sm" id="b-mine" type="button" hidden>My sales</button><button class="sm" id="b-prof" type="button" hidden>Profile</button><button class="sm" id="b-docs" type="button" hidden>Documents</button><button class="sm" id="b-recv" type="button" hidden>Receive</button><button class="sm" id="b-app" type="button">Main app</button><button class="sm" id="b-out" type="button">Log out</button></div>
+    <div class="pills"><span class="pill" id="p-shift"></span><span class="pill" id="p-net"></span><span class="pill" id="p-cloud"></span><span class="pill" id="p-till"></span><span class="pill" id="p-sales"></span><span class="pill" id="p-last"></span><span class="pill" id="p-data"></span><span class="pill" id="p-user"></span></div>
+    <div class="hb"><button class="sm" id="b-help" type="button" aria-label="How to use the Till" title="How to use the Till">?</button><button class="sm" id="b-up" type="button" aria-label="Upload to cloud" title="Upload to cloud: send this till's sales and shifts now">☁⬆</button><button class="sm" id="b-down" type="button" aria-label="Download from cloud" title="Download from cloud: get the newest customers, prices and items">☁⬇</button><button class="sm" id="b-fs" type="button" aria-label="Full screen" title="Full screen" hidden></button><button class="sm" id="b-ask" type="button" aria-label="Shop Assistant" title="Ask the Shop Assistant">Assistant</button><button class="sm" id="b-print" type="button">Printer</button><button class="sm" id="b-ret" type="button">Returns</button><button class="sm" id="b-shift" type="button">Shift</button><button class="sm" id="b-lock" type="button" hidden>🔒 Lock</button><button class="sm" id="b-set" type="button">Settings</button><button class="sm" id="b-mine" type="button" hidden>My sales</button><button class="sm" id="b-prof" type="button" hidden>Profile</button><button class="sm" id="b-docs" type="button" hidden>Documents</button><button class="sm" id="b-recv" type="button" hidden>Receive</button><button class="sm" id="b-app" type="button">Main app</button><button class="sm" id="b-out" type="button">Log out</button></div>
   </div>
 </header>
 <main id="main"></main>
@@ -1032,7 +1032,7 @@ function initTillSettings(){
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkLockOnReturn();});
   addEventListener('storage',e=>{if(e.key&&e.key.startsWith('mdm_pos_cfg')){CFGC=null;paintLockBtn();paintLock();}});
   try{matchMedia('(prefers-color-scheme:light)').addEventListener('change',()=>{if(themePref()==='auto')applyTheme('auto');});}catch{}
-  $('b-set').onclick=openSettings;$('b-lock').onclick=lockTill;$('b-help').onclick=openHelp;$('b-ask').onclick=openAsk;$('b-fs').onclick=toggleFs;paintFs();
+  $('b-up').onclick=uploadNow;$('b-down').onclick=downloadNow;$('b-set').onclick=openSettings;$('b-lock').onclick=lockTill;$('b-help').onclick=openHelp;$('b-ask').onclick=openAsk;$('b-fs').onclick=toggleFs;paintFs();
   paintLockBtn();
 }
 
@@ -1942,6 +1942,50 @@ async function loadRets(){
   try{RETS_ALL=await RETLG.all();RETS_PENDING=await RETLG.pending();}
   catch(e){console.warn('Could not read the returns ledger',e);}
 }
+// ── LAST SYNCED, UPLOAD, DOWNLOAD (v0.5.8) ─────────────────────────────────────────────────────────────────────
+// Last synced = the last time this till's sales and shift records were fully up AND the cloud answered a download (so it proves a working login too).
+// "Customers & prices" = when the main app on this phone last checked the cloud (DATA._lastFbSync): the till reads its customers, items and prices from there.
+const LAST_KEY='mdm_till_lastsync:',LAST={sales:0,shifts:0};
+const lastKey=()=>LAST_KEY+String((DATA&&DATA.installId)||'');
+function loadLast(){try{const o=JSON.parse(localStorage.getItem(lastKey())||'{}');LAST.sales=+o.sales||0;LAST.shifts=+o.shifts||0;}catch{}}
+function markSynced(k){LAST[k]=Date.now();try{localStorage.setItem(lastKey(),JSON.stringify(LAST));}catch{}paintLast();}
+function ago(t){
+  const s=Math.max(0,Math.round((Date.now()-t)/1000));if(s<45)return 'just now';
+  const m=Math.round(s/60);if(m<60)return m+' min ago';
+  const h=Math.round(m/60);if(h<24)return h+' h ago';
+  return Math.round(h/24)+' d ago';
+}
+function paintLast(){
+  try{
+    const t=(LAST.sales&&LAST.shifts)?Math.min(LAST.sales,LAST.shifts):(LAST.sales||LAST.shifts);
+    setPill('p-last',t?'Synced '+ago(t):'Not synced yet',t?(Date.now()-t<10*60000?'ok':'warn'):'warn');
+    $('p-last').title=t?'Sales and shifts last synced '+new Date(t).toLocaleString():'';
+    const d=DATA&&DATA._lastFbSync;
+    setPill('p-data',d?'Customers & prices '+ago(d):'Customers & prices: not synced',d&&Date.now()-d<24*3600000?'':'warn');
+    $('p-data').title=d?'The main app on this phone last checked the cloud '+new Date(d).toLocaleString():'Use the download icon to fetch them';
+  }catch{}
+}
+setInterval(paintLast,30000);
+const tellSync=(t,c,ms)=>{try{say(t,c,ms);}catch{}};
+let upBusy=false;
+async function uploadNow(){
+  if(upBusy)return;
+  if(!navigator.onLine){tellSync('No signal. Records stay on this phone and upload when the signal is back.','warn',5000);return;}
+  upBusy=true;const b=$('b-up');b.disabled=true;
+  try{
+    await cloudPill();                                   // also signs in again with the saved password when Keep cloud connected is on
+    await Promise.all([syncSales(),syncShifts()]);
+    for(let i=0;i<50&&(salesBusy||shiftsBusy);i++)await new Promise(r=>setTimeout(r,200));   // a run already going: wait for it
+    const waiting=SALES_PENDING+SHIFTS_PENDING+RETS_PENDING;
+    if(SALES_ERR||SHIFT_ERR)tellSync('Upload problem: '+(SALES_ERR||SHIFT_ERR),'bad',7000);
+    else if(waiting)tellSync(waiting+' record'+(waiting===1?'':'s')+' still waiting'+(SALES_AUTH?': no cloud session. Tap the red Cloud pill.':'.'),'warn',7000);
+    else tellSync('Uploaded. Everything from this till is on the cloud.','ok',4500);
+  }finally{upBusy=false;b.disabled=false;paintLast();}
+}
+function downloadNow(){
+  if(!navigator.onLine){tellSync('No signal. Go online to download.','warn',5000);return;}
+  exitGuard(()=>goMain('sync'));                         // the main app on this phone does the pull, then brings you back here
+}
 function paintSales(){
   const waiting=SALES_PENDING+SHIFTS_PENDING+RETS_PENDING;   // shift records (step 16) and voids/refunds (step 19) go up the same way, so they count here too
   if(SALES_ERR||SHIFT_ERR)setPill('p-sales','Sales: '+(SALES_ERR||SHIFT_ERR),'bad');
@@ -1956,8 +2000,8 @@ async function syncSales(){
     const up=await LEDGER.push(CLOUD);
     SALES_AUTH=!!(up.left&&up.error==='NO_AUTH');
     SALES_ERR=(up.left&&up.error&&up.error!=='NETWORK'&&up.error!=='NO_AUTH')?'upload problem ('+up.error+')':'';
-    let got=0;
-    try{got=(await LEDGER.pull(CLOUD)).added;}catch(e){console.warn('Sales download failed',e);}
+    let got=0,pullOk=false;
+    try{got=(await LEDGER.pull(CLOUD)).added;pullOk=true;}catch(e){console.warn('Sales download failed',e);}
     // Step 19: voids and refunds go up AFTER the sales they point at (the database rules want the sale to be there first), then the other tills' come down.
     try{
       const ru=await RETLG.push(CLOUD);
@@ -1966,6 +2010,7 @@ async function syncSales(){
     }catch(e){console.warn('Returns upload failed',e);}
     try{got+=(await RETLG.pull(CLOUD)).added;}catch(e){console.warn('Returns download failed',e);}
     await loadSold();
+    if(pullOk&&!up.left&&!SALES_ERR)markSynced('sales');   // v0.5.8
     if(got&&GRID){loadCatalog();renderGrid();}
   }catch(e){console.warn('Sales sync failed',e);}
   finally{salesBusy=false;paintSales();}
@@ -3565,8 +3610,10 @@ async function syncShifts(){
     const SK={open:'shift open',close:'shift close',audit:'audit log'};
     SHIFT_ERR=(up.left&&up.error&&up.error!=='NETWORK'&&up.error!=='NO_AUTH')?'shift upload problem ('+up.error+((up.kinds&&up.kinds.length)?' \u00B7 '+up.kinds.map(k=>SK[k]||k).join(' + '):'')+')':'';
     if(SHIFT_ERR)console.warn('Shift upload refused:',up.error,up.kinds,up.ids);
-    try{await SHIFTLG.pull(CLOUD);}catch(e){console.warn('Shift download failed',e);}
+    let shPull=false;
+    try{await SHIFTLG.pull(CLOUD);shPull=true;}catch(e){console.warn('Shift download failed',e);}
     await loadShift();
+    if(shPull&&!up.left&&!SHIFT_ERR)markSynced('shifts');   // v0.5.8
   }catch(e){console.warn('Shift sync failed',e);}
   finally{shiftsBusy=false;paintShift();}
 }
@@ -5276,7 +5323,7 @@ async function boot(){
   $('b-print').onclick=openPrinter;
   $('b-ret').onclick=openReturns;
   loadCatalog();
-  paintTill();setupTill();paintSales();syncAll();                              // claim this till's code (needs the network once)
+  loadLast();paintLast();paintTill();setupTill();paintSales();syncAll();                              // claim this till's code (needs the network once)
   TAB=await claimTab();
   const rc=await recoverDrafts(true);                   // BEFORE buildSell: its first renderCart would delete our draft
   buildSell();
