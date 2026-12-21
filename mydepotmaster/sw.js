@@ -1,4 +1,4 @@
-const CACHE = 'v0.7.6';
+const CACHE = 'v0.7.13';
 const SHELL = './';
 const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap';
 function stripMv(url) {
@@ -127,4 +127,12 @@ if (url.includes('manifest.json')) {
 e.respondWith(networkFirst(e, req));
 return;
 }
+});
+self.addEventListener('push', e => {
+let d = {}; try { d = e.data.json(); } catch (x) {}
+e.waitUntil(self.registration.showNotification(d.title || 'My Depot Master', { body: d.body || 'Something is waiting for you.', tag: d.tag }));
+});
+self.addEventListener('notificationclick', e => {
+e.notification.close();
+e.waitUntil(self.clients.matchAll({ type: 'window' }).then(w => w.length ? w[0].focus() : self.clients.openWindow('./')));
 });
