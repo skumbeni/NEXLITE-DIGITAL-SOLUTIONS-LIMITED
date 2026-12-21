@@ -7238,7 +7238,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.14';
+const SW_VERSION = 'v0.7.15';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -13034,36 +13034,44 @@ function _dvAll(p){return document.getElementById(p+'-dname')?_dvVals(p):{};}
 function _dvCsv(r){return [r.driverName||'',r.driverPhone||'',r.driverId||'',r.vehicleReg||'',r.vehicleType||''];}
 var _DV_CSV_HEAD=['Driver','Driver Phone','Driver ID','Vehicle Reg','Vehicle Type'];
 function _issTypeOpts(sel){return ISSUE_TYPES.filter(t=>!t.auto||t.id===sel).map(t=>`<option value="${t.id}"${t.id===sel?' selected':''}>${t.icon} ${t.label}</option>`).join('');}
-// Transfers: pick the destination from a list instead of typing it.
+// Transfers and staff use: pick from a list instead of typing.
 function _sitePick(inp,on){
-  if(!inp)return;let sel=inp._site;
-  if(!on){if(inp._hint){inp._hint.remove();inp._hint=null;}if(sel){if(sel.value!=='?')inp.value='';sel.remove();inp._site=null;}inp.style.display='';return;}
+  if(!inp)return;
+  const kind=on==='transfer'||on==='staff'?on:'',staff=kind==='staff';
+  if((inp._kind||'')!==kind){
+    if(inp._hint){inp._hint.remove();inp._hint=null;}
+    if(inp._site){if(inp._site.value!=='?')inp.value='';inp._site.remove();inp._site=null;}
+    inp.style.display='';inp._kind=kind;
+  }
+  if(!kind)return;
+  let sel=inp._site;
   if(sel){inp.style.display=sel.value==='?'?'':'none';return;}
   if(inp._hint)return;
   const uniq=a=>{const m=new Map();a.forEach(n=>{n=String(n||'').trim();if(n&&!m.has(n.toUpperCase()))m.set(n.toUpperCase(),n);});return [...m.values()];};
-  const sites=uniq(siteDirectory().filter(e=>!e.current&&e.installId!==DATA.installId).map(e=>e.name));
+  const sites=uniq(staff?scopedStaff().filter(s=>!['expelled','terminated','resigned'].includes(s.status)).map(s=>s.name):siteDirectory().filter(e=>!e.current&&e.installId!==DATA.installId).map(e=>e.name));
+  if(staff)sites.sort((x,y)=>x.localeCompare(y));
   // No sites added: offer the places used on earlier transfers.
-  const names=sites.length?sites:uniq((DATA.generalIssued||[]).filter(r=>r&&r.internal&&r.issueType==='transfer').map(r=>r.issueTo)).sort((x,y)=>x.localeCompare(y));
+  const names=sites.length||staff?sites:uniq((DATA.generalIssued||[]).filter(r=>r&&r.internal&&r.issueType==='transfer').map(r=>r.issueTo)).sort((x,y)=>x.localeCompare(y));
   if(names.length){
-    sel=inp._site=document.createElement('select');sel.className='fi';sel.setAttribute('aria-label','Site');
-    sel.innerHTML='<option value="">Pick a site…</option>'+names.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="?">Someone else…</option>';
+    sel=inp._site=document.createElement('select');sel.className='fi';sel.setAttribute('aria-label',staff?'Staff member':'Site');
+    sel.innerHTML=`<option value="">Pick a ${staff?'staff member':'site'}…</option>`+names.map(n=>`<option>${esc(n)}</option>`).join('')+'<option value="?">Someone else…</option>';
     const cur=inp.value.trim().toUpperCase();inp.before(sel);sel.value=names.find(n=>n.toUpperCase()===cur)||(cur?'?':'');
     sel.onchange=()=>{const other=sel.value==='?';inp.value=other?'':sel.value;inp.style.display=other?'':'none';inp.dispatchEvent(new Event('input'));if(other)inp.focus();};
     inp.style.display=sel.value==='?'?'':'none';
   }
   if(!sites.length){
     const h=inp._hint=document.createElement('div');h.style.cssText='font-size:14px;color:var(--muted);margin-top:4px';
-    h.textContent=(names.length?'These are places you have sent to before. ':'')+'No sites are added yet.'+(canAddSite()?' Add them in Settings → My Sites to pick them here.':'');
+    h.textContent=staff?'No staff to pick from. Register them in the Staff tab.':(names.length?'These are places you have sent to before. ':'')+'No sites are added yet.'+(canAddSite()?' Add them in Settings → My Sites to pick them here.':'');
     inp.after(h);
   }
 }
-new MutationObserver(()=>document.querySelectorAll('input[data-sitepick]').forEach(i=>{if(!i._site)_sitePick(i,true);})).observe(document.documentElement,{childList:true,subtree:true});
+new MutationObserver(()=>document.querySelectorAll('input[data-sitepick]').forEach(i=>{if(!i._site)_sitePick(i,i.dataset.sitepick);})).observe(document.documentElement,{childList:true,subtree:true});
 document.addEventListener('change',e=>{const t=e.target;if(!t.classList||!t.classList.contains('bel-issueType'))return;
-  const i=document.querySelector(`.bel-issueTo[data-id="${t.dataset.id}"]`),on=t.value==='transfer';if(i){i.toggleAttribute('data-sitepick',on);_sitePick(i,on);}});
+  const i=document.querySelector(`.bel-issueTo[data-id="${t.dataset.id}"]`);if(i){i.setAttribute('data-sitepick',t.value);_sitePick(i,t.value);}});
 function _issTypeUi(p){
 const t=_issueTypeOf((document.getElementById(p+'-type')||{}).value),wrap=document.getElementById(p+'-to-wrap'),lab=document.getElementById(p+'-to-label'),inp=document.getElementById(p+'-to');
 if(!wrap||!lab||!inp)return;
-_sitePick(inp,!!(t&&t.id==='transfer'));
+_sitePick(inp,t&&t.id);
 wrap.style.display=t&&t.to?'':'none';
 if(t&&t.to){lab.textContent=t.to+(t.need?'':' (optional)');inp.placeholder=t.ph||'';}
 }
@@ -13188,7 +13196,7 @@ return `<div class="fw"><div class="fl">Reason</div><select class="fi" onchange=
 function _mriToHtml(l){
 const t=_issueTypeOf(l.issueType);
 if(!t||!t.to)return '';
-return `<div class="fw"><div class="fl">${t.to}${t.need?'':' <span style="font-size:14px;color:var(--muted)">(optional)</span>'}</div><input class="fi" ${t.id==='transfer'?'data-sitepick':''} value="${esc(l.issueTo||'')}" placeholder="${t.ph||''}" oninput="_mriSetField('${l.id}','issueTo',this.value)"/></div>`;
+return `<div class="fw"><div class="fl">${t.to}${t.need?'':' <span style="font-size:14px;color:var(--muted)">(optional)</span>'}</div><input class="fi" ${t.id==='transfer'||t.id==='staff'?`data-sitepick="${t.id}"`:''} value="${esc(l.issueTo||'')}" placeholder="${t.ph||''}" oninput="_mriSetField('${l.id}','issueTo',this.value)"/></div>`;
 }
 function _mriAutoCost(l){
 if(!l||l.kind==='commodity'||_mriType!=='issue'||!_tillSells())return;
@@ -13206,7 +13214,7 @@ return `<div style="border:1px solid var(--border);border-radius:10px;padding:10
     <div class="fw"><div class="fl">Qty Issued</div><input class="fi bel-issued" type="number" data-id="${r.id}" value="${r.issued!=null?r.issued:0}" inputmode="numeric"/></div>
     <div class="fw"><div class="fl">Unit cost (${cur()} per unit)</div><input class="fi bel-unitCost" type="number" step="0.01" min="0" data-id="${r.id}" value="${_issCostNum(r.unitCost)||''}" placeholder="0.00" inputmode="decimal"/></div>
     <div class="fw"><div class="fl">Reason</div><select class="fi bel-issueType" data-id="${r.id}">${_issTypeOpts(r.issueType)}</select></div>
-    <div class="fw"><div class="fl">Sent to / Taken by / Purpose</div><input class="fi bel-issueTo" ${r.issueType==='transfer'?'data-sitepick':''} data-id="${r.id}" value="${esc(r.issueTo||'')}"/></div>
+    <div class="fw"><div class="fl">Sent to / Taken by / Purpose</div><input class="fi bel-issueTo" data-sitepick="${esc(r.issueType||'')}" data-id="${r.id}" value="${esc(r.issueTo||'')}"/></div>
     <div class="fw"><div class="fl">Date</div><input class="fi bel-date" type="date" data-id="${r.id}" value="${r.date||''}"/></div>
     <div class="fw" style="margin-bottom:0"><div class="fl">Notes</div><input class="fi bel-notes" data-id="${r.id}" value="${esc(r.notes||'')}"/></div>
   </div>`;
@@ -36281,6 +36289,8 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.15',d:'2026-12-21',t:'Pick the staff member',r:'ams',items:[
+{t:'On staff use, pick **Taken by** from your staff list.'}]},
 {v:'v0.7.14',d:'2026-12-21',t:'Pick where stock goes',r:'ams',items:[
 {t:'On a transfer, pick **Sent to** from a list of your sites or places used before.'}]},
 {v:'v0.7.13',d:'2026-12-21',t:'Customer orders',r:'ams',items:[
