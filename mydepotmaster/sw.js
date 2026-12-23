@@ -108,6 +108,10 @@ url.includes('firebase')
 ) {
 return;
 }
+if (req.mode === 'navigate' && /[?&]till=1(&|$)/.test(url)) {
+e.respondWith(caches.open(CACHE).then(c => c.match(SHELL)).then(c => c || fetch(req)));
+return;
+}
 if (req.mode === 'navigate') {
 const key = cacheKey(req);
 e.respondWith(netOrCache(e, fetchAndStore(e, req, key, { cache: 'no-store' }),
