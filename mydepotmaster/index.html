@@ -7238,7 +7238,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.15';
+const SW_VERSION = 'v0.7.16';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -10533,7 +10533,7 @@ return v==='received'?{tid:'maize-rec-table',id:'maize-rec-search',ph:'Search by
 :v==='issued'?{tid:'maize-iss-table',id:'maize-iss-search',ph:'Search by batch name, transporter…'}:null;
 }
 function toolbarHtml(kind){
-const tab=kind==='G'?'general':'maize',sp=_tbSearch(kind);
+const tab=kind==='G'||['pl','cashflow','budget'].includes(MTAB)?'general':'maize',sp=_tbSearch(kind);
 const per=[['daily','Daily'],['weekly','Weekly'],['monthly','Monthly'],['yearly','Yearly'],['all','All'],['range','Range']]
 .map(a=>`<option value="${a[0]}"${PERIOD[tab]===a[0]?' selected':''}>${a[1]}</option>`).join('');
 return `<div class="invx-tb" role="toolbar" aria-label="Search, period and export">
@@ -34080,11 +34080,22 @@ return a;
 },0);
 const outstandingRevenue=totalRevenue-paidRevenue;
 const _allCIss=DATA.commodityIssued||{};
-let comRevenue=0;
+let comRevenue=0,comCOGS=0;
+const comCostRows=[],comNoCost=[],comNoPrice=[];
 (DATA.commodities||[]).forEach(comObj=>{
 const cid=comObj.id;
 const iss=filterPeriod(approvedArr([...(_allCIss[cid]||[]),...(cid==='maize'?DATA.maizeIssued||[]:[])]), PERIOD.general, 'date', 'general');
 comRevenue+=iss.reduce((a,b)=>a+Number(b.issued||0)*Number(b.salePrice||0),0);
+let bought=0,paid=0,sold=0,unpriced=0;
+approvedArr([...((DATA.commodityReceived||{})[cid]||[]),...(cid==='maize'?DATA.maizeReceived||[]:[])]).forEach(r=>{
+const n=Number(r.received||0),p=Number(r.unitPrice||0);
+if(n>0&&p>0&&r.condition!=='rejected'){bought+=n;paid+=n*p;}
+});
+iss.forEach(b=>{const n=Number(b.issued||0);if(Number(b.salePrice)>0)sold+=n;else unpriced+=n;});
+if(unpriced>0)comNoPrice.push(`${unpriced.toLocaleString()} ${comObj.unit||'units'} of ${comObj.name}`);
+if(!(bought>0)){if(sold>0)comNoCost.push(comObj.name);return;}
+const unitCost=paid/bought,cogs=Math.round(sold*unitCost*100)/100;
+if(cogs>0){comCOGS+=cogs;comCostRows.push({name:comObj.name,qty:sold,unitCost,cogs});}
 });
 const totalIncome=totalRevenue+comRevenue;
 const _pavg=_issAvgMap();
@@ -34102,7 +34113,8 @@ comPurchases+=recs.reduce((a,b)=>a+Number(b.received||0)*Number(b.unitPrice||0),
 });
 const genPurchases=recItems.reduce((a,b)=>a+Number(b.received||0)*Number(b.purchasePrice||0),0);
 const totalPurchases=genPurchases+comPurchases;
-const grossProfit=totalIncome-totalCOGS-comPurchases;
+const grossProfit=totalIncome-totalCOGS-comCOGS;
+const allCostRows=cogsRows.concat(comCostRows),allCOGS=totalCOGS+comCOGS;
 const grossMarginPct=totalIncome>0?((grossProfit/totalIncome)*100).toFixed(1):0;
 const staffEarned=staffLogs.filter(l=>!l.entryType||l.entryType==='work').reduce((a,b)=>a+(Number(b.earnings||0)-Number(b.deduction||0)),0)
 + _salaryCostForPeriod(PERIOD.general,'general');
@@ -34113,17 +34125,17 @@ const netProfit=grossProfit-stockWrittenOff-staffEarned-expensesTotal;
 const netMarginPct=totalIncome>0?((netProfit/totalIncome)*100).toFixed(1):0;
 const pColor=v=>v>=0?'var(--green)':'var(--red)';
 const pSign=v=>v>=0?'+':'';
-const cogsTable=cogsRows.length>0?`
+const cogsTable=allCostRows.length>0?`
     <div class="sh" style="margin-top:14px">Cost of goods sold breakdown</div>
     <div class="card iv-p0"><div class="tw"><table>
       <thead><tr><th>Item</th><th class="iv-r">Qty sold</th><th class="iv-r">Avg unit cost</th><th class="iv-r iv-red">COGS</th></tr></thead>
-      <tbody>${cogsRows.map(r=>`<tr>
+      <tbody>${allCostRows.map(r=>`<tr>
         <td class="iv-w6">${esc(r.name)}</td>
         <td class="iv-r">${r.qty.toLocaleString()}</td>
         <td class="iv-r iv-mute">${zm(r.unitCost)}</td>
         <td class="iv-r iv-red iv-w7">${zm(r.cogs)}</td>
       </tr>`).join('')}
-        <tr style="background:var(--overlay-light-3)"><td colspan="3" class="iv-w7">Total COGS</td><td class="iv-r iv-red iv-w7">${zm(totalCOGS)}</td></tr>
+        <tr style="background:var(--overlay-light-3)"><td colspan="3" class="iv-w7">Total COGS</td><td class="iv-r iv-red iv-w7">${zm(allCOGS)}</td></tr>
       </tbody>
     </table></div></div>`:
 '<div class="iv-body iv-mute iv-mb10" style="padding:10px;background:var(--surface2);border-radius:var(--db-rc)">COGS breakdown unavailable — add purchase prices to received stock records to enable this section.</div>';
@@ -34147,7 +34159,7 @@ const woHtml=(_isp.reasons.length>0||_isp.transfer>0)?`
 return `
     <div class="iv-mb12" style="background:var(--green-soft);border:1.5px solid var(--green);border-radius:var(--db-r);padding:14px 16px">
       <div class="iv-fh iv-head iv-w8 iv-wh iv-mb4">${dbIc('up')} Profit & loss</div>
-      <div class="iv-body iv-mute">General inventory · ${PERIOD.general==='custom'?'Custom range':PERIOD.general.charAt(0).toUpperCase()+PERIOD.general.slice(1)}</div>
+      <div class="iv-body iv-mute">General inventory and commodities · ${PERIOD.general==='range'?'Date range':PERIOD.general.charAt(0).toUpperCase()+PERIOD.general.slice(1)}</div>
     </div>
     ${noData?`<div class="empty" style="padding:32px 0">No financial data for this period.<br>Add selling prices when issuing items and purchase prices when receiving to enable P&L.</div>`:`
     <!-- Income Section -->
@@ -34178,9 +34190,9 @@ return `
         <span class="iv-body iv-mute">General inventory COGS</span>
         <span class="iv-fh iv-w7 iv-red">-${zm(totalCOGS)}</span>
       </div>`:''}
-      ${comPurchases>0?`<div class="iv-linec">
-        <span class="iv-body iv-mute">Commodity purchases</span>
-        <span class="iv-fh iv-w7 iv-red">-${zm(comPurchases)}</span>
+      ${comCOGS>0?`<div class="iv-linec">
+        <span class="iv-body iv-mute">Commodity COGS</span>
+        <span class="iv-fh iv-w7 iv-red">-${zm(comCOGS)}</span>
       </div>`:''}
       <div class="iv-between">
         <span class="iv-fh iv-title iv-w8">Gross profit</span>
@@ -34189,6 +34201,8 @@ return `
           <div class="iv-cap iv-mute">${grossMarginPct}% margin</div>
         </div>
       </div>
+      ${comNoCost.length?`<div class="iv-cap iv-amb" style="margin-top:8px;line-height:1.6">No unit price is saved on any Received record for ${esc(comNoCost.join(', '))}, so those sales show no cost and profit is too high. Add the unit price on the Received records.</div>`:''}
+      ${comNoPrice.length?`<div class="iv-cap iv-mute" style="margin-top:8px;line-height:1.6">Issued with no sale price, so not counted in sales or cost: ${esc(comNoPrice.join(', '))}.</div>`:''}
     </div>
 
     ${woHtml}
@@ -34275,7 +34289,7 @@ const cards=`<div class="iv-g2">
 let notes='';
 if(T.notCostedRevenue!==0)notes+=`<div class="warn">${dbIc('alert')} ${zm(T.notCostedRevenue)} of the sales (${100-Math.round(T.coverage==null?0:T.coverage)}%) have no cost yet, so the margin is worked on the ${zm(T.costedRevenue)} that do. Put a <b>purchase price</b> on received stock, or a <b>cost price</b> in the item's details, to include them.</div>`;
 if(T.estimatedRevenue!==0)notes+=`<div class="hint iv-blu" style="background:var(--blue-soft);border-color:var(--blue-line)">${dbIc('info')} ${zm(T.estimatedRevenue)} of the sales were sold before any priced delivery was recorded, so they use the item's cost today (marked Est.).</div>`;
-if(R.skipped.commodityRevenue)notes+=`<div class="hint iv-mute" style="background:var(--surface2);border-color:var(--border)">Commodity sales (${zm(R.skipped.commodityRevenue)}) are not in these figures: commodities are bought in bulk and shown under purchases in the P&amp;L.</div>`;
+if(R.skipped.commodityRevenue)notes+=`<div class="hint iv-mute" style="background:var(--surface2);border-color:var(--border)">Commodity sales (${zm(R.skipped.commodityRevenue)}) are not in these figures: the P&amp;L includes them with their cost.</div>`;
 const controls=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${chip('view','item','By item')}${chip('view','category','By category')}</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${chip('sort','profit','Profit')}${chip('sort','revenue','Revenue')}${chip('sort','high','Margin ▼')}${chip('sort','low','Margin ▲')}</div>
     <div class="iv-mb10" style="display:flex;gap:6px;flex-wrap:wrap">${chip('show','all','All')}${chip('show','loss','Below cost')}${chip('show','nocost','No cost')}</div>`;
@@ -36289,6 +36303,9 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.16',d:'2026-12-23',t:'Correct commodity profit',r:'ams',items:[
+{t:'Profit & loss now takes off the **cost of the commodity you sold**, not only what you bought in the period.'},
+{t:'The period box on the Commodity tab now changes **Profit & loss**, **Cash flow** and **Budget**.'}]},
 {v:'v0.7.15',d:'2026-12-21',t:'Pick the staff member',r:'ams',items:[
 {t:'On staff use, pick **Taken by** from your staff list.'}]},
 {v:'v0.7.14',d:'2026-12-21',t:'Pick where stock goes',r:'ams',items:[
