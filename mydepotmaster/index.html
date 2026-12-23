@@ -3678,6 +3678,32 @@ const _FB_BASELINE_IDB_KEY = 'fbBaseline2';
 const _FB_SKIP = { _syncTs: 1, _baseTs: 1, _devTs: 1, _lastFbSync: 1, _v: 1, gdrive: 1 };
 const _FB_ROW_RE = /\/r~[0-9a-z]{7}~[^\/]*$/;
 const _FB_KEY_RE = /^r~[0-9a-z]{7}~/;
+// Firebase hands a numbered list with gaps back as an object ({"3":…,"7":…}), not an array.
+const _FB_LIST_MAPS = { commodityReceived: 1, commodityIssued: 1, commodityStockCounts: 1 };
+const _FB_MORE_LISTS = { auditLog: 1, loginHistory: 1, shifts: 1, sites: 1, dailyCloseOuts: 1, customerOrders: 1, purchaseOrders: 1, adjNotes: 1, staffWarnings: 1 };
+function _fbIsList(k) { return _FB_MORE_LISTS[k] === 1 || Array.isArray(DEFAULT[k]); }
+function _fbSlots(v) {
+if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+const ks = Object.keys(v);
+if (!ks.length || !ks.every(k => /^(0|[1-9]\d*)$/.test(k))) return v;
+const a = []; ks.forEach(k => { a[k] = v[k]; });
+return a;
+}
+function _fbFixLists(d) {
+if (!d || typeof d !== 'object') return d;
+const fix = v => { const a = _fbSlots(v); return a === v ? v : a.filter(x => x !== null && x !== undefined); };
+Object.keys(d).forEach(t => {
+if (_fbIsList(t)) d[t] = fix(d[t]);
+else if (_FB_LIST_MAPS[t] === 1 && d[t] && typeof d[t] === 'object') { const m = {}; Object.keys(d[t]).forEach(c => { m[c] = fix(d[t][c]); }); d[t] = m; }
+});
+return d;
+}
+function _fbBaselineCheck(b) {
+// A saved sync record that saw a list as one object cannot be pushed against: read the cloud again first.
+const bad = Object.keys(b.h || {}).some(p => { const s = p.split('/'); return !(b.lists || {})[p] && (s.length === 1 ? _fbIsList(s[0]) : s.length === 2 && _FB_LIST_MAPS[s[0]] === 1); });
+if (bad) b.ts = -1;
+return b;
+}
 function _hash53(str) {
 let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
 for (let i = 0; i < str.length; i++) {
@@ -3746,7 +3772,7 @@ if (!live.length) return;
 const encs = live.map(x => { const id = _fbIdOf(x[1]); return id === null ? null : _fbEnc(id); });
 const keyable = encs.every(e => e !== null) && new Set(encs).size === encs.length && (fromCloud || live.length === node.length);
 const idx = []; node.forEach((r, i) => { if (r !== null && r !== undefined) idx.push(String(i)); });
-if (!keyable) { if (put(P, node)) { o.lists[P] = 'whole'; o.leg[P] = idx; } return; }
+if (!keyable) { if (put(P, fromCloud ? node.filter(x => x !== null && x !== undefined) : node)) { o.lists[P] = 'whole'; o.leg[P] = idx; } return; }
 const km = o.k[P] = {}, known = (kmIn && kmIn[P]) || {};
 let max = -1; for (const e in known) { const s = _fbSeqOf(known[e]); if (s > max) max = s; }
 live.forEach((x, j) => {
@@ -3757,11 +3783,11 @@ o.lists[P] = fromCloud ? 'legacy' : 'keyed'; if (fromCloud) o.leg[P] = idx;
 };
 Object.keys(obj).forEach(t => {
 if (_FB_SKIP[t] === 1) return;
-const v = obj[t], kd = kind(v);
+const v = fromCloud && _fbIsList(t) ? _fbSlots(obj[t]) : obj[t], kd = kind(v);
 if (kd === 'array' || kd === 'keyed') return doList(t, v, kd);
 if (kd === 'obj') {
 Object.keys(v).forEach(c => {
-const cv = v[c], ck = kind(cv);
+const cv = fromCloud && _FB_LIST_MAPS[t] === 1 ? _fbSlots(v[c]) : v[c], ck = kind(cv);
 if (ck === 'array' || ck === 'keyed') doList(t + '/' + c, cv, ck);
 else if (cv !== null && cv !== undefined) put(t + '/' + c, cv);
 });
@@ -3907,7 +3933,7 @@ openIDB().then(db => { db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_ST
 function _fbBaselineLoad() {
 return openIDB().then(db => new Promise(res => {
 const r = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(_FB_BASELINE_IDB_KEY);
-r.onsuccess = () => res(r.result && r.result.v === 2 ? r.result : null);
+r.onsuccess = () => res(r.result && r.result.v === 2 ? _fbBaselineCheck(r.result) : null);
 r.onerror = () => res(null);
 })).catch(() => null);
 }
@@ -3917,7 +3943,7 @@ _fbBaselineLoaded = true;
 try { openIDB().then(db => { db.transaction(IDB_STORE, 'readwrite').objectStore(IDB_STORE).delete(_FB_BASELINE_IDB_KEY); }).catch(() => {}); } catch (e) {}
 }
 function _fbBaselineSet(b) {
-_fbBaseline = Object.assign({ v: 2 }, b);
+_fbBaseline = _fbBaselineCheck(Object.assign({ v: 2 }, b));
 _fbBaselineLoaded = true;
 _fbBaselineSave();
 }
@@ -5639,7 +5665,7 @@ function siteSwapLocalDepot(targetId, fetched, opts) {
 const id = String(targetId || '');
 if (!id || !fetched || typeof fetched !== 'object' || !fetched._v) return false;
 if (typeof fetched.installId === 'string' && fetched.installId && fetched.installId !== id) return false;
-DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), fetched);
+DATA = _fbFixLists(Object.assign(JSON.parse(JSON.stringify(DEFAULT)), fetched));
 DATA.installId = id;
 if (!(opts && opts.keepStamps)) {
 DATA._syncTs = fetched._syncTs || Date.now();
@@ -7239,7 +7265,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.17';
+const SW_VERSION = 'v0.7.18';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -7835,7 +7861,7 @@ result[k]=Object.assign({},bv,sv);
 result[k]=sv;
 }
 });
-return result;
+return _fbFixLists(result);
 }
 const _DATA_SIG_KEY = 'mdm_depot_v2_sig';
 function sv(d){
@@ -16832,7 +16858,7 @@ const ci=(d.commodityIssued&&typeof d.commodityIssued==='object')?d.commodityIss
 let nci=null;
 new Set(Object.keys(ci).concat(Object.keys(V.com))).forEach(cid=>{
 const rows=V.com[cid]||[];
-if(!Array.isArray(ci[cid])&&!rows.length)return;
+if(!Array.isArray(ci[cid])&&(ci[cid]||!rows.length))return;
 const m=_mergeSaleRows(ci[cid],rows,V.ver);
 if(m!==ci[cid]){if(!nci)nci={...ci};nci[cid]=m;}
 });
@@ -27330,7 +27356,7 @@ const _slBackup = Array.isArray(imported.salesLedger) ? imported.salesLedger : [
 delete imported.salesLedger;
 const _rlBackup = Array.isArray(imported.returnsLedger) ? imported.returnsLedger : [];
 delete imported.returnsLedger;
-DATA = Object.assign(JSON.parse(JSON.stringify(DEFAULT)), imported);
+DATA = _fbFixLists(Object.assign(JSON.parse(JSON.stringify(DEFAULT)), imported));
 DATA._v = (DATA._v || 0) + 1;
 sv(DATA);
 localStorage.removeItem(LICENSE_CACHE_KEY);
@@ -36305,6 +36331,8 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.18',d:'2026-12-23',t:'Dashboard error fixed',r:'ams',items:[
+{t:'Fixed the **Display Error** that could appear on the Dashboard after syncing.'}]},
 {v:'v0.7.17',d:'2026-12-23',t:'One Inventory tab',r:'ams',items:[
 {t:'Commodities are now inside **Inventory**. Tap **Goods** or **Commodities** at the top.'}]},
 {v:'v0.7.16',d:'2026-12-23',t:'Correct commodity profit',r:'ams',items:[
