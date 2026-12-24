@@ -336,7 +336,7 @@ recs.forEach(rec => {
 const k = d + '|' + rec.id;
 const a = t.objectStore('ev').add({ k, depot: d, id: rec.id, rec });
 a.onsuccess = () => { n++; if (queue) t.objectStore('outbox').put({ k, depot: d, id: rec.id, tries: 0, err: '' }); };
-a.onerror = e => e.preventDefault();
+a.onerror = ev => { const e = a.error; if (e && e.name==='ConstraintError') { ev.preventDefault(); ev.stopPropagation(); } };
 });
 await wait(t);
 return n;
