@@ -7346,7 +7346,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.23';
+const SW_VERSION = 'v0.7.25';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -9537,13 +9537,27 @@ const newInstallId = 'mdm_' + Math.random().toString(36).slice(2,10) + Math.rand
 const now = Date.now();
 let _newUserAuth = {};
 if (isFbConfigured()) {
+const _suFail = m => { if (btn) { btn.disabled=false; btn.textContent=_SU_FINISH_TXT; } err.style.display='block'; err.textContent=m; };
+const _taken = 'Username "' + username + '" is already taken. Please choose a different one.';
+let created, isNewLogin = true;
+try {
+try { created = await fbAuthSignUp(_authEmailFor(username), pass); }
+catch(ae) {
+if (ae.code !== 'EMAIL_EXISTS') throw ae;
+isNewLogin = false;
+created = await fbAuthSignIn(_authEmailFor(username), pass);
+}
+} catch(ae) {
+console.warn('Sign-up login failed:', ae.message);
+return _suFail(ae.code === 'INVALID_PASSWORD' ? _taken : 'Could not create your login. Check your connection and try again.');
+}
+_newUserAuth = { uid: created.uid, authMigrated: true };
 try {
 await fbSetIfNotExists('usernames/' + username, { installId: newInstallId, createdAt: now });
 } catch(race) {
-if (btn) { btn.disabled=false; btn.textContent=_SU_FINISH_TXT; }
-err.style.display='block';
-err.textContent='Username "' + username + '" is already taken. Please choose a different one.';
-return;
+const rec = await fbGet('usernames/' + username).catch(()=>null);
+if (isNewLogin) { try { await firebase.auth().currentUser.delete(); } catch(x) {} }
+return _suFail(rec ? _taken : 'Could not reserve the username. Check your connection and try again.');
 }
 try {
 await fbSet('licenses/' + newInstallId, {
@@ -9565,11 +9579,8 @@ contactPhone: _fbStr(contactPhone, 40),
 createdAt: {'.sv': 'timestamp'}
 });
 } catch(fe) { console.warn('Firebase contact register failed:', fe.message); }
-try {
-const created = await fbAuthSignUp(_authEmailFor(username), pass);
-_newUserAuth = { uid: created.uid, authMigrated: true };
-await _grantAuthorizedUid(newInstallId, created.uid, 'admin');
-} catch(ae) { console.warn('Firebase Auth signup failed (will migrate on first login):', ae.message); }
+try { await _grantAuthorizedUid(newInstallId, _newUserAuth.uid, 'admin'); }
+catch(ae) { console.warn('Granting cloud access failed:', ae.message); }
 try {
 await fbSet('depots/' + newInstallId + '/auth', { [username]: { password: hashed, role: 'admin' } });
 } catch(fe) { console.warn('Firebase auth snapshot write failed:', fe.message); }
@@ -12063,6 +12074,33 @@ rev+=v;paid+=p;credit+=v-p;byItem[r.itemName]=(byItem[r.itemName]||0)+v;}
 const items=Object.entries(byItem).sort((a,b)=>b[1]-a[1]);
 return{rev,paid,credit,n,top:items[0],items};
 }
+var _shTill='',_shWho='',_shAll=false;
+function _shPro(){return ['pro','lifetime'].includes(currentTier());}
+function _shT(d){return d.k==='app'?'Main app':(d.r.till||'Unknown');}
+function _shC(d){return d.r.cashier||(d.k==='app'?'Main app':'Unknown');}
+function _shFilter(l){return l.filter(d=>(!_shTill||_shT(d)===_shTill)&&(!_shWho||_shC(d)===_shWho));}
+function _shSet(k,v){if(k==='t')_shTill=v;else if(k==='w')_shWho=v;else _shAll=v;render();}
+function _shRange(y,m){const p=n=>String(n).padStart(2,'0');DATE_RANGE.general={from:y+'-'+p(m||1)+'-01',to:m?y+'-'+p(m)+'-'+p(new Date(y,m,0).getDate()):y+'-12-31'};PERIOD.general='range';render();}
+function _shPanel(all,list){
+const opts=(f,cur,label)=>`<option value="">${label}</option>`+[...new Set(all.map(f).concat(cur||[]))].sort().map(v=>`<option${v===cur?' selected':''}>${esc(v)}</option>`).join('');
+const tbl=(head,f)=>{const g={};list.forEach(d=>(g[f(d)]=g[f(d)]||[]).push(d));return `<div class="card iv-p0 iv-mb12"><div class="tw"><table><thead><tr><th>${head}</th><th class="iv-r">Sales</th><th class="iv-r">Revenue</th><th class="iv-r">Paid</th><th class="iv-r">Credit</th></tr></thead><tbody>${Object.keys(g).sort().map(k=>{const s=_salesSum(g[k]);return `<tr><td>${esc(k)}</td><td class="iv-r">${s.n}</td><td class="iv-r">${zm(s.rev)}</td><td class="iv-r">${zm(s.paid)}</td><td class="iv-r">${zm(Math.max(0,s.credit))}</td></tr>`;}).join('')}</tbody></table></div></div>`;};
+const years=[...new Set(_salesDocs().map(d=>String(d.date).slice(0,4)))].sort().reverse();
+return `<div class="iv-g3 iv-mb12" style="grid-template-columns:1fr 1fr">
+<input type="month" class="fi" aria-label="Pick a month" onchange="if(this.value)_shRange(+this.value.slice(0,4),+this.value.slice(5))">
+<select class="fi" aria-label="Pick a year" onchange="if(this.value)_shRange(+this.value)"><option value="">Year…</option>${years.map(y=>`<option>${esc(y)}</option>`).join('')}</select>
+<select class="fi" aria-label="Till" onchange="_shSet('t',this.value)">${opts(_shT,_shTill,'All tills')}</select>
+<select class="fi" aria-label="Cashier" onchange="_shSet('w',this.value)">${opts(_shC,_shWho,'All cashiers')}</select></div>
+${list.length?tbl('Till',_shT)+tbl('Cashier',_shC):''}`;
+}
+function exportCSV_Sales(){
+const l=_shFilter(filterPeriod(_salesDocs(),PERIOD.general,'date','general')).slice().sort((a,b)=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
+if(!l.length){showToast('No data to export.');return;}
+const n=v=>+(+v).toFixed(2),rows=[_csvRow(['Date','Time','Type','Till','Cashier','Receipt','Items','Value','Paid','Credit'])];
+l.forEach(d=>{const r=d.r,s=_salesSum([d]),items=d.k==='app'?r.itemName+' x'+r.issued:(r.lines||[]).map(x=>x.name+(x.qty?' x'+x.qty:'')).join('; ');
+rows.push(_csvRow([d.date,d.time,d.k==='ret'?'Return':r._digest?'Day total':'Sale',_shT(d),_shC(d),r.receiptNo||'',items,n(s.rev),n(s.paid),n(s.credit)]));});
+const T=_salesSum(l);rows.push(_csvRow(['TOTAL','','','','','','',n(T.rev),n(T.paid),n(T.credit)]));
+_csvDownload(rows,_csvFilename('Sales_History'));
+}
 function renderGenSales(){
 if(!hasFeature('daily_sales')){ return showUpgradePrompt('daily_sales'),`<div class="iv-c" style="padding:48px 16px"><div class="iv-mb12 iv-mute" style="font-size:40px">${dbIc('lock')}</div><div class="iv-title iv-w7 iv-wh" style="margin-bottom:8px">Sales history — not available</div><div class="iv-body iv-mute" style="margin-bottom:20px">Sales history is not available on this account right now. Check the account status in Settings, or contact support.</div></div>`; }
 const todayStr=today();
@@ -12074,12 +12112,12 @@ const T=sumDocs(todaySales);
 const todayCash=T.paid,todayRevenue=T.rev,todayTxCount=T.n,todayOutstanding=Math.max(0,T.credit),topItem=T.top;
 const closeOuts=DATA.dailyCloseOuts||[];
 const todayClose=closeOuts.find(x=>x.date===todayStr);
-const periodDocs=filterPeriod(docs,PERIOD.general,'date','general');
+const allDocs=filterPeriod(docs,PERIOD.general,'date','general'),periodDocs=_shFilter(allDocs);
 const P=sumDocs(periodDocs);
 const periodRevenue=P.rev,periodCash=P.paid,periodCredit=Math.max(0,P.credit);
 const periodLabel={daily:'Today',weekly:'This week',monthly:'This month',yearly:'This year',all:'All time',range:'Date range'}[PERIOD.general]||'';
 const sorted=periodDocs.slice().sort((a,b)=>(b.date+' '+b.time).localeCompare(a.date+' '+a.time)||(b.at-a.at));
-const shown=sorted.slice(0,150);
+const shown=_shAll&&_shPro()?sorted:sorted.slice(0,150);
 const chipOf=cs=>_payStc(cs);
 const rcpt=(t,no)=>` <span style="font-size:var(--db-cap);font-weight:700;color:var(--${t==='ret'?'amber':'blue'});border:1px solid var(--${t==='ret'?'amber':'blue'});border-radius:var(--db-rc);padding:1px 5px;white-space:nowrap">${t==='ret'?'Return':'Receipt'} ${esc(no)}</span>`;
 const whenOf=d=>(d.date===todayStr?'':esc(fmtDate(d.date))+' ')+esc(d.time||'—');
@@ -12211,14 +12249,15 @@ return`
       <div class="fw"><div class="fl">Days to keep receipt by receipt (${Sales.HOT_DAYS.min} to ${Sales.HOT_DAYS.max})</div><input class="fi" type="number" id="lw-days" inputmode="numeric" min="${Sales.HOT_DAYS.min}" max="${Sales.HOT_DAYS.max}" step="1" value="${Sales.ledgerPolicy(DATA.depotInfo).hotDays}"/></div>
       <button type="button" class="btn bg bsm" onclick="saveLedgerWindow()">Save</button></div></details>`:''}
 
+    ${_shPanel(allDocs,periodDocs)}
     <!-- Transactions in the chosen period -->
-    <div class="iv-fh iv-body iv-w7 iv-mute" style="margin-bottom:8px">Transactions · ${periodLabel}</div>
+    <div class="iv-fh iv-body iv-w7 iv-mute" style="margin-bottom:8px">Transactions · ${PERIOD.general==='range'?esc((DATE_RANGE.general.from||'start')+' to '+(DATE_RANGE.general.to||'today')):periodLabel}</div>
     ${sorted.length===0
 ?`<div class="iv-c iv-mute iv-body" style="padding:28px 0">No sales recorded in this period.<br><span class="iv-fig iv-mute">${dbIc('cart')}</span></div>`
 :`<div class="card iv-p0"><div class="tw"><table>
         <thead><tr><th>When</th><th>Item</th><th class="iv-r">Qty</th><th class="iv-r">Price</th><th class="iv-r">Value</th><th>Payment</th><th>Customer</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
-      </table></div></div>${sorted.length>shown.length?`<div class="iv-body iv-mute iv-c" style="padding:8px">Showing the newest ${shown.length} of ${sorted.length}. Pick a shorter period to see the rest.</div>`:''}`}
+      </table></div></div>${sorted.length>shown.length?`<div class="iv-body iv-mute iv-c" style="padding:8px">Showing the newest ${shown.length} of ${sorted.length}. <br>${_shPro()?`<button type="button" class="btn bg bsm" onclick="_shSet('a',true)">Show all ${sorted.length}</button>`:'Showing a whole period at once is on the Pro plan.'}</div>`:''}`}
 
     <!-- Period Summary -->
     ${periodRevenue>0?`
@@ -27038,6 +27077,9 @@ await fbSetIfNotExists('usernames/' + username, { installId: depotKey(), created
 if(race.code===412&&!(await _getIdToken())){
 return _auBack('This phone is not signed in to the cloud, so the new login cannot be saved there. Reconnect cloud sync, then add the user again.','au-user',_v);
 }
+if(race.code===412&&(await fbGet('usernames/'+username).catch(()=>true))===null){
+return _auBack('The cloud did not allow this new login from this phone. Log out, log in again, then retry.','au-user',_v);
+}
 if(race.code===412){
 return _auBack('The username "'+username+'" was just taken by another account. Choose a different one.','au-user',_v);
 }
@@ -32314,6 +32356,7 @@ _csvDownload(rows,_csvFilename('Staff_Roster'));
 function exportCurrentTabCSV(){
 if (!hasFeature('export_csv')) { showUpgradePrompt('export_csv'); return; }
 if(TAB==='general'){
+if(GTAB==='sales')return exportCSV_Sales();
 if(GTAB==='inventory')return exportCSV_GenReceived();
 if(GTAB==='issued')return exportCSV_GenIssued();
 if(GTAB==='margin')return exportCSV_Margin();
@@ -36432,6 +36475,10 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.25',d:'2026-12-26',t:'Better sales history',r:'a',items:[
+{t:'Pick a month or year, filter and total by till or cashier, and export the sales. Pro can show a whole period.'}]},
+{v:'v0.7.24',d:'2026-12-25',t:'Safer sign-up',r:'a',items:[
+{t:'Your sign-in is now created before your username is saved.'}]},
 {v:'v0.7.23',d:'2026-12-25',t:'Stronger account security',r:'amsc',items:[
 {t:'Ready for stricter cloud rules on who can change what.'},
 {t:'A change that your login may not save waits on the phone until a Manager or Admin signs in there.'}]},
