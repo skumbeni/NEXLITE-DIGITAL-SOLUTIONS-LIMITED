@@ -7346,7 +7346,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.26';
+const SW_VERSION = 'v0.7.27';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8784,6 +8784,26 @@ p.className='spill sp-err';p.title=_lastFbSyncError||'';p.textContent='⚠️ Sy
 if(ageMs<10*60*1000){p.className='spill sp-on';p.textContent='✅ Synced';}
 else{p.className='spill sp-sy';p.textContent='☁ Online';}
 }
+let _ccBusy=false,_ccAt=0,_ccWho='';
+async function cloudCheck(show){
+if(_ccBusy||!USER||!isFbConfigured()||!navigator.onLine)return;
+_ccBusy=true;_ccAt=Date.now();
+const checking=()=>{const p=document.getElementById('sync-pill');if(p){p.className='spill sp-sy';p.textContent='☁ Checking…';}};
+try{
+if(show)checking();
+await window._fbAuthSdkReady;
+await new Promise(r=>{const off=firebase.auth().onAuthStateChanged(()=>{setTimeout(()=>off(),0);r();});});
+let u=firebase.auth().currentUser;
+const back=!u||_fbAuthSessionLost;
+if(!u){checking();if(await _kcSilentSignIn())u=firebase.auth().currentUser;}
+_fbAuthSessionLost=!u;
+if(u&&(show||back||_fbSyncFailCount||_offlineQueue.length||Date.now()-(DATA._lastFbSync||0)>300000)){await flushOfflineQueue();scheduleFbSync();}
+}catch(e){console.warn('[MDM] cloud check failed',e);}
+finally{_ccBusy=false;updPill();}
+}
+addEventListener('online',()=>cloudCheck(true));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)cloudCheck(false);});
+setInterval(()=>{if(!USER){_ccWho='';return;}if(_ccWho!==USER.username){_ccWho=USER.username;_ccAt=Date.now()-54000;return;}if(!document.hidden&&Date.now()-_ccAt>=60000)cloudCheck(false);},3000);
 function showAuthorizationDeniedInfo(){
 const uid = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) ? firebase.auth().currentUser.uid : '(none)';
 openDialog(`
@@ -36476,6 +36496,8 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.27',d:'2026-12-26',t:'Reconnects to the cloud by itself',r:'amsc',items:[
+{t:'The app now checks the cloud and reconnects the way the till does.'}]},
 {v:'v0.7.26',d:'2026-12-26',t:'Sales history on the dashboard',r:'am',items:[
 {t:'Open Sales history straight from the Till today card.'}]},
 {v:'v0.7.25',d:'2026-12-26',t:'Better sales history',r:'a',items:[
