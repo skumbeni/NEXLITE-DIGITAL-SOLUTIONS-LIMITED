@@ -4217,12 +4217,24 @@ return res.json();
 }
 let NOTIFS = [];
 let _notifsLastFetch = 0;
+let _notifsKey='';
+// Ask only for what is new, or from the oldest unread one so reading on another phone shows here.
+function _notifsFrom(){
+const me=((USER&&USER.username)||'').toLowerCase();
+const open=_myVisibleNotifs().filter(n=>(n.from||'').toLowerCase()!==me&&!_isNotifRead(n));
+const ids=(open.length?open:NOTIFS).map(n=>n.id).sort();
+return (open.length?ids[0]:ids[ids.length-1])||'';
+}
 async function fetchNotifications(){
 const key = DATA.installId || _loadPersistedInstallId();
 if (!key || !navigator.onLine) return false;
 try {
-const val = await fbGet('depots/' + key + '/notifications');
-NOTIFS = Object.keys(val||{}).map(id => ({id, ...val[id]})).sort((a,b)=>(a.ts||0)-(b.ts||0));
+if(_notifsKey!==key){NOTIFS=[];_notifsKey=key;}
+const from=_notifsFrom(),enc=encodeURIComponent;
+const val=await fbGet('depots/'+key+'/notifications','orderBy='+enc('"$key"')+(from?'&startAt='+enc('"'+from+'"'):'')+'&limitToLast=100');
+const all=new Map(NOTIFS.map(n=>[n.id,n]));
+Object.keys(val||{}).forEach(id=>all.set(id,{id,...val[id]}));
+NOTIFS=[...all.values()].sort((a,b)=>(a.ts||0)-(b.ts||0));
 _notifsLastFetch = Date.now();
 _refreshNotifBadge();
 return true;
@@ -7346,7 +7358,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.27';
+const SW_VERSION = 'v0.7.29';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8803,7 +8815,31 @@ finally{_ccBusy=false;updPill();}
 }
 addEventListener('online',()=>cloudCheck(true));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)cloudCheck(false);});
-setInterval(()=>{if(!USER){_ccWho='';return;}if(_ccWho!==USER.username){_ccWho=USER.username;_ccAt=Date.now()-54000;return;}if(!document.hidden&&Date.now()-_ccAt>=60000)cloudCheck(false);},3000);
+setInterval(()=>{_liveEnsure();if(!USER){_ccWho='';return;}if(_ccWho!==USER.username){_ccWho=USER.username;_ccAt=Date.now()-54000;return;}if(!document.hidden&&Date.now()-_ccAt>=60000)cloudCheck(false);},3000);
+// Live updates: Firebase says when data or sales change, so we pull at once. The 60-second pull stays as backup.
+let _live=[],_liveKey='',_liveAt=0,_liveT=0,_liveBusy=false;
+function _liveStop(){_live.forEach(e=>e.close());_live=[];_liveKey='';}
+function _liveHit(){clearTimeout(_liveT);_liveT=setTimeout(_pullNow,1500);}
+async function _liveEnsure(){
+const key=USER&&(DATA.installId||_loadPersistedInstallId());
+if(!key||!window.EventSource||!isFbConfigured()||!navigator.onLine||document.hidden)return _liveStop();
+const age=Date.now()-_liveAt,ok=_live.length&&_live.every(e=>e.readyState!==2);
+if(_liveBusy||(_liveKey===key&&age<(ok?3000000:30000)))return;
+_liveBusy=true;
+try{
+const token=await _getIdToken();
+_liveStop();_liveKey=key;_liveAt=Date.now();
+if(!token)return;
+const base=FB_CONFIG.databaseURL.replace(/\/+$/,'')+'/depots/'+key+'/';
+_live=['meta.json','sales.json?orderBy=%22createdAt%22&limitToLast=1'].map(p=>{
+const es=new EventSource(_withAuthParam(base+p,token));
+es.addEventListener('put',_liveHit);es.addEventListener('patch',_liveHit);
+es.addEventListener('auth_revoked',()=>{_liveAt=0;});
+es.addEventListener('cancel',()=>es.close());
+return es;});
+}catch(e){console.warn('[MDM] live updates unavailable',e);}
+finally{_liveBusy=false;}
+}
 function showAuthorizationDeniedInfo(){
 const uid = (typeof firebase !== 'undefined' && firebase.auth && firebase.auth().currentUser) ? firebase.auth().currentUser.uid : '(none)';
 openDialog(`
@@ -28802,7 +28838,7 @@ _fbSyncFailToastShown = false;
 updateLastSyncDisplay();
 _refreshSyncChipLive();
 }, 5*60*1000);
-setInterval(()=>{
+function _pullNow(){
 if (location.hash === '#recover') return;
 if (!navigator.onLine || !USER) return;
 _receiptRegister();
@@ -28815,7 +28851,8 @@ fbRestoreData().then(restored=>{
 if (restored) { render(); showToast('☁ Synced changes from another device'); }
 else { _refreshSyncChipLive(); }
 }).catch(()=>{});
-}, 60*1000);
+}
+setInterval(_pullNow, 60*1000);
 document.addEventListener('visibilitychange', () => {
 if (document.visibilityState !== 'visible') return;
 if (location.hash === '#recover') return;
@@ -36496,6 +36533,10 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.29',d:'2026-12-26',t:'Live updates',r:'amsc',items:[
+{t:'Sales and stock changes from other phones show within seconds.'}]},
+{v:'v0.7.28',d:'2026-12-26',t:'Uses less data',r:'amsc',items:[
+{t:'Only new notifications are downloaded.'}]},
 {v:'v0.7.27',d:'2026-12-26',t:'Reconnects to the cloud by itself',r:'amsc',items:[
 {t:'The app now checks the cloud and reconnects the way the till does.'}]},
 {v:'v0.7.26',d:'2026-12-26',t:'Sales history on the dashboard',r:'am',items:[
