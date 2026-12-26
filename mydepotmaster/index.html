@@ -4316,6 +4316,81 @@ return;
 clearTimeout(_fbSyncTimer);
 _fbSyncTimer = setTimeout(()=>{ doFbSync(); }, 2500);
 }
+/* The database rules decide what each login may change (a Cashier cannot change prices, only an Admin can
+   change logins). If they refuse part of an upload, the rest is still sent. What was refused stays waiting
+   on this phone and goes up when a login that may save it signs in. merge.js puts this beside doFbSync. */
+const _FB_BY_ROW = { users: 1, loginHistory: 1, auditLog: 1, staffLogs: 1 };   // judged one record at a time
+let _fbRefused = { who: '', at: 0, sent: {} }, _fbHeldTold = '';
+async function _fbSendData(path, upd) {
+  const head = {}, groups = {};
+  for (const p in upd) {
+    if (p === '_syncTs' || p === '_v' || p.startsWith('_devTs/')) head[p] = upd[p];
+    else { const t = p.split('/')[0]; (groups[t] || (groups[t] = [])).push(p); }
+  }
+  const who = USER ? USER.username + '|' + USER.role : '';
+  if (_fbRefused.who !== who || Date.now() - _fbRefused.at > 60 * 60000) _fbRefused = { who, at: Date.now(), sent: {} };
+  const out = { saved: null, rows: [], groups: [], tell: false };
+  // Blank defaults the app fills in by itself are not worth a message.
+  const note = paths => { if (paths.some(p => upd[p] !== '' && upd[p] !== false && upd[p] !== 0)) out.tell = true; };
+  const byRow = (t, paths) => _FB_BY_ROW[t] === 1 && paths.every(p => _FB_ROW_RE.test(p) && _fbListOf(p) === t);
+  const before = p => _fbRefused.sent[p] === JSON.stringify(upd[p]);
+  // Leave out what was refused within the hour and has not changed since.
+  const todo = {};
+  for (const t in groups) {
+    if (byRow(t, groups[t])) {
+      const fresh = groups[t].filter(p => !before(p));
+      out.rows.push(...groups[t].filter(before)); note(groups[t].filter(before));
+      if (fresh.length) todo[t] = fresh;
+    } else if (groups[t].every(before)) { out.groups.push(t); note(groups[t]); }
+    else todo[t] = groups[t];
+  }
+  const tops = Object.keys(todo);
+  if (!tops.length && Object.keys(groups).length) return out;
+  let refusal = null;
+  const send = async paths => {
+    const body = Object.assign({}, head);
+    paths.forEach(p => { body[p] = upd[p]; });
+    try { out.saved = await fbPatch(path, body); return true; }
+    catch (e) { if (!/^HTTP 40[13]/.test((e && e.message) || '')) throw e; refusal = e; return false; }
+  };
+  if (await send([].concat(...tops.map(t => todo[t])))) return out;   // the usual case: all of it
+  if (!(await send([]))) throw refusal;   // this login cannot write here at all: handled as before
+  const hold = (t, paths, rows) => {
+    if (rows) out.rows.push(...paths); else out.groups.push(t);
+    note(paths);
+    paths.forEach(p => { _fbRefused.sent[p] = JSON.stringify(upd[p]); });
+  };
+  for (const t of tops) {
+    if (await send(todo[t])) continue;
+    const rows = byRow(t, todo[t]);
+    if (rows && todo[t].length > 1 && todo[t].length <= 40) {
+      for (const p of todo[t]) if (!(await send([p]))) hold(t, [p], true);
+    } else hold(t, todo[t], rows);
+  }
+  return out;
+}
+// The sync record for next time: refused changes are not marked as saved, so they are still waiting.
+function _fbKeepRefused(next, base, sent) {
+  if (!sent.rows.length && !sent.groups.length) return next;
+  const h = Object.assign({}, next.h), lists = Object.assign({}, next.lists), leg = Object.assign({}, next.leg);
+  const was = { h: base.h || {}, lists: base.lists || {}, leg: base.leg || {} };
+  const back = (to, from, k) => { if (k in from) to[k] = from[k]; else delete to[k]; };
+  sent.rows.forEach(p => back(h, was.h, p));
+  sent.groups.forEach(t => {
+    const under = k => k === t || k.startsWith(t + '/');
+    new Set(Object.keys(h).concat(Object.keys(was.h))).forEach(k => { if (under(k)) back(h, was.h, k); });
+    new Set(Object.keys(lists).concat(Object.keys(was.lists))).forEach(k => { if (under(k)) { back(lists, was.lists, k); back(leg, was.leg, k); } });
+  });
+  const dups = (base.dups || []).filter(p => sent.rows.includes(p) || sent.groups.includes(p.split('/')[0]));
+  return Object.assign({}, next, { h, lists, leg, dups });
+}
+function _fbTellHeld(sent) {
+  const who = USER ? USER.username + '|' + USER.role : '';
+  if (!sent.tell || _fbHeldTold === who) return;
+  _fbHeldTold = who;
+  const login = USER && (USER.role === 'data_entry' || USER.role === 'manager') ? 'an Admin' : 'a Manager or Admin';
+  showToast('Some changes on this phone need ' + login + ' login to save. They will upload when one signs in here.', 9000);
+}
 function doFbSync() { return _fbSerial(_doFbSyncImpl); }
 let _lastFbSyncError = null;
 let _fbSyncFailCount = 0;
@@ -4386,7 +4461,7 @@ const lc = _fbCanon(snap, base.k, false);
 const plan = _fbPlan(lc, base);
 const metaObj = { lastSync: Date.now(), depotName: (DATA.depotInfo || {}).name || '', version: DATA._v || 0 };
 if (plan.n === 0) {
-if (!wrote) await fbSet('depots/' + key + '/meta', metaObj);
+if (!wrote) await fbPatch('depots/' + key + '/meta', metaObj);
 break;
 }
 const upd = plan.upd;
@@ -4396,16 +4471,18 @@ upd._v = DATA._v || 0;
 const authObj = _buildAuthSnapshot(snap.users);
 const authJson = key + '|' + ((USER && USER.username) || '') + '|' + JSON.stringify(authObj);
 const authSame = (authJson === _lastAuthSent);
-let saved;
-[saved] = await Promise.all([
-fbPatch(dataPath, upd),
-fbSet('depots/' + key + '/meta', metaObj),
+let sent;
+[sent] = await Promise.all([
+_fbSendData(dataPath, upd),
+fbPatch('depots/' + key + '/meta', metaObj),
 authSame ? Promise.resolve(null) : _writeAuthSnapshot(key, authObj)
 ]);
 _lastAuthSent = authJson;
-const T2 = (saved && typeof saved._syncTs === 'number') ? saved._syncTs : null;
-const dev = Object.assign({}, base.dev); if (T2 !== null) dev[me] = T2;
-_fbBaselineSet({ key, ts: T2, dev, h: lc.h, k: lc.k, lists: plan.lists, leg: plan.leg, dups: [] });
+const saved = sent.saved;
+const T2 = saved ? (typeof saved._syncTs === 'number' ? saved._syncTs : null) : base.ts;
+const dev = Object.assign({}, base.dev); if (saved && T2 !== null) dev[me] = T2;
+_fbBaselineSet(_fbKeepRefused({ key, ts: T2, dev, h: lc.h, k: lc.k, lists: plan.lists, leg: plan.leg, dups: [] }, base, sent));
+_fbTellHeld(sent);
 DATA._syncTs = T2 || DATA._syncTs || 0;
 wrote = true;
 const st2 = await _fbStamp(key);
@@ -7269,7 +7346,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.21';
+const SW_VERSION = 'v0.7.23';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -7974,7 +8051,7 @@ before: before ? JSON.stringify(before) : undefined
 };
 updateData(d=>{
 const log=[...(d.auditLog||[]),entry];
-return{...d, auditLog: log.length>2000 ? log.slice(log.length-2000) : log};
+return{...d, auditLog: log.length>2000&&!isStaffRole()&&!isCashierRole() ? log.slice(log.length-2000) : log};
 });
 }
 async function _recordLoginSession(username, method){
@@ -26958,6 +27035,9 @@ if(isFbConfigured()){
 try{
 await fbSetIfNotExists('usernames/' + username, { installId: depotKey(), createdAt: Date.now() });
 } catch(race){
+if(race.code===412&&!(await _getIdToken())){
+return _auBack('This phone is not signed in to the cloud, so the new login cannot be saved there. Reconnect cloud sync, then add the user again.','au-user',_v);
+}
 if(race.code===412){
 return _auBack('The username "'+username+'" was just taken by another account. Choose a different one.','au-user',_v);
 }
@@ -36352,6 +36432,12 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.7.23',d:'2026-12-25',t:'Stronger account security',r:'amsc',items:[
+{t:'Ready for stricter cloud rules on who can change what.'},
+{t:'A change that your login may not save waits on the phone until a Manager or Admin signs in there.'}]},
+{v:'v0.7.22',d:'2026-12-24',t:'Lighter live updates',r:'amsc',items:[
+{t:'Live updates now run only while another phone in your shop is in use.'},
+{t:'They pause after 5 minutes without a touch. Changes still arrive about once a minute.'}]},
 {v:'v0.7.21',d:'2026-12-24',t:'Changes show up faster',r:'amsc',items:[
 {t:'A new price, item or stock change now shows on an open **Till**, and the cart is kept.'},
 {t:'Other phones get changes in seconds when both are online.'},
@@ -39216,11 +39302,15 @@ requestAnimationFrame(_syncNavClearance);
    1. Tells an open till to re-read when the shop's records on this phone change.
    2. Holds one small live connection to depots/<shop>/meta, so changes from other phones arrive in seconds.
       Every upload bumps meta/pulse. The once-a-minute check stays as the fallback.
+      Only while another phone in the shop is in use, and this one was touched in the last 5 minutes.
    3. A licence answer that arrives late no longer pulls the person off the screen they moved to. */
 (() => {
 'use strict';
-const DATA_GAP_MS = 10000;   // the whole data set is downloaded at most this often, to save mobile data
+const DATA_GAP_MS = 60000;   // the whole data set is downloaded at most this often, to save mobile data
 const QUIET_MS = 75000;      // the cloud sends a keep-alive every 30 s: silence this long means a dead link
+const IDLE_MS = 5 * 60000;   // this long without a touch closes the live connection
+const SEEN_MS = 60000;       // how often a phone in use says so and looks for others
+const PEER_MS = 150000;      // another phone counts as in use if it said so this recently
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const till = () => (typeof _tillF !== 'undefined' && _tillF && _tillF.contentWindow) || null;
 const modalOpen = () => { const m = document.getElementById('modal-ovl'); return !!m && m.style.display === 'flex'; };
@@ -39305,11 +39395,26 @@ const wantLedgers = job(async () => {
 
 // ---- 2c. the live connection
 let link = null, linkShop = '', heard = 0, fails = 0, notBefore = 0, freshToken = false;
-// The shop to listen for, or '' while there is nobody signed in, no signal, or the app is in the background.
-const myShop = () => (!document.hidden && navigator.onLine && USER && isFbConfigured() && DATA.installId) || '';
+let touchedAt = Date.now(), checkedAt = 0, peerShop = '';
+// The shop this phone is being used in, or '' while nobody is signed in, there is no signal,
+// the app is in the background, or it has not been touched for a while.
+const activeShop = () => (!document.hidden && navigator.onLine && USER && isFbConfigured() && Date.now() - touchedAt < IDLE_MS && DATA.installId) || '';
+// Say this phone is in use, and see whether another one is. Times are the cloud's, so phone clocks don't matter.
+async function lookAround(shop) {
+  checkedAt = Date.now();
+  try {
+    const path = 'depots/' + shop + '/meta/seen', me = _fbDeviceId();
+    await fbSet(path + '/' + me, { '.sv': 'timestamp' });
+    const seen = await fbGet(path), now = seen && seen[me];
+    peerShop = now && Object.keys(seen).some(id => id !== me && now - seen[id] < PEER_MS) ? shop : '';
+    watch();
+  } catch (e) { console.warn('[MDM] could not look for other phones: ' + e.message); }
+}
 const drop = () => { const c = link; link = null; if (c) c.abort(); };
 function watch() {
-  const shop = myShop();
+  const active = activeShop();
+  if (active && Date.now() - checkedAt >= SEEN_MS) lookAround(active);
+  const shop = active === peerShop ? active : '';
   if (link && (shop !== linkShop || Date.now() - heard > QUIET_MS)) drop();
   if (!link && shop && Date.now() >= notBefore) listen(shop);
 }
@@ -39361,10 +39466,18 @@ function heardChange(msg, first) {
   } else if (msg.path === '/' && Date.now() - ownMeta > 3000) wantData();   // a phone on an older version only rewrites meta
 }
 setInterval(watch, 3000);
-const soon = () => { fails = 0; notBefore = 0; watch(); };
+const soon = () => { fails = 0; notBefore = 0; checkedAt = 0; watch(); };
+const touched = () => {
+  const idle = Date.now() - touchedAt >= IDLE_MS;
+  touchedAt = Date.now();
+  if (idle) soon();
+};
+['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, touched, { passive: true, capture: true }));
+const idleReset = _idleReset;   // the till calls this when it is touched
+_idleReset = function () { touched(); return idleReset.apply(this, arguments); };
 addEventListener('online', soon);
 addEventListener('offline', watch);
-document.addEventListener('visibilitychange', () => (document.hidden ? watch() : soon()));
+document.addEventListener('visibilitychange', () => (document.hidden ? watch() : (touchedAt = Date.now(), soon())));
 
 // ---- 3. a late licence answer
 let tapped = false;
