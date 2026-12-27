@@ -6339,8 +6339,7 @@ return { warn: w.trimmed, text };
 }
 function _sitesReportPeriodHtml() {
 const w = siteReportWindow(), t = _sitesReportWindowText(w);
-const btns = SITE_RPT_PERIODS.map(p => '<button type="button" class="pb' + (w.period === p ? ' act' : '') + '" aria-pressed="' + (w.period === p) + '" data-p="' + p + '" onclick="setPeriod(\'sitesRpt\',this.dataset.p)">' +
-(p === 'range' ? '\uD83D\uDCC5 Range' : p.charAt(0).toUpperCase() + p.slice(1)) + '</button>').join('');
+const btns = _perSel('sitesRpt', SITE_RPT_PERIODS, w.period);
 return '<div class="prow" style="margin-top:10px;margin-bottom:8px">' + btns + _pRangeInputs(SITE_RPT_TAB) + '</div>' +
 '<div style="font-size:16px;line-height:1.6;margin-bottom:8px;color:var(--' + (t.warn ? 'amber' : 'muted') + ')">' + esc(t.text) + '</div>';
 }
@@ -7402,7 +7401,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.0';
+const SW_VERSION = 'v0.8.2';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8515,12 +8514,11 @@ return PERIOD[tab]==='range'?`
         style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:5px 8px;color:var(--text);font-size:17px;flex:1;min-width:120px;text-align:left;cursor:pointer">${_mdpDisp(dr.to)}</button>
     </div>`:'';
 }
+function _perSel(tab,list,cur){
+return `<select class="fi" aria-label="Period" onchange="setPeriod('${tab}',this.value)">${list.map(p=>`<option value="${p}"${cur===p?' selected':''}>${p[0].toUpperCase()+p.slice(1)}</option>`).join('')}</select>`;
+}
 function pBtns(tab){
-const rangeInputs=_pRangeInputs(tab);
-return ['daily','weekly','monthly','yearly','all','range'].map(p=>{
-const label=p==='range'?((tab==='general'||tab==='maize'||tab==='staff')?dbIc('calendar')+' Range':'📅 Range'):p[0].toUpperCase()+p.slice(1);
-return `<button class="pb${PERIOD[tab]===p?' act':''}" onclick="setPeriod('${tab}','${p}')">${label}</button>`;
-}).join('')+rangeInputs;
+return _perSel(tab,['daily','weekly','monthly','yearly','all','range'],PERIOD[tab])+_pRangeInputs(tab);
 }
 function setPeriod(tab,p){
 if(tab==='sitesRpt'){PERIOD[tab]=p;_sitesReportPaint();return;}
@@ -19536,7 +19534,7 @@ const thead=pdm
 :`<tr><th>Role / Sub role</th><th class="iv-r">Staff</th><th class="iv-r iv-grn">Total Earned</th><th class="iv-r iv-blu">Total Paid</th><th class="iv-r iv-amb">Unpaid Balance</th></tr>`;
 return `<div class="card iv-p0">
       <div class="ctitle iv-ct">Payment Summary by Role</div>
-      <div style="padding:0 14px 8px"><div style="display:flex;gap:6px;flex-wrap:wrap">${btn('all','All time')}${btn('range',dbIc('calendar')+' Range')}${btn('paydate',dbIc('calendar')+' Pay date')}</div>${sels}${_pdtEntry(m,c)}<div class="iv-mute iv-cap" style="margin-top:6px">${note}</div></div>
+      <div style="padding:0 14px 8px"><div style="display:flex;gap:6px;flex-wrap:wrap"><select class="fi" aria-label="Period" onchange="setPeriod('paysum',this.value)">${[['all','All time'],['range','Range'],['paydate','Pay date']].map(([k,l])=>`<option value="${k}"${m===k?' selected':''}>${l}</option>`).join('')}</select></div>${sels}${_pdtEntry(m,c)}<div class="iv-mute iv-cap" style="margin-top:6px">${note}</div></div>
       <div class="tw"><table>
         <thead>${thead}</thead>
         <tbody>${body||`<tr><td colspan="${pdm?3:5}" class="iv-mute" style="text-align:center;padding:14px">Nothing in this selection.</td></tr>`}${total}</tbody>
@@ -19800,15 +19798,27 @@ const lvl=staffLoginType(payload),cur=_roleKey(u.role),diff=lvl!==cur;
 showToast('\u2705 '+payload.name+' is on the staff list and "'+username+'" is linked to them.'+(diff?' Their job roles give a '+_roleWord(lvl)+' login; this login stays '+_roleWord(cur)+'.':''),diff?9000:6000);
 return true;
 }
+function _rwhTill(){
+const docs=filterPeriod(_salesDocs().filter(d=>d.k!=='app'),PERIOD.roleHistory,'date','roleHistory');
+if(!docs.length)return null;
+const sum=l=>{const x=_salesSum(l);return `${x.n} sale${x.n===1?'':'s'} \u00B7 ${zm(x.rev)} sold`;};
+const group=key=>{const g={};docs.forEach(d=>(g[key(d)]=g[key(d)]||[]).push(d));return Object.entries(g);};
+const row=(t,l)=>`<div class="sp-row"><div class="sp-rt"><div class="sp-r1"><span>${t}</span></div></div><div class="sp-rv">${sum(l)}</div></div>`;
+const who=group(_shC).sort((a,b)=>_salesSum(b[1]).rev-_salesSum(a[1]).rev).map(([k,l])=>row(esc(k),l)).join('');
+const days=group(d=>d.date).sort((a,b)=>b[0].localeCompare(a[0]));
+return{sum:sum(docs),body:`<div class="rp-h3">By cashier</div>${who}<div class="rp-h3">By date</div>${days.slice(0,30).map(([d,l])=>row(fmtDate(d),l)).join('')}${days.length>30?`<div class="rp-more">+${days.length-30} more dates</div>`:''}`};
+}
 function openRoleWorkHistory(){
 if(!isAdmin())return;
 const staffById=Object.fromEntries(DATA.staff.map(s=>[s.id,s]));
 const roles=allRoleNames();
+const till=hasFeature('daily_sales')?_rwhTill():null,isC=r=>String(r).trim().toUpperCase()==='CASHIER';
 const q=l=>Number(l.qty!=null?l.qty:l.bags||0),nt=l=>Number(l.earnings||0)-Number(l.deduction||0);
 const row=(l,r)=>`<div class="sp-row"><div class="sp-rt"><div class="sp-r1"><span>${l}</span></div></div><div class="sp-rv">${r}</div></div>`;
 const sections=roles.map((role,ri)=>{
 const rLogs=_stfCounted(filterPeriod((DATA.staffLogs||[]).filter(l=>l.role===role&&l.entryType==='work'), PERIOD.roleHistory, 'date', 'roleHistory'));
-if(rLogs.length===0)return'';
+const tl=isC(role)?till:null;
+if(rLogs.length===0&&!tl)return'';
 const rS=_stfSum(rLogs),rNet=rS.net;
 const taskSections=tasksForRole(role).map(tObj=>{
 const tLogs=rLogs.filter(l=>l.task===tObj.name);
@@ -19833,14 +19843,14 @@ return`<details class="mfold"><summary><span class="rp-h"><span class="tag">${es
           ${moreCount>0?`<div class="rp-more">+${moreCount} more entr${moreCount===1?'y':'ies'}</div>`:''}`}
         </div></details>`;
 }).join('');
-return`<details class="mfold"><summary><span class="rp-h"><span class="tag">${esc(role)}</span></span><span class="rp-s">${rLogs.length} entr${rLogs.length===1?'y':'ies'} \u00B7 ${_stfQtyText(rS)} \u00B7 ${zm(rNet)}</span></summary>
-      <div class="sfx-fb">${taskSections||`<div class="empty">No tasks defined for this role.</div>`}</div></details>`;
+return`<details class="mfold"><summary><span class="rp-h"><span class="tag">${esc(role)}</span></span><span class="rp-s">${[tl?tl.sum:'',rLogs.length?`${rLogs.length} entr${rLogs.length===1?'y':'ies'} \u00B7 ${_stfQtyText(rS)} \u00B7 ${zm(rNet)}`:''].filter(Boolean).join(' \u00B7 ')}</span></summary>
+      <div class="sfx-fb">${tl?tl.body:''}${rLogs.length?taskSections||`<div class="empty">No tasks defined for this role.</div>`:''}</div></details>`;
 }).join('');
 openModal(`<div class="sfx">
     <div class="sfx-h"><div class="mtitle">${dbIc('layers')} Work history by role</div>${_sfxX()}</div>
-    <p class="rp-lead">Combined work logs from every staff member, grouped by role. Roles with more than one task (e.g. Loading → Loader / Stacking) show each task as its own separate sub-role. Tap to expand.</p>
+    <p class="rp-lead">Combined work logs from every staff member, grouped by role. Cashier also shows sales made at the till. Roles with more than one task (e.g. Loading → Loader / Stacking) show each task as its own separate sub-role. Tap to expand.</p>
     <div class="prow rp-gap">${pBtns('roleHistory')}</div>
-    ${sections||`<div class="empty">No work log entries recorded for this period.</div>`}
+    ${(sections+(till&&!roles.some(isC)?`<details class="mfold"><summary><span class="rp-h"><span class="tag">CASHIER</span></span><span class="rp-s">${till.sum}</span></summary><div class="sfx-fb">${till.body}</div></details>`:''))||`<div class="empty">No work log entries recorded for this period.</div>`}
 <div class="mact"><button class="btn bo" onclick="closeModal()">Close</button></div></div>`);
 }
 function toggleRoleHistorySection(key){
@@ -36821,6 +36831,10 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.2',d:'2026-12-28',t:'Period drop-down',r:'ams',items:[
+{t:'Where you pick a period (daily, weekly, monthly and so on), the buttons are now one drop-down.'}]},
+{v:'v0.8.1',d:'2026-12-28',t:'Cashier in Work history',r:'am',items:[
+{t:'**Work history by role** now includes **Cashier**, with till sales by person and by date.'}]},
 {v:'v0.8.0',d:'2026-12-28',t:'No more dashes in Sales history',r:'am',items:[
 {t:'**Day total** rows show the average price of each item, and sales with no customer name show **Walk-in**.'}]},
 {v:'v0.7.53',d:'2026-12-28',t:'Prices in Sales history',r:'am',items:[
