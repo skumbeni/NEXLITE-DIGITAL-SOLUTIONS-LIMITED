@@ -7402,7 +7402,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.7.52';
+const SW_VERSION = 'v0.8.0';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -12457,11 +12457,20 @@ return `<div class="iv-g3 iv-mb12" style="grid-template-columns:1fr 1fr">
 <select class="fi" aria-label="Cashier" onchange="_shSet('w',this.value)">${opts(_shC,_shWho,'All cashiers')}</select></div>
 ${list.length?tbl('Till',_shT)+tbl('Cashier',_shC):''}`;
 }
+function _shUnit(l){const q=Number(l.qty),v=l.total!=null?Number(l.total)/q:Number(l.price);return q>0&&Number.isFinite(v)?v:null;}
+function _shPrice(lines,avg){
+const ls=lines||[],out=[];
+ls.forEach(l=>{const u=_shUnit(l);if(u==null)return;
+const name=ls.length>1||avg?`<span class="iv-cap iv-mute">${esc(l.name)} ${Number(l.qty)} \u00D7 </span>`:'';
+const was=!avg&&Number(l.price)-u>0.005?` <span class="iv-cap iv-mute">was ${zm(l.price)}</span>`:'';
+out.push(name+(avg?'avg ':'')+zm(u)+was);});
+return out.length?`<span>${out.join('<br>')}</span>`:'Not recorded';
+}
 function exportCSV_Sales(){
 const l=_shFilter(filterPeriod(_salesDocs(),PERIOD.general,'date','general')).slice().sort((a,b)=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
 if(!l.length){showToast('No data to export.');return;}
 const n=v=>+(+v).toFixed(2),rows=[_csvRow(['Date','Time','Type','Till','Cashier','Receipt','Items','Value','Paid','Credit'])];
-l.forEach(d=>{const r=d.r,s=_salesSum([d]),items=d.k==='app'?r.itemName+' x'+r.issued:(r.lines||[]).map(x=>x.name+(x.qty?' x'+x.qty:'')).join('; ');
+l.forEach(d=>{const r=d.r,s=_salesSum([d]),items=d.k==='app'?r.itemName+' x'+r.issued+' @ '+n(r.sellingPrice):(r.lines||[]).map(x=>x.name+(x.qty?' x'+x.qty:'')+(_shUnit(x)!=null?(r._digest?' @ avg ':' @ ')+n(_shUnit(x)):'')).join('; ');
 rows.push(_csvRow([d.date,d.time,d.k==='ret'?'Return':r._digest?'Day total':'Sale',_shT(d),_shC(d),r.receiptNo||'',items,n(s.rev),n(s.paid),n(s.credit)]));});
 const T=_salesSum(l);rows.push(_csvRow(['TOTAL','','','','','','',n(T.rev),n(T.paid),n(T.credit)]));
 _csvDownload(rows,_csvFilename('Sales_History'));
@@ -12485,37 +12494,37 @@ const sorted=periodDocs.slice().sort((a,b)=>(b.date+' '+b.time).localeCompare(a.
 const shown=_shAll&&_shPro()?sorted:sorted.slice(0,150);
 const chipOf=cs=>_payStc(cs);
 const rcpt=(t,no)=>` <span style="font-size:var(--db-cap);font-weight:700;color:var(--${t==='ret'?'amber':'blue'});border:1px solid var(--${t==='ret'?'amber':'blue'});border-radius:var(--db-rc);padding:1px 5px;white-space:nowrap">${t==='ret'?'Return':'Receipt'} ${esc(no)}</span>`;
-const whenOf=d=>(d.date===todayStr?'':esc(fmtDate(d.date))+' ')+esc(d.time||'—');
+const whenOf=d=>d.time?(d.date===todayStr?'':esc(fmtDate(d.date))+' ')+esc(d.time):d.date===todayStr?'Today':esc(fmtDate(d.date));
 const rows=shown.map(d=>{
 const r=d.r,td='<td class="iv-mute iv-body iv-nw">'+whenOf(d)+'</td>';
 if(d.k==='sale'&&r._digest){
 const how=(r.payments||[]).filter(p=>_n(p.amount)>0).map(p=>esc(p.label||p.method)).join(', ');
 return`<tr data-nms="${_lfNms(r)}" data-d="${d.date} ${d.time||''}">${td}
         <td class="iv-w6">${r.n} sale${r.n!==1?'s':''} · ${(r.lines||[]).length} item${(r.lines||[]).length!==1?'s':''}<span class="iv-cap iv-w7 iv-mute iv-ml4 iv-nw" style="border:1px solid var(--border);border-radius:var(--db-rc);padding:1px 5px">Day total</span><div class="iv-cap iv-mute iv-w4">${esc(r.till||'')}${r.shiftId?' · '+esc(r.shiftId):''}${r.cashier?' · '+esc(r.cashier):''}</div></td>
-        <td class="iv-r iv-amb iv-w7">${_n(r.qtyTotal).toLocaleString()}</td><td class="iv-r">—</td>
+        <td class="iv-r iv-amb iv-w7">${_n(r.qtyTotal).toLocaleString()}</td><td class="iv-r">${_shPrice(r.lines,1)}</td>
         <td class="iv-r iv-grn iv-w7">${zm(r.total)}</td>
         <td>${chipOf('paid')}${how?`<span class="iv-cap iv-mute iv-ml4">${how}</span>`:''}</td>
-        <td class="iv-cap iv-blu"><span class="iv-mute">—</span></td>
+        <td class="iv-cap iv-blu"><span class="iv-mute">Various</span></td>
         <td></td></tr>`;
 }
 if(d.k==='sale'){
 const ls=r.lines||[],first=ls[0]||{name:'(no items)'},how=(r.payments||[]).filter(p=>_n(p.amount)>0).map(p=>esc(p.label||p.method)).join(', ');
 return`<tr data-nms="${_lfNms(r)}" data-d="${d.date} ${d.time||''}">${td}
         <td class="iv-w6">${esc(first.name)}${ls.length>1?` <span class="iv-mute iv-w4">+${ls.length-1} more</span>`:''}${rcpt('sale',r.receiptNo)}</td>
-        <td class="iv-r iv-amb iv-w7">${_n(r.qtyTotal).toLocaleString()}</td><td class="iv-r">—</td>
+        <td class="iv-r iv-amb iv-w7">${_n(r.qtyTotal).toLocaleString()}</td><td class="iv-r">${_shPrice(r.lines)}</td>
         <td class="iv-r iv-grn iv-w7">${zm(r.total)}</td>
         <td>${chipOf(r.creditStatus||'paid')}${how?`<span class="iv-cap iv-mute iv-ml4">${how}</span>`:''}${r.creditStatus==='partial'&&_n(r.balance)>0?`<span class="iv-cap iv-mute iv-ml4">${zm(r.balance)} due</span>`:''}</td>
-        <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">—</span>'}</td>
+        <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">Walk-in</span>'}</td>
         <td class="iv-nw"><button class="editbtn" onclick="_printSaleBasket('${esc(r.id)}')" title="Print receipt">${dbIc('receipt')}<span class="db-sr">Print receipt</span></button></td></tr>`;
 }
 if(d.k==='ret'){
 const q=(r.lines||[]).reduce((a,l)=>a+_n(l.qty),0);
 return`<tr data-nms="${_lfNms(r)}" data-d="${d.date} ${d.time||''}">${td}
         <td class="iv-w6">${r.kind==='void'?'Void':'Refund'} of ${esc(r.saleId)}${rcpt('ret',r.id)}<div class="iv-cap iv-mute iv-w4">${esc(r.reason||'')}</div></td>
-        <td class="iv-r iv-amb iv-w7">-${q.toLocaleString()}</td><td class="iv-r">—</td>
+        <td class="iv-r iv-amb iv-w7">-${q.toLocaleString()}</td><td class="iv-r">${_shPrice(r.lines)}</td>
         <td class="iv-r iv-amb iv-w7">-${zm(r.total)}</td>
         <td>${_stc('warn',r.kind==='void'?'Void':'Refund')}</td>
-        <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">—</span>'}</td>
+        <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">Walk-in</span>'}</td>
         <td class="iv-nw"><button class="editbtn" onclick="_printReturn('${esc(r.id)}')" title="Print slip">${dbIc('receipt')}<span class="db-sr">Print slip</span></button></td></tr>`;
 }
 const sp=_n(r.sellingPrice),val=sp*_n(r.issued),cs=r.creditStatus||'paid',editable=isWithin24h(r);
@@ -12524,7 +12533,7 @@ return`<tr data-nms="${_lfNms(r)}" data-d="${d.date} ${d.time||''}">${td}
       <td class="iv-r iv-amb iv-w7">${_n(r.issued).toLocaleString()}${_ucSub(r.itemName,r.issued)}</td><td class="iv-r">${zm(sp)}</td>
       <td class="iv-r iv-grn iv-w7">${zm(val)}</td>
       <td>${chipOf(cs)}${cs==='partial'&&r.partialPaid>0?`<span class="iv-cap iv-mute iv-ml4">${zm(r.partialPaid)} pd</span>`:''}</td>
-      <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">—</span>'}</td>
+      <td class="iv-cap iv-blu">${r.customerName?esc(r.customerName):'<span class="iv-mute">Walk-in</span>'}</td>
       <td class="iv-nw">
         <button class="editbtn" onclick="printSaleReceipt('${r.id}')" title="Print receipt">${dbIc('receipt')}<span class="db-sr">Print receipt</span></button>
         ${USER.role==='admin'?`<button class="${editable?'editbtn':'editbtn disabled'}" onclick="${editable?`openEditGenIss('${r.id}')`:''}" title="${editable?'Edit':'Edit window closed'}">${dbIc('edit')}<span class="db-sr">Edit</span></button>
@@ -36812,6 +36821,10 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.0',d:'2026-12-28',t:'No more dashes in Sales history',r:'am',items:[
+{t:'**Day total** rows show the average price of each item, and sales with no customer name show **Walk-in**.'}]},
+{v:'v0.7.53',d:'2026-12-28',t:'Prices in Sales history',r:'am',items:[
+{t:'**Sales history** now shows the price each item was sold at, after any discount, on screen and in the export.'}]},
 {v:'v0.7.52',d:'2026-12-27',t:'One ☰ on Staff and Commodities',r:'ams',items:[
 {t:'**Staff** and **Commodities** now show their views as tabs on phones, with one **☰** for **Go to** and **Do**. Their **More** buttons are gone.'}]},
 {v:'v0.7.51',d:'2026-12-27',t:'More button removed from Inventory',r:'am',items:[
