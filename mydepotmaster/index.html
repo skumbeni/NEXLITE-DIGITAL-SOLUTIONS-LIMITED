@@ -1123,7 +1123,13 @@ table.pt tbody tr.p-r.open>td[data-p]:not(.p-nm,.p-qt,.p-vl,.p-st)::before{conte
 .delbtn{background:none;border:none;color:var(--red);cursor:pointer;padding:4px 8px;font-size:20px;touch-action:manipulation;}
 .spin{animation:spin 1s linear infinite;display:inline-flex;}
 @keyframes spin{to{transform:rotate(360deg);}}
-#update-toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:var(--blue-fill);color:var(--on-blue);border-radius:var(--radius-md);padding:11px 20px;font-size:17px;font-weight:600;display:none;z-index:999;box-shadow:var(--shadow-md);white-space:nowrap;}
+#update-toast{--tk:var(--blue-fill);position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));margin:0 auto;width:fit-content;max-width:min(460px,calc(100% - 24px));display:none;align-items:flex-start;gap:10px;padding:12px 16px 12px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--tk);border-radius:12px;box-shadow:var(--shadow-lg);font-size:15px;font-weight:500;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;z-index:999;transition:opacity .25s;animation:tkIn .2s ease-out;}
+#update-toast.tk-ok{--tk:var(--green);}
+#update-toast.tk-warn{--tk:var(--amber);}
+#update-toast.tk-err{--tk:var(--red);}
+#update-toast svg{flex:none;width:20px;height:20px;margin-top:1px;fill:none;stroke:var(--tk);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+#update-toast.act::after{content:'\203A';flex:none;align-self:center;font-size:22px;line-height:1;color:var(--muted);}
+@keyframes tkIn{from{transform:translateY(8px)}to{transform:none}}
 .app-dlg{position:fixed;inset:0;z-index:5000;background:var(--movl-bg);display:none;align-items:center;justify-content:center;padding:20px;}
 .app-dlg-box{width:100%;max-width:420px;max-height:88vh;display:flex;flex-direction:column;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-md,14px);padding:18px 18px 14px;box-shadow:0 12px 40px rgba(0,0,0,.35);}
 .app-dlg-t{font-family:var(--fh);font-size:21px;font-weight:800;line-height:1.25;color:var(--white);margin:0 0 8px;overflow-wrap:anywhere;}
@@ -2098,6 +2104,7 @@ else if (id === 'bs-clear') clearAll();
 body.cashier-mode #nav,body.cashier-mode #hdr-burger-btn,body.cashier-mode #hdr-menu,body.cashier-mode #hdr-menu-ovl,
 body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!important}
 #global-fullscreen-btn.gfs-off{display:none!important}
+body.cashier-mode #main-hdr{padding-right:52px}
 </style>
 <div id="app">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -7404,7 +7411,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.6';
+const SW_VERSION = 'v0.8.8';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8885,16 +8892,23 @@ return TAB+'|'+(DATA._v||0)+'|'+JSON.stringify(PERIOD)+'|'+JSON.stringify(DATE_R
 }
 window.addEventListener('offline',()=>{ONLINE=false;updPill();updateConnStatus();});
 let _toastT1 = null, _toastT2 = null;
+const _TK={ok:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',warn:'<path d="M12 3 2 21h20z"/><path d="M12 10v4M12 17.5h.01"/>',err:'<circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>'};
 function showToast(msg, duration=3500, onTap=null) {
 let t = document.getElementById('update-toast');
 if (!t) return;
 if (_toastT1) { clearTimeout(_toastT1); _toastT1 = null; }
 if (_toastT2) { clearTimeout(_toastT2); _toastT2 = null; }
-t.textContent = msg;
-t.style.display = 'block';
+/* A leading emoji picks the type, then one line icon replaces it. */
+const raw=String(msg==null?'':msg),lead=(raw.match(/^(?:[\p{Extended_Pictographic}\u2713\u2714\uFE0F\u200D]\s*)+/u)||[''])[0],text=raw.slice(lead.length)||raw;
+const kind=/[\u2705\u2713\u2714]/.test(lead)?'ok':/[\u274C\u26D4]|\u{1F6AB}|\u{1F6D1}/u.test(lead)?'err':/\u26A0/.test(lead)?'warn':/could not|cannot|can.t |failed|denied|not allowed/i.test(text)?'err':'info';
+t.className='tk-'+kind+(onTap&&onTap!==_appToastHide?' act':'');
+t.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+_TK[kind]+'</svg><span></span>';
+t.lastChild.textContent=text;
+t.style.display = 'flex';
 t.style.opacity = '1';
-t.onclick = onTap;
-t.style.cursor = onTap ? 'pointer' : 'default';
+t.style.cursor = 'pointer';
+t.onclick = onTap || _appToastHide;
+if(duration>=2000)duration=Math.max(duration,Math.min(9000,1500+text.length*55));
 _toastT1 = setTimeout(()=>{
 t.style.opacity = '0';
 _toastT2 = setTimeout(()=>{ t.style.display='none'; _toastT1=null; _toastT2=null; }, 400);
@@ -13216,15 +13230,33 @@ function _pushPing(type,to){clearTimeout(_pushT[type+to]);_pushT[type+to]=setTim
   try{const r=await fetch(PUSH_WORKER+'/notify',{method:'POST',body:JSON.stringify({token:await _getIdToken(),from:depotKey(),to:to||depotKey(),type})});if(!r.ok)throw 0;}
   catch(e){window.addEventListener('online',()=>_pushPing(type,to),{once:true});}},8000);}
 async function enablePush(){
+  let why='the app is not ready yet';
   try{
     if(!('PushManager' in window)){appAlert('This device cannot receive notifications.');return;}
     if(await Notification.requestPermission()!=='granted'){appAlert('Notifications are blocked. Allow them in your device settings.');return;}
-    const reg=await navigator.serviceWorker.ready,res=await fetch(PUSH_WORKER+'/key');if(!res.ok)throw 0;
-    const k=atob((await res.text()).replace(/-/g,'+').replace(/_/g,'/'));
-    const j=(await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(k,c=>c.charCodeAt(0))})).toJSON();
+    if(!navigator.onLine){appAlert('You are offline. Connect, then turn on notifications again.');return;}
+    const reg=await navigator.serviceWorker.ready;
+    why='the notification server did not answer';
+    const res=await fetch(PUSH_WORKER+'/key');if(!res.ok)throw new Error('HTTP '+res.status);
+    const k=atob((await res.text()).trim().replace(/-/g,'+').replace(/_/g,'/'));
+    const opt={userVisibleOnly:true,applicationServerKey:Uint8Array.from(k,c=>c.charCodeAt(0))};
+    why='this phone could not register for push';
+    let sub;
+    try{sub=await reg.pushManager.subscribe(opt);}
+    catch(x){
+      if(x.name!=='InvalidStateError')throw x;
+      /* A registration under an older server key blocks a new one. */
+      await (await reg.pushManager.getSubscription()).unsubscribe();
+      sub=await reg.pushManager.subscribe(opt);
+    }
+    const j=sub.toJSON();
+    why='the cloud did not save this phone';
     await fbSet('depots/'+depotKey()+'/push/'+_fbDeviceId(),{endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,admin:isAdmin(),at:Date.now()},'PUT');
     appAlert('Notifications are on for this device.');
-  }catch(e){appAlert('Could not turn on notifications. Check your internet and try again.');}
+  }catch(e){
+    const code=!e?'':e.name==='Error'||e.name==='TypeError'?String(e.message).split(':')[0]:e.name;
+    appAlert('Notifications are not on: '+why+(code?' ('+code+')':'')+'.');
+  }
 }
 // List item 20: purchase orders linked to receiving, and credit/debit notes.
 const _poNo=(l,p)=>p+'-'+String(Math.max(0,...(l||[]).map(x=>Number(String(x.no).split('-')[1])||0))+1).padStart(4,'0');
@@ -28412,9 +28444,11 @@ document.addEventListener('webkitfullscreenchange', _updateFullscreenLabel);
 (function(){
 const btn=document.getElementById('global-fullscreen-btn');if(!btn)return;
 const els=['modal-ovl','gsearch-overlay','book-editor-screen','first-run-overlay'].map(id=>document.getElementById(id)).filter(Boolean);
-const sync=()=>{btn.classList.toggle('gfs-off',els.some(e=>getComputedStyle(e).display!=='none'));};
+const hdr=document.getElementById('main-hdr');
+/* With the header up, Full Screen is in its menu. A cashier has no menu, so keeps this button. */
+const sync=()=>{btn.classList.toggle('gfs-off',els.some(e=>getComputedStyle(e).display!=='none')||(!!hdr&&hdr.getClientRects().length>0&&!document.body.classList.contains('cashier-mode')));};
 const mo=new MutationObserver(sync);
-els.forEach(e=>mo.observe(e,{attributes:true,attributeFilter:['style','class']}));
+[...els,hdr,document.body].filter(Boolean).forEach(e=>mo.observe(e,{attributes:true,attributeFilter:['style','class']}));
 sync();
 })();
 const THEME_KEY = 'mdm_theme';
@@ -36834,6 +36868,11 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.8',d:'2026-12-28',t:'Notifications and header',r:'amsc',items:[
+{t:'If notifications cannot be turned on, the message now says which step failed.'},
+{t:'The round button no longer covers the sync badge. **Full Screen** is in the ☰ menu.'}]},
+{v:'v0.8.7',d:'2026-12-28',t:'Clearer pop-up messages',r:'amsc',items:[
+{t:'Short messages now wrap to fit the screen, show an icon for success, warning or error, and close when tapped.'}]},
 {v:'v0.8.6',d:'2026-12-28',t:'Refunds and voids too',r:'amsc',items:[
 {t:'After a **refund** or **void** the **Till** shows the same small bar, with the cash to give back and a **Print receipt** button.'}]},
 {v:'v0.8.5',d:'2026-12-28',t:'No receipt pop-up at the till',r:'amsc',items:[
