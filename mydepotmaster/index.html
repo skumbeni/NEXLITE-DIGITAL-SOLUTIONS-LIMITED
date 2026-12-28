@@ -2105,6 +2105,8 @@ body.cashier-mode #nav,body.cashier-mode #hdr-burger-btn,body.cashier-mode #hdr-
 body.cashier-mode #gsearch-fab,body.cashier-mode #copilot-fab{display:none!important}
 #global-fullscreen-btn.gfs-off{display:none!important}
 body.cashier-mode #main-hdr{padding-right:52px}
+.pay-in{margin:4px 0 0!important;font-size:16px;font-weight:800;color:var(--green);}
+.earn{font-size:14px;font-weight:800;color:var(--green);line-height:1.3}
 </style>
 <div id="app">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
@@ -7411,7 +7413,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.8';
+const SW_VERSION = 'v0.8.10';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8806,7 +8808,7 @@ else if(cat==='comRec') detail=`Batch ${esc(rec.batchName)} · ${Number(rec.rece
 else if(cat==='comIss') detail=`Batch ${esc(rec.batchName)} · ${Number(rec.issued||0).toLocaleString()} issued`;
 else if(cat==='comSC') detail=`Batch ${esc(rec.batchName)} · Counted: ${Number(rec.physicalCount||0).toLocaleString()}`;
 else if(cat==='transport') detail=`${esc(rec.vehicleReg||'—')} · ${esc(rec.origin||'—')} → ${esc(rec.destination||'—')}`;
-else if(cat==='staffLog'){ const s=(DATA.staff||[]).find(x=>String(x.id)===String(rec.staffId)); detail=`${esc(s?.name||'Staff')} · ${esc(rec.task||rec.entryType||'')}`; }
+else if(cat==='staffLog'){ const s=(DATA.staff||[]).find(x=>String(x.id)===String(rec.staffId)); detail=`${esc(s?.name||'Staff')} · ${esc(rec.task||rec.entryType||'')}${Number(rec.earnings)>0?' · '+zm(rec.earnings):''}`; }
 else if(cat==='staffPay'){ const s=(DATA.staff||[]).find(x=>String(x.id)===String(rec.staffId)); detail=`${esc(s?.name||'Staff')} · ${cur()}${Number(rec.amount||0).toFixed(2)}`; }
 else if(cat==='leave'){ const s=(DATA.staff||[]).find(x=>String(x.id)===String(rec.staffId)); detail=`${esc(s?.name||'Staff')} · ${esc(rec.type||'')} · ${rec.days||1} day(s)`; }
 else if(cat==='ctPay'){ const k=(DATA.contacts||[]).find(x=>String(x.id)===String(rec.contactId)); detail=`${esc(k?.name||'Contact')} · ${rec.dir==='out'?'paid to them':'received from them'} · ${cur()}${Number(rec.amount||0).toFixed(2)}`; }
@@ -18832,6 +18834,7 @@ function _coRole(){
 const m=document.querySelector('.modal');return m?.dataset.coRole||'';
 }
 function calcCoGross(){
+_payPair(document.getElementById('co-qty'),()=>getEarnings(1,_coRole(),document.getElementById('co-task')?.value)*Number(document.getElementById('co-ot-mult')?.value||1));
 const role=_coRole();
 const task=document.getElementById('co-task')?.value;
 const qty=document.getElementById('co-qty')?.value;
@@ -18902,7 +18905,7 @@ const ded=deductions.reduce((a,b)=>a+b.amount,0);
 const staffRec=DATA.staff.find(x=>String(x.id)===String(log.staffId));
 const isSalariedStaff=staffRec?.payType==='salary';
 const earningsBase=isSalariedStaff?0:getEarnings(qty,role,task);
-const earnings=earningsBase*otMult;
+const earnings=isSalariedStaff?0:_payOf(document.getElementById('co-qty'),earningsBase*otMult);
 const net=Math.max(0,earnings-ded);
 const ru=taskRateUnit(role,task);
 const bagsVal=ru==='bag'?qty:0;
@@ -18968,6 +18971,7 @@ openModal(`
     <div class="fw" id="lf-note-wrap" style="display:none"><div class="fl">Note (optional)</div><input class="fi" id="lf-absence-note" placeholder="e.g. Family emergency"/></div>
     <div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="saveLog()">Save Log</button></div></div>`);
 onStaffChange();
+calcGross();
 }
 function onEntryTypeChange(){
 const type=document.getElementById('lf-entry-type')?.value;
@@ -19034,6 +19038,7 @@ const sel=document.getElementById('lf-ot-mult');if(sel)sel.value='1';
 }
 }
 function calcGross(){
+_payPair(document.getElementById('lf-bags'),()=>getEarnings(1,document.getElementById('lf-role')?.value,document.getElementById('lf-task')?.value)*Number(document.getElementById('lf-ot-mult')?.value||1));
 const qty=document.getElementById('lf-bags')?.value;
 const role=document.getElementById('lf-role')?.value;
 const task=document.getElementById('lf-task')?.value;
@@ -19109,7 +19114,7 @@ if(!sid||!qty){_sfxErr('Select staff and enter a quantity greater than zero.','l
 const ru=taskRateUnit(role,task);
 const otMult=Number(document.getElementById('lf-ot-mult')?.value||1);
 const earningsBase=getEarnings(qty,role,task);
-const earnings=earningsBase*otMult;
+const earnings=_payOf(document.getElementById('lf-bags'),earningsBase*otMult);
 const deductions=_collectDeductions('lf-deductions');
 const ded=deductions.reduce((a,b)=>a+b.amount,0);
 const net=Math.max(0,earnings-ded);
@@ -19124,6 +19129,88 @@ updateData(d=>({...d,staffLogs:[...d.staffLogs,payload]}));
 logAuditEvent('CREATE','Work Log',`Staff ID:${sid} · Task:${task} · Earnings:${earnings.toFixed(2)}`);
 closeModal();
 }
+/* Pay beside the quantity: typing money fills the quantity, typing a quantity fills the money. */
+const _payAuto=q=>{const v=q.value*q._rate();return v>0?v.toFixed(2):'';};
+const _payOf=(q,calc)=>q&&Number(q.dataset.pay)>0?Number(q.dataset.pay):calc;
+function _payPair(q,rate){
+if(!q||isStaffRole())return;
+q._rate=rate;
+let m=q._pay;
+if(!m){
+m=q._pay=document.createElement('input');
+m.type='number';m.className='fi pay-in';m.inputMode='decimal';m.step='0.01';m.placeholder='Pay '+cur();m.setAttribute('aria-label','Money earned');
+if(q.closest('.ded-line')){const w=document.createElement('div');q.replaceWith(w);w.append(q,m);}else q.after(m);
+m.addEventListener('input',()=>{const r=q._rate();q.dataset.pay=m.value;if(r>0){q.value=m.value?_payR2(m.value/r):'';q.dispatchEvent(new Event('input',{bubbles:true}));}});
+q.addEventListener('input',()=>{if(document.activeElement!==m){delete q.dataset.pay;m.value=_payAuto(q);}},true);
+}
+if(document.activeElement!==m)m.value=q.dataset.pay||_payAuto(q);
+}
+function _earnTag(host,v){
+let e=host.querySelector('.earn');
+if(!e){e=document.createElement('div');e.className='earn';host.appendChild(e);}
+e.textContent=v>0?zm(v):'';
+}
+function _earnRows(rows,sumId,qSel,rateOf,less){
+let n=0,t=0;
+document.querySelectorAll(rows).forEach(row=>{
+const q=row.querySelector(qSel),c=row.querySelector('input[type=checkbox]');
+if(!q||!c)return;
+_payPair(q,()=>rateOf(row));
+const v=Math.max(0,_payOf(q,q.value*rateOf(row))-(less?Number(row.querySelector(less)?.value||0):0));
+if(c.checked&&v>0){n++;t+=v;}
+});
+const s=document.getElementById(sumId);if(s)s.textContent=n?n+' staff · total pay '+zm(t):'';
+}
+function _blEarn(){
+const rate=()=>getEarnings(1,document.getElementById('bl-role')?.value,document.getElementById('bl-task')?.value);
+_payPair(document.getElementById('bl-qty-all'),rate);
+_earnRows('#bl-staff-rows .ded-line','bl-sum','.bl-row-qty',rate);
+}
+function _blCopyPay(){
+const p=document.getElementById('bl-qty-all')?.dataset.pay;
+document.querySelectorAll('#bl-staff-rows .bl-row-qty').forEach(q=>{if(p)q.dataset.pay=p;else delete q.dataset.pay;});
+}
+function _bcoEarn(){
+_earnRows('#bco-rows [data-logid]','bco-sum','.bco-row-qty',row=>{const l=DATA.staffLogs.find(x=>String(x.id)===String(row.dataset.logid));return l?getEarnings(1,l.role,l.task):0;},'.bco-row-ded-amount');
+}
+/* A new task or role changes the rate, so typed money is dropped. */
+document.addEventListener('change',e=>{
+if(!/-(task|role|ot-mult|staff)$/.test(e.target.id||''))return;
+const qs=()=>[...document.querySelectorAll('#modal-body input')].filter(q=>q._pay);
+qs().forEach(q=>delete q.dataset.pay);
+setTimeout(()=>qs().forEach(q=>{q._pay.value=_payAuto(q);}),0);
+},true);
+/* Names and items are picked from a drop-down of what is saved. A new one can still be typed. */
+const _PICK='[id$="supplier-name"],[id$="supplierName"],input[placeholder^="Supplier name"],#gi-to,#egei-to,.bel-issueTo,#exp-to,#co-c,#co-i,input.req-i,#mi-trans,#emi-trans,.bel-transporter,input[placeholder^="e.g. Truck A"],#tl-driver,#etl-driver';
+function _pickNames(q){
+const key=q.id+' '+q.className+' '+q.placeholder,truck=/trans|Truck/i.test(key);
+const f=/supplier/i.test(key)?['supplierName']:truck?['transporter']:/driver/i.test(key)?['driver','driverName']:/exp-to/.test(key)?['paidTo']:['issueTo','customerName','customer'];
+const m=new Map(),add=v=>{if(typeof v!=='string')return;v=v.trim();if(v&&!m.has(v.toLowerCase()))m.set(v.toLowerCase(),v);};
+if(!truck)(DATA.contacts||[]).forEach(c=>{if(c&&!c.archived)add(c.name);});
+if(/-to|driver|issueTo/i.test(key))(DATA.staff||[]).forEach(p=>add(p.name));
+[DATA,DATA.commodityReceived||{},DATA.commodityIssued||{}].forEach(o=>Object.values(o).forEach(a=>{if(Array.isArray(a))a.forEach(r=>{if(r)f.forEach(k=>add(r[k]));});}));
+return [...m.values()].sort((a,b)=>a.localeCompare(b));
+}
+function _dropPick(q){
+/* The site or staff picker is already showing on this box. */
+if(q._kind){if(q._dd){q._dd.remove();q._dd=null;}return;}
+if(q._dd&&q._dd.isConnected)return;
+const src=q.getAttribute('list');
+if(src){q._opts=[...(document.getElementById(src)?.options||[])].map(o=>o.value);q.removeAttribute('list');}
+const opts=[...(q._opts||_pickNames(q))];
+if(!opts.length)return;
+const sel=q._dd=document.createElement('select'),cur=q.value.trim();
+sel.className='fi';sel.style.cssText=q.style.cssText;sel.style.display='';
+sel.setAttribute('aria-label',q.placeholder||'Choose from the list');
+if(cur&&!opts.includes(cur))opts.unshift(cur);
+sel.append(new Option(q._opts?'Pick an item…':'Pick a name…',''),...opts.map(v=>new Option(v)),new Option('➕ Type a new one…','+new'));
+sel.value=cur;sel.disabled=q.disabled;
+new MutationObserver(()=>{sel.disabled=q.disabled;}).observe(q,{attributes:true,attributeFilter:['disabled']});
+q.before(sel);q.style.display='none';
+sel.onchange=()=>{const n=sel.value==='+new';q.value=n?'':sel.value;q.style.display=n?'':'none';if(n)q.focus();
+q.dispatchEvent(new Event('input',{bubbles:true}));q.dispatchEvent(new Event('change',{bubbles:true}));};
+}
+new MutationObserver(()=>document.querySelectorAll(_PICK).forEach(_dropPick)).observe(document.documentElement,{childList:true,subtree:true});
 function openBulkLogForm(){
 if(isStaffRole()){_sfxBlock('Not available','Staff logins can only clock themselves in. Ask your Admin to log work entries.');return;}
 if(DATA.staff.length===0){_sfxNoStaff();return;}
@@ -19143,17 +19230,18 @@ openModal(`
     <div class="fw"><div class="fl">Role</div><select class="fi" id="bl-role" onchange="_blRoleChange()">${roleOpts}</select></div>
     <div class="fw"><div class="fl">Task</div><select class="fi" id="bl-task" onchange="_blTaskChange()"><option>—</option></select></div>
     <div id="bl-stock-slot"></div>
-    <div class="fw"><div class="fl" id="bl-qty-label">Quantity (each)</div><input class="fi" type="number" id="bl-qty-all" placeholder="Same for everyone…" inputmode="decimal" step="0.01" oninput="_blApplyQtyAll()"/></div>
+    <div class="fw"><div class="fl" id="bl-qty-label">Quantity (each)</div><input class="fi" type="number" id="bl-qty-all" placeholder="Same for everyone…" inputmode="decimal" step="0.01" oninput="_blApplyQtyAll();_blCopyPay();_blEarn()"/></div>
     <div class="u-d-flex u-jc-space-between u-ai-center u-mb-8">
       <div class="fl u-mb-0">Staff in this role</div>
       <div class="u-d-flex u-g-10">
-        <button type="button" onclick="_blSelectAll(true)" class="u-bg-none u-bd-none u-c-green u-fs-cap u-fw-700 u-cur-pointer u-p-0">Select All</button>
-        <button type="button" onclick="_blSelectAll(false)" class="u-bg-none u-bd-none u-c-muted u-fs-cap u-fw-700 u-cur-pointer u-p-0">Clear All</button>
+        <button type="button" onclick="_blSelectAll(true);_blEarn()" class="u-bg-none u-bd-none u-c-green u-fs-cap u-fw-700 u-cur-pointer u-p-0">Select All</button>
+        <button type="button" onclick="_blSelectAll(false);_blEarn()" class="u-bg-none u-bd-none u-c-muted u-fs-cap u-fw-700 u-cur-pointer u-p-0">Clear All</button>
       </div>
     </div>
-    <div id="bl-staff-rows" class="u-mb-12"></div>
+    <div id="bl-staff-rows" class="u-mb-12" oninput="_blEarn()" onchange="_blEarn()"></div>
     <div class="fw"><div class="fl">Notes (optional, applies to any staff without their own note above)</div><input class="fi" id="bl-notes" placeholder="Any notes for this batch of entries…"/></div>
-    <div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="saveBulkLog()">Save All</button></div></div>`);
+    <div id="bl-sum" class="u-fw-700 u-mb-8" aria-live="polite"></div>
+<div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="saveBulkLog()">Save All</button></div></div>`);
 _blRoleChange();
 }
 function _blRoleChange(){
@@ -19176,7 +19264,7 @@ rowsEl.innerHTML = staffInRole.length>0 ? staffInRole.map(s=>`
           <div style="font-weight:600">${esc(s.name)}</div>
           <input class="fi bl-row-qty" type="number" placeholder="0" inputmode="decimal" step="0.01" style="margin-bottom:0;padding:8px 10px;font-size:17px"/>
         </div>
-        <input class="fi bl-row-note" type="text" placeholder="Note for ${esc(s.name)} (optional)" style="margin-bottom:0;margin-left:36px;padding:6px 10px;font-size:14px"/>
+        <input class="fi bl-row-note" type="text" placeholder="Note for ${esc(s.name)} (optional)" style="margin-bottom:0;margin-left:36px;width:calc(100% - 36px);padding:6px 10px;font-size:14px"/>
       </div>`).join('') : '<div class="empty">No active staff in this role.</div>';
 }
 refreshStockTag('bl',role,document.getElementById('bl-task')?.value);
@@ -19191,6 +19279,7 @@ const role=document.getElementById('bl-role')?.value;
 const task=document.getElementById('bl-task')?.value;
 const lbl=document.getElementById('bl-qty-label');
 if(lbl&&role&&task)lbl.textContent=qtyLabelForTask(role,task)+' (each)';
+_blEarn();
 }
 function _blApplyQtyAll(){
 const v=document.getElementById('bl-qty-all')?.value||'';
@@ -19217,18 +19306,18 @@ const qtyEl=row.querySelector('.bl-row-qty');
 const noteEl=row.querySelector('.bl-row-note');
 if(!check?.checked)return;
 const qty=Number(qtyEl?.value||0);
-if(qty>0)entries.push({staffId:check.dataset.staffid,qty,note:(noteEl?.value||'').trim()});
+if(qty>0)entries.push({staffId:check.dataset.staffid,qty,pay:_payOf(qtyEl,0),note:(noteEl?.value||'').trim()});
 });
 if(entries.length===0){_sfxErr('Select at least one staff member and enter a quantity greater than zero for each.','bl-staff-rows');return;}
 const totalQty=entries.reduce((a,e)=>a+e.qty,0);
-const totalEarnings=entries.reduce((a,e)=>a+getEarnings(e.qty,role,task),0);
+const totalEarnings=entries.reduce((a,e)=>a+(e.pay||getEarnings(e.qty,role,task)),0);
 if(!await appConfirm(`Confirm Bulk Log:\n${role} · ${task}\n${entries.length} staff · ${totalQty.toLocaleString()} ${ru}${totalQty!==1?'s':''} total\nTotal pay: K${totalEarnings.toFixed(2)}\nDate: ${fmtDate(date)}\n\nProceed?`))return;
 const timeInTs=Date.now(), timeOutTs=Date.now();
 const batchNotes=(document.getElementById('bl-notes')?.value||'').trim();
 const _tag=stockTagFields(readStockTagRaw('bl'),role,task);
 if(_tag)rememberStockTag(role,task,_tag);
 const payloads=entries.map(e=>{
-const earnings=getEarnings(e.qty,role,task);
+const earnings=e.pay||getEarnings(e.qty,role,task);
 const bagsVal=ru==='bag'?e.qty:0;
 return stampEntry({...(_tag||{}),id:uid(),staffId:e.staffId,role,task,bags:bagsVal,qty:e.qty,rateUnit:ru,earnings,
 deduction:0,deductions:[],deductionReason:'',timeIn,timeOut,timeInTs,timeOutTs,status:'completed',
@@ -19356,24 +19445,25 @@ openModal(`
       <div class="fw"><div class="fl">Time Out</div><input class="fi" type="time" id="bco-time-out" value="${nowTime()}"/></div>
     </div>
     <div class="fw"><div class="fl">Filter by Role</div><select class="fi" id="bco-role-filter" onchange="_bcoRenderRows()">${roleOpts}</select></div>
-    <div class="fw"><div class="fl">Quantity (same for everyone)</div><input class="fi" id="bco-qty-all" type="number" placeholder="Same for everyone…" inputmode="decimal" step="0.01" oninput="_bcoApplyQtyAll()"/></div>
+    <div class="fw"><div class="fl">Quantity (same for everyone)</div><input class="fi" id="bco-qty-all" type="number" placeholder="Same for everyone…" inputmode="decimal" step="0.01" oninput="document.querySelectorAll('#bco-rows [data-pay]').forEach(q=>delete q.dataset.pay);_bcoApplyQtyAll();_bcoEarn()"/></div>
     <div class="fw"><div class="fl">Deduction (same for everyone)</div>
       <div class="u-d-grid u-gtc-1fr-90 u-g-6">
-        <select class="fi" id="bco-ded-reason-all" onchange="_bcoApplyDedAll()">${dedReasonOpts}</select>
-        <input class="fi" id="bco-ded-amount-all" type="number" placeholder="0.00" inputmode="decimal" step="0.01" oninput="_bcoApplyDedAll()"/>
+        <select class="fi" id="bco-ded-reason-all" onchange="_bcoApplyDedAll();_bcoEarn()">${dedReasonOpts}</select>
+        <input class="fi" id="bco-ded-amount-all" type="number" placeholder="0.00" inputmode="decimal" step="0.01" oninput="_bcoApplyDedAll();_bcoEarn()"/>
       </div>
     </div>
     <div id="bco-stock-slot"></div>
     <div class="u-d-flex u-jc-space-between u-ai-center u-mb-8">
       <div class="fl u-mb-0">Open Shifts</div>
       <div class="u-d-flex u-g-10">
-        <button type="button" onclick="_bcoSelectAll(true)" class="u-bg-none u-bd-none u-c-green u-fs-cap u-fw-700 u-cur-pointer u-p-0">Select All</button>
-        <button type="button" onclick="_bcoSelectAll(false)" class="u-bg-none u-bd-none u-c-muted u-fs-cap u-fw-700 u-cur-pointer u-p-0">Clear All</button>
+        <button type="button" onclick="_bcoSelectAll(true);_bcoEarn()" class="u-bg-none u-bd-none u-c-green u-fs-cap u-fw-700 u-cur-pointer u-p-0">Select All</button>
+        <button type="button" onclick="_bcoSelectAll(false);_bcoEarn()" class="u-bg-none u-bd-none u-c-muted u-fs-cap u-fw-700 u-cur-pointer u-p-0">Clear All</button>
       </div>
     </div>
-    <div id="bco-rows" class="u-mb-12"></div>
+    <div id="bco-rows" class="u-mb-12" oninput="_bcoEarn()" onchange="_bcoEarn()"></div>
     <div class="fw"><div class="fl">Notes (optional, applies to any staff without their own note above)</div><input class="fi" id="bco-notes" placeholder="Any notes for this batch of clock-outs…"/></div>
-    <div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="saveBulkClockOut()">Clock Out Selected</button></div></div>`);
+    <div id="bco-sum" class="u-fw-700 u-mb-8" aria-live="polite"></div>
+<div class="mact"><button class="btn bo" onclick="closeModal()">Cancel</button><button class="btn bg" onclick="saveBulkClockOut()">Clock Out Selected</button></div></div>`);
 _bcoRenderRows();
 }
 function _bcoOpenShifts(){
@@ -19404,10 +19494,11 @@ return `
         <select class="fi bco-row-ded-reason" style="margin-bottom:0;padding:6px 8px;font-size:14px">${dedReasonOpts}</select>
         <input class="fi bco-row-ded-amount" type="number" placeholder="0.00" inputmode="decimal" step="0.01" style="margin-bottom:0;padding:6px 8px;font-size:14px"/>
       </div>
-      <input class="fi bco-row-notes" type="text" placeholder="Note for ${esc(s?.name||'this person')} (optional)" value="${esc(l.notes||'')}" style="margin-bottom:0;margin-left:36px;padding:6px 10px;font-size:14px"/>
+      <input class="fi bco-row-notes" type="text" placeholder="Note for ${esc(s?.name||'this person')} (optional)" value="${esc(l.notes||'')}" style="margin-bottom:0;margin-left:36px;width:calc(100% - 36px);padding:6px 10px;font-size:14px"/>
     </div>`;
 }).join('') : '<div class="empty">No open shifts for this role.</div>';
 _bcoRefreshStock(shifts);
+_bcoEarn();
 }
 function _bcoRefreshStock(shifts){
 const seen=new Set(),choices=[];
@@ -19455,7 +19546,7 @@ const qtyInput=row.querySelector('.bco-row-qty');
 const qty=isSalariedStaff?0:Number(qtyInput?.value||0);
 const role=log.role||'';
 const task=log.task||'';
-const earnings=isSalariedStaff?0:getEarnings(qty,role,task);
+const earnings=isSalariedStaff?0:_payOf(qtyInput,getEarnings(qty,role,task));
 const dedReason=row.querySelector('.bco-row-ded-reason')?.value||'';
 const dedAmount=Number(row.querySelector('.bco-row-ded-amount')?.value||0);
 const deductions=(dedAmount>0||dedReason)?[{reason:dedReason,amount:dedAmount}]:[];
@@ -20124,9 +20215,10 @@ return{role,task,total,mode,ru,whole,rows,on};
 }
 function _gsRender(){
 const c=_gsCompute();
+_payPair(document.getElementById('gs-total'),()=>getEarnings(1,c.role,c.task));
 c.rows.forEach(r=>{
 const el=r.el.querySelector('.gs-share');
-if(el)el.textContent=(r.on&&r.share>0)?_gn(r.share):'—';
+if(el){const q=r.on&&r.share>0?r.share:0;el.textContent=q?_gn(q):'—';if(q)_earnTag(el,getEarnings(q,c.role,c.task));}
 });
 const sm=document.getElementById('gs-sum');if(!sm)return;
 const paid=c.on.filter(r=>r.share>0);
@@ -24590,6 +24682,7 @@ _elgBuildRole(staffRec0,staffRole);
 _elgBuildTasks(staffRole,log.task||'');
 _elgStock(staffRole,log.task||'',log);
 calcEditGross();
+_payPair(document.getElementById('elg-bags'),()=>getEarnings(1,_elgRole(),document.getElementById('elg-task')?.value)*(Number(log.overtimeMultiplier)>1?Number(log.overtimeMultiplier):1));
 }
 function _elgRole(){
 return document.getElementById('elg-role')?.value||document.querySelector('.modal')?.dataset.elgRole||'';
@@ -24693,7 +24786,7 @@ if(!task){_sfxErr('Choose a task.','elg-task');return;}
 if(before&&(task!==before.task||role!==before.role)&&!tasksForRole(role).some(t=>t.name===task)){_sfxErr(`"${task}" is not priced for ${role}. Choose a priced task.`,'elg-task');return;}
 const ru=taskRateUnit(role,task);
 const ot=Number(document.getElementById('elg-ot')?.value||1);
-const earnings=getEarnings(qty,role,task)*(ot>1?ot:1);
+const earnings=_payOf(document.getElementById('elg-bags'),getEarnings(qty,role,task)*(ot>1?ot:1));
 const ded=Number(document.getElementById('elg-ded').value||0);
 const reason=document.getElementById('elg-dr').value;
 const bagsVal=ru==='bag'?qty:0;
@@ -36868,6 +36961,13 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.10',d:'2026-12-28',t:'Pick names from a list',r:'amsc',items:[
+{t:'Customer, supplier, driver, transporter and item boxes are now **drop-downs** of what is saved. Choose **Type a new one** to add another.'}]},
+{v:'v0.8.9',d:'2026-12-28',t:'Pay and name picking',r:'amsc',items:[
+{t:'**Bulk Log Work**, **Bulk Clock Out**, gang work and **Pending Approvals** now show what each person earns.'},
+{t:'Note boxes in the bulk forms no longer run off the screen.'},
+{t:'Type the **money earned** and the quantity fills in for you.'},
+{t:'Customer and supplier boxes now suggest names already saved.'}]},
 {v:'v0.8.8',d:'2026-12-28',t:'Notifications and header',r:'amsc',items:[
 {t:'If notifications cannot be turned on, the message now says which step failed.'},
 {t:'The round button no longer covers the sync badge. **Full Screen** is in the ☰ menu.'}]},
