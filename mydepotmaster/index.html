@@ -4180,7 +4180,7 @@ function _withAuthParam(url, idToken) {
 if (!idToken) return url;
 return url + (url.includes('?') ? '&' : '?') + 'auth=' + encodeURIComponent(idToken);
 }
-async function fbGet(path, qs) {
+async function _fbGetRaw(path, qs) {
 for (let attempt = 0; attempt < 2; attempt++) {
 const idToken = await _getIdToken(attempt > 0);
 const url = _withAuthParam(FB_CONFIG.databaseURL.replace(/\/+$/, '') + '/' + path + '.json' + (qs ? '?' + qs : ''), idToken);
@@ -4195,7 +4195,7 @@ throw new Error('HTTP ' + res.status + (body ? ': ' + body.slice(0,120) : ''));
 return res.json();
 }
 }
-async function fbSet(path, data, method) {
+async function _fbSetRaw(path, data, method) {
 for (let attempt = 0; attempt < 2; attempt++) {
 const idToken = await _getIdToken(attempt > 0);
 const url = _withAuthParam(FB_CONFIG.databaseURL.replace(/\/+$/, '') + '/' + path + '.json', idToken);
@@ -4217,6 +4217,73 @@ return res.json();
 }
 }
 function fbPatch(path, updates) { return fbSet(path, updates, 'PATCH'); }
+// Pay records live in depots/<key>/pay once the rules allow it (rules 3).
+const _PAY=['staffPayments','payrollRuns','staffLoans','loanRepayments'],_payMoved={};let _payNo='';
+const _isPay=p=>_PAY.includes(String(p).split('/')[0]);
+async function _payRead(k,qs){
+  const r=(USER||{}).role,staff=!!r&&!['admin','manager','data_entry'].includes(r);
+  if(staff&&_payNo===await _getIdToken())return null;
+  let pay;
+  try{pay=await _fbGetRaw('depots/'+k+'/pay',qs)||{};}
+  catch(e){if(!/^HTTP 40[13]/.test(e.message))throw e;if(staff)_payNo=await _getIdToken();return null;}
+  if(!_payMoved[k]){
+    const move={};
+    for(const x of _PAY){
+      if(pay[x])continue;
+      const v=await _fbGetRaw('depots/'+k+'/data/'+x);
+      if(v!=null){move['pay/'+x]=pay[x]=v;move['data/'+x]=null;}
+    }
+    if(Object.keys(move).length)await _fbSetRaw('depots/'+k,move,'PATCH');
+    _payMoved[k]=true;
+  }
+  if(!qs)await _payCopies(k,pay).catch(e=>console.warn(e));
+  return pay;
+}
+// Each staff login gets a copy of its own pay rows in depots/<key>/myPay/<username>.
+let _copySent='';
+async function _payCopies(k,pay){
+  const out={},all=v=>Object.values(v||{}).filter(Boolean);
+  for(const u of all(DATA.users)){
+    const name=String(u.username||'').trim().toLowerCase(),id=String(u.linkedStaffId||'');
+    if(!id||!name||/[.#$\[\]\/]/.test(name))continue;
+    const mine=v=>all(v).filter(x=>String(x.staffId)===id);
+    // Run totals and lists are left out: they would show other people's pay.
+    const runs=all(pay.payrollRuns).map(r=>{
+      const o={};for(const f in r)if(f==='number'||!['number','object'].includes(typeof r[f]))o[f]=r[f];
+      o.rows=all(r.rows).filter(x=>String(x.sid)===id);return o;
+    }).filter(r=>r.rows.length);
+    out[name]={staffPayments:mine(pay.staffPayments),staffLoans:mine(pay.staffLoans),loanRepayments:mine(pay.loanRepayments),payrollRuns:runs};
+  }
+  const s=k+JSON.stringify(out);
+  if(Object.keys(out).length&&s!==_copySent){await _fbSetRaw('depots/'+k+'/myPay',out);_copySent=s;}
+}
+async function _myPayCopy(k){
+  let name;
+  try{name=JSON.parse(atob((await _getIdToken()).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).email.split('@')[0];}catch(e){return null;}
+  try{return await _fbGetRaw('depots/'+k+'/myPay/'+name);}catch(e){if(/^HTTP 40[13]/.test(e.message))return null;throw e;}
+}
+async function _payPath(path){
+  const c=/^depots\/([^/]+)\/data\/(\w+)/.exec(path);
+  return c&&_isPay(c[2])&&await _payRead(c[1],'shallow=true')?path.replace('/data/','/pay/'):path;
+}
+async function fbGet(path,qs){
+  const m=/^depots\/([^/]+)\/data$/.exec(path);
+  if(!m||qs)return _fbGetRaw(await _payPath(path),qs);
+  const val=await _fbGetRaw(path),pay=await _payRead(m[1]);
+  return val?Object.assign(val,pay||await _myPayCopy(m[1])):val;
+}
+async function fbSet(path,val,method){
+  const m=/^depots\/([^/]+)\/data$/.exec(path);
+  if(!m||!(await _payRead(m[1],'shallow=true')))return _fbSetRaw(await _payPath(path),val,method);
+  const body={},patch=method==='PATCH';
+  if(patch){for(const p in val)body[(_isPay(p)?'pay/':'data/')+p]=val[p];}
+  else{const d={},pay={};for(const x in val)(_isPay(x)?pay:d)[x]=val[x];body.data=d;if(Object.keys(pay).length)body.pay=pay;}
+  const res=await _fbSetRaw('depots/'+m[1],body,'PATCH');
+  if(Object.keys(body).some(p=>p.split('/')[0]==='pay'))await _payCopies(m[1],await _fbGetRaw('depots/'+m[1]+'/pay')||{}).catch(e=>console.warn(e));
+  if(!res||typeof res!=='object')return res;
+  return patch?Object.fromEntries(Object.entries(res).map(([p,v])=>[p.replace(/^(data|pay)\//,''),v])):Object.assign({},res.data,res.pay);
+}
+
 async function fbSetIfNotExists(path, data) {
 const idToken = await _getIdToken();
 const base = FB_CONFIG.databaseURL.replace(/\/+$/, '');
@@ -4361,7 +4428,7 @@ if (!installId || !uid) return false;
 const path = 'depots/' + installId + '/authorizedUids/' + uid;
 try {
 const cur = await fbGet(path);
-if (cur) return true;
+if (cur && !(cur === true && role)) return true;
 } catch (e) { }
 try {
 await fbSet(path, role === 'admin' ? 'admin' : 'staff');
@@ -7417,7 +7484,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.15';
+const SW_VERSION = 'v0.8.19';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -37090,6 +37157,11 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.19',d:'2026-12-30',t:'Pay records kept apart',r:'am',items:[
+{t:'Staff payments, payroll runs and loans can now be stored where only Admin, Manager and data entry accounts can read them.'},
+{t:'Each staff login linked to a staff record gets its own pay records.'}]},
+{v:'v0.8.16',d:'2026-12-30',t:'Account access follows role',r:'a',items:[
+{t:'Older accounts get the correct cloud access the next time they sign in.'}]},
 {v:'v0.8.15',d:'2026-12-29',t:'Contact and expense categories',r:'amsc',items:[
 {t:'**Contact** categories are picked from a list. Contact and **expense** categories show as coloured tags and can be renamed or merged.'}]},
 {v:'v0.8.14',d:'2026-12-29',t:'Item categories',r:'amsc',items:[
