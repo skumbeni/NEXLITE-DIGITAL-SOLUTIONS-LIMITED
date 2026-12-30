@@ -4220,6 +4220,26 @@ function fbPatch(path, updates) { return fbSet(path, updates, 'PATCH'); }
 // Pay records live in depots/<key>/pay once the rules allow it (rules 3).
 const _PAY=['staffPayments','payrollRuns','staffLoans','loanRepayments'],_payMoved={};let _payNo='';
 const _isPay=p=>_PAY.includes(String(p).split('/')[0]);
+// Moves pay rows from data to pay, matched by id. Only the rows copied are deleted.
+async function _payMove(k,found){
+  if(!_PAY.some(x=>found[x]))return false;
+  const pay=await _fbGetRaw('depots/'+k+'/pay')||{},move={};
+  for(const x of _PAY){
+    const at={};for(const [key,r] of Object.entries(pay[x]||{}))if(r&&r.id!=null)at[r.id]=key;
+    for(const [key,r] of Object.entries(found[x]||{})){
+      if(r==null)continue;
+      const to=at[r.id]||(pay[x]&&pay[x][key]!=null?_fbRowKey(2e9,_fbEnc(r.id)):key);
+      move['pay/'+x+'/'+to]=r;move['data/'+x+'/'+key]=null;
+    }
+  }
+  if(!Object.keys(move).length)return false;
+  await _fbSetRaw('depots/'+k,move,'PATCH');return true;
+}
+// Reads data fresh, so rows already moved are not moved twice.
+async function _paySweep(k){
+  const found={};for(const x of _PAY)found[x]=await _fbGetRaw('depots/'+k+'/data/'+x);
+  return _payMove(k,found);
+}
 async function _payRead(k,qs){
   const r=(USER||{}).role,staff=!!r&&!['admin','manager','data_entry'].includes(r);
   if(staff&&_payNo===await _getIdToken())return null;
@@ -4227,13 +4247,7 @@ async function _payRead(k,qs){
   try{pay=await _fbGetRaw('depots/'+k+'/pay',qs)||{};}
   catch(e){if(!/^HTTP 40[13]/.test(e.message))throw e;if(staff)_payNo=await _getIdToken();return null;}
   if(!_payMoved[k]){
-    const move={};
-    for(const x of _PAY){
-      if(pay[x])continue;
-      const v=await _fbGetRaw('depots/'+k+'/data/'+x);
-      if(v!=null){move['pay/'+x]=pay[x]=v;move['data/'+x]=null;}
-    }
-    if(Object.keys(move).length)await _fbSetRaw('depots/'+k,move,'PATCH');
+    if(await _paySweep(k))pay=await _fbGetRaw('depots/'+k+'/pay',qs)||{};
     _payMoved[k]=true;
   }
   if(!qs)await _payCopies(k,pay).catch(e=>console.warn(e));
@@ -4269,7 +4283,9 @@ async function _payPath(path){
 async function fbGet(path,qs){
   const m=/^depots\/([^/]+)\/data$/.exec(path);
   if(!m||qs)return _fbGetRaw(await _payPath(path),qs);
-  const val=await _fbGetRaw(path),pay=await _payRead(m[1]);
+  const val=await _fbGetRaw(path);let pay=await _payRead(m[1]);
+  // A phone not yet updated still writes pay rows into data.
+  if(pay&&val&&_PAY.some(x=>val[x])&&await _paySweep(m[1])){pay=await _fbGetRaw('depots/'+m[1]+'/pay')||{};await _payCopies(m[1],pay).catch(e=>console.warn(e));}
   return val?Object.assign(val,pay||await _myPayCopy(m[1])):val;
 }
 async function fbSet(path,val,method){
@@ -7484,7 +7500,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.19';
+const SW_VERSION = 'v0.8.20';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -37157,7 +37173,7 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
-{v:'v0.8.19',d:'2026-12-30',t:'Pay records kept apart',r:'am',items:[
+{v:'v0.8.20',d:'2026-12-30',t:'Pay records kept apart',r:'am',items:[
 {t:'Staff payments, payroll runs and loans can now be stored where only Admin, Manager and data entry accounts can read them.'},
 {t:'Each staff login linked to a staff record gets its own pay records.'}]},
 {v:'v0.8.16',d:'2026-12-30',t:'Account access follows role',r:'a',items:[
