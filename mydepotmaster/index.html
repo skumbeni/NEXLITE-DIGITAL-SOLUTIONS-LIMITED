@@ -2708,7 +2708,7 @@ const f = document.getElementById('app-dlg-f'); f.textContent = '';
 let field = null;
 if(o.input){
 field = document.createElement(o.input.multiline ? 'textarea' : 'input'); field.className = 'fi app-dlg-in'; field.id = 'app-dlg-in';
-if(!o.input.multiline) field.type = 'text'; else field.rows = 4;
+if(!o.input.multiline) field.type = o.input.password ? 'password' : 'text'; else field.rows = 4;
 field.value = o.input.value || ''; if(o.input.placeholder) field.placeholder = o.input.placeholder; if(o.input.readonly) field.readOnly = true;
 field.setAttribute('aria-label', o.input.label || o.title || o.msg || 'Answer'); f.appendChild(field);
 }
@@ -2743,7 +2743,7 @@ function appPrompt(msg, o){
 if(_appdReplaced('prompt')) return Promise.resolve(window.prompt(msg, (o && o.value) || ''));
 o = o || {}; msg = String(msg == null ? '' : msg);
 const btns = o.noCancel ? [{t:o.ok || 'OK', k:'bg', v:true, ok:true}] : [{t:'Cancel', k:'bo', v:null}, {t:o.ok || 'OK', k:'bg', v:true, ok:true}];
-return appDialog({title:o.title || '', msg, cancel:null, dflt:btns.length - 1, input:{value:o.value, placeholder:o.placeholder, multiline:!!o.multiline, readonly:!!o.readonly, select:!!o.select, label:msg}, buttons:btns});
+return appDialog({title:o.title || '', msg, cancel:null, dflt:btns.length - 1, input:{value:o.value, password:!!o.password, placeholder:o.placeholder, multiline:!!o.multiline, readonly:!!o.readonly, select:!!o.select, label:msg}, buttons:btns});
 }
 function _appToastHide(){ const t = document.getElementById('update-toast'); if(!t) return; if(typeof _toastT1 !== 'undefined' && _toastT1){ clearTimeout(_toastT1); _toastT1 = null; } if(typeof _toastT2 !== 'undefined' && _toastT2){ clearTimeout(_toastT2); _toastT2 = null; } t.style.display = 'none'; }
 function _appAlertUI(msg){
@@ -7477,7 +7477,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.22';
+const SW_VERSION = 'v0.8.25';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8216,6 +8216,72 @@ updateData(d=>{
 const log=[...(d.loginHistory||[]), entry];
 return{...d, loginHistory: log.length>300 ? log.slice(log.length-300) : log};
 });
+}
+// Devices: one record per phone at devices/<uid>/<id>. "out" signs that phone out.
+function _devId(){let i=localStorage.getItem('mdm_dev_id');if(!i){i=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem('mdm_dev_id',i);}return i;}
+async function _devName(){
+let m='';try{m=(await navigator.userAgentData.getHighEntropyValues(['model'])).model;}catch(e){}
+const u=navigator.userAgent;
+const os=/Android/.test(u)?'Android phone':/iPhone|iPad/.test(u)?'iPhone':/Windows/.test(u)?'Windows PC':'Device';
+const br=/Edg\//.test(u)?'Edge':/Firefox/.test(u)?'Firefox':/SamsungBrowser/.test(u)?'Samsung Internet':/Chrome/.test(u)?'Chrome':'Browser';
+return ((m||os)+' · '+br).slice(0,80);
+}
+let _devBusy=false;
+async function _devBeat(){
+if(!USER||_devBusy||!navigator.onLine)return;_devBusy=true;
+const who=USER.username,dev=_devId(),K=k=>'mdm_dev_'+k+'_'+who;
+try{
+await _getIdToken();
+const cur=firebase.auth().currentUser,uid=cur?cur.uid:localStorage.getItem(K('uid'));
+if(!uid)return;
+const path='devices/'+uid+'/'+dev,out=Number(await _fbGetRaw(path+'/out'))||0;
+// A sign-out this phone has not applied yet always wins, even after an offline sign-in.
+if(out>(Number(localStorage.getItem(K('ack')))||0)){
+if(USER&&USER.username===who){localStorage.setItem(K('ack'),out);bioRemove(who);_tillDrop();_doLogoutNow();showToast('Signed out from another device. Sign in with your password.');}
+return;
+}
+if(!cur)return;
+const rec={user:who,name:await _devName(),seen:{'.sv':'timestamp'}};
+if(out)rec.out=null;
+await _fbSetRaw(path,rec,'PATCH');
+localStorage.setItem(K('uid'),uid);
+}catch(e){console.warn('Device check',e);}finally{_devBusy=false;}
+}
+function _devStart(){setTimeout(_devBeat,3000);}
+setInterval(_devBeat,120000);
+addEventListener('online',_devBeat);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)_devBeat();});
+function _devCard(){setTimeout(_devList,0);return '<div class="sh">Devices</div><div class="card" id="dev-card">Loading…</div>';}
+async function _devList(){
+if(!document.getElementById('dev-card')||!USER)return;
+let html;
+try{
+await _devBeat();
+if(!USER)return;
+const uid=firebase.auth().currentUser.uid,me=_devId();
+const rows=Object.entries(await _fbGetRaw('devices/'+uid)||{}).filter(([id,d])=>/^[a-f0-9]{24}$/.test(id)&&d.user===USER.username).sort((a,b)=>b[1].seen-a[1].seen);
+const others=rows.filter(([id])=>id!==me);
+html=rows.map(([id,d])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0"><div><div style="font-weight:700">${esc(d.name)}${id===me?' (this device)':''}</div><div style="font-size:14px;color:var(--muted)">${d.out?'Sign-out sent':'Last active '+esc(new Date(d.seen).toLocaleString())}</div></div>${id!==me?`<button class="btn bo" onclick="_devOut('${id}')">Sign out</button>`:''}</div>`).join('')+(others.length>1?'<button class="btn rd" onclick="_devOut()">Sign out all other devices</button>':'')||'No devices recorded yet.';
+}catch(e){console.warn('Device list',e);html='Could not load your devices. Check your connection.';}
+const box=document.getElementById('dev-card');if(box)box.innerHTML=html;
+}
+async function _devAskPw(){
+const lock=await _bfLocked();if(lock){showToast(lock);return false;}
+const pw=await appPrompt('Enter your password to sign out other devices.',{title:'Confirm it is you',ok:'Sign out',password:true});
+if(!pw||!USER)return false;
+const me=_myUserRec();
+if(me&&await verifyPassword(pw,me.password)){await _bfOk();return true;}
+await _bfFail();showToast('Incorrect password.');return false;
+}
+async function _devOut(one){
+if(!(await _devAskPw())||!USER)return;
+try{
+const uid=firebase.auth().currentUser.uid,me=_devId(),who=USER.username;
+const ids=one?[one]:Object.entries(await _fbGetRaw('devices/'+uid)||{}).filter(([id,d])=>d.user===who).map(([id])=>id);
+await Promise.all(ids.filter(id=>id!==me).map(id=>_fbSetRaw('devices/'+uid+'/'+id,{out:{'.sv':'timestamp'}},'PATCH')));
+showToast('Sign-out sent.');
+}catch(e){showToast('Could not send. Check your connection.');}
+_devList();
 }
 function _recentLoginSessions(username){
 return (DATA.loginHistory||[])
@@ -10215,6 +10281,7 @@ _applyStaySignedIn(userObj.username);
 }
 _idleReset();
 _recordLoginSession(userObj.username, how);
+_devStart(how);
 showMainUI();
 updPill();
 applyDepotInfo();
@@ -25812,7 +25879,8 @@ const sessions=_recentLoginSessions(USER.username);
 const rows=sessions.length ? sessions.map(sessionRow).join('')
 : `<div style="font-size:16px;color:var(--muted);padding:6px 0">No login sessions recorded yet.</div>`;
 return `
-      <div class="sh">Login History</div>
+      ${_devCard()}
+<div class="sh">Login History</div>
       <div class="card">
         <div style="font-size:16px;color:var(--muted);margin-bottom:10px;line-height:1.6">Your last 3 sign-ins on this account, with the IP address each one came from. Don't recognise one? Update your password right away.</div>
         ${rows}
@@ -25832,7 +25900,8 @@ return `<div style="margin-bottom:14px">
     </div>`;
 }).join('');
 return `
-    <div class="sh">Login History — All Accounts</div>
+    ${_devCard()}
+<div class="sh">Login History — All Accounts</div>
     <div class="card">
       <div style="font-size:16px;color:var(--muted);margin-bottom:10px;line-height:1.6">Last 3 sign-ins for every account on this depot, with the IP address each came from. As Admin, use this to spot sign-ins that don't look right.</div>
       ${blocks || `<div style="font-size:16px;color:var(--muted);padding:6px 0">No accounts found.</div>`}
@@ -28288,7 +28357,16 @@ function _savedUsersSet(arr){
 try{ localStorage.setItem(_SAVED_USERS_KEY, JSON.stringify([...new Set(arr.map(u=>u.toLowerCase()).filter(Boolean))])); }
 catch(e){}
 }
+var _acctEdit=false;
+function _acctToggleEdit(){_acctEdit=!_acctEdit;_renderAccountSwitcher();}
+function _acctTap(u){
+if(!_acctEdit){_switchToUser(u);return;}
+_savedUsersRemove(u);
+if(!_savedUsersGet().length)_acctEdit=false;
+_renderAccountSwitcher();
+}
 function _savedUsersAdd(username){
+_acctEdit=false;
 const list = _savedUsersGet();
 const u = (username||'').toLowerCase();
 if(u && !list.includes(u)){ list.push(u); _savedUsersSet(list); }
@@ -28301,25 +28379,26 @@ function _renderAccountSwitcher(){
 const list = _savedUsersGet();
 const el = document.getElementById('account-switcher');
 if(!el) return;
-if(list.length < 2){ el.style.display='none'; return; }
+if(list.length < (_acctEdit?1:2)){ el.style.display='none'; return; }
 el.style.display='';
 el.innerHTML = `
-    <div style="font-size:16px;color:var(--muted);margin-bottom:8px;text-align:center;letter-spacing:0.5px">SWITCH ACCOUNT</div>
+    <div style="font-size:16px;color:var(--muted);margin-bottom:8px;text-align:center;letter-spacing:0.5px">${_acctEdit?'TAP AN ACCOUNT TO REMOVE IT':'SWITCH ACCOUNT'}</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
       ${list.map(u=>`
-        <button onclick="_switchToUser('${esc(u)}')"
-          title="Sign in as ${esc(u)}"
+        <button type="button" data-u="${esc(u)}" onclick="_acctTap(this.dataset.u)"
+          title="${_acctEdit?'Remove':'Sign in as'} ${esc(u)}" aria-label="${_acctEdit?'Remove':'Sign in as'} ${esc(u)}"
           style="display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--surface2);
                  border:1.5px solid var(--border);border-radius:12px;padding:8px 12px;cursor:pointer;
                  min-width:60px;touch-action:manipulation;transition:border-color .15s"
           onmouseenter="this.style.borderColor='var(--green)'" onmouseleave="this.style.borderColor='var(--border)'">
           <div style="width:34px;height:34px;border-radius:50%;background:var(--green);display:flex;
                       align-items:center;justify-content:center;font-weight:700;font-size:20px;
-                      color:var(--bg);text-transform:uppercase;flex-shrink:0">${esc(u.charAt(0))}</div>
+                      color:var(--bg);text-transform:uppercase;flex-shrink:0${_acctEdit?';background:#E5484D;color:#fff':''}">${_acctEdit?'×':esc(u.charAt(0))}</div>
           <div style="font-size:16px;color:var(--text);font-weight:600;max-width:70px;
                       overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u)}</div>
         </button>`).join('')}
-    </div>`;
+    </div>
+    <button type="button" onclick="_acctToggleEdit()" style="display:block;margin:10px auto 0;background:none;border:0;color:var(--green);font-size:16px;font-weight:600;padding:8px 16px;cursor:pointer">${_acctEdit?'Done':'Remove accounts'}</button>`;
 }
 function _switchToUser(username){
 const el = document.getElementById('l-user');
@@ -28455,6 +28534,7 @@ USER=Object.freeze({...userObj});
 _applyStaySignedIn(userObj.username);
 _idleReset();
 _recordLoginSession(userObj.username, 'fingerprint');
+_devStart();
 showMainUI();
 updPill();
 applyDepotInfo();
@@ -37150,6 +37230,12 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.25',d:'2026-12-30',t:'Tidy the sign-in screen',r:'amsc',items:[
+{t:'Tap **Remove accounts** on the sign-in screen to take saved names off this phone.'}]},
+{v:'v0.8.24',d:'2026-12-30',t:'Safer remote sign-out',r:'amsc',items:[
+{t:'Signing out another device now asks for your password, and that device needs the password to get back in.'}]},
+{v:'v0.8.23',d:'2026-12-30',t:'Your devices',r:'amsc',items:[
+{t:'**Settings**, **Account & Security** lists the devices signed in to your account and can sign the others out.'}]},
 {v:'v0.8.22',d:'2026-12-30',t:'Quieter Till opening',r:'amsc',items:[
 {t:'The Till only says Loading while it repairs download problems itself.'}]},
 {v:'v0.8.21',d:'2026-12-30',t:'Quieter opening screen',r:'amsc',items:[
