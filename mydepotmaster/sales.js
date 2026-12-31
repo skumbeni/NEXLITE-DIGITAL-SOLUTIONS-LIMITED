@@ -1175,5 +1175,5 @@ const tpin=String(di&&di.tpin||'').trim();if(!tpin)return [];
 const rate=Number(di.vatRate)>0?Number(di.vatRate):(new Date(at||Date.now()).getFullYear()>=2027?16.5:16);
 let gross=0;(lines||[]).forEach(l=>{const it=(items||[]).find(i=>i.id===l.itemId||i.name===l.name);
 if(!it||(it.vat!=='Z'&&it.vat!=='E'))gross+=(Number(l.price)||0)*(Number(l.qty)||0)-(Number(l.discount)||Number(l.promoDiscount)||0);});
-return ['TPIN: '+tpin,'VAT '+rate+'% included: K '+(Math.round(gross*rate/(100+rate)*100)/100).toFixed(2),'This is not a ZRA tax invoice'];
+return ['VAT '+rate+'% included: K '+(Math.round(gross*rate/(100+rate)*100)/100).toFixed(2),'This is not a ZRA tax invoice'];
 }
