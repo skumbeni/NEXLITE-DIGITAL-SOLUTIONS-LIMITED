@@ -7477,7 +7477,7 @@ navigator.clipboard.writeText(num).then(()=>appAlert('✅ Number copied!')).catc
 const el=document.createElement('input');el.value=num;document.body.appendChild(el);el.select();document.execCommand('copy');document.body.removeChild(el);appAlert('✅ Number copied!');
 });
 }
-const SW_VERSION = 'v0.8.26';
+const SW_VERSION = 'v0.8.28';
 (function medianUpdateCheck() {
 if (typeof median === 'undefined') return;
 if (median.webview && median.webview.clearCache) {
@@ -8234,7 +8234,8 @@ try{
 await _getIdToken();
 const cur=firebase.auth().currentUser,uid=cur?cur.uid:localStorage.getItem(K('uid'));
 if(!uid)return;
-const path='devices/'+uid+'/'+dev,out=Number(await _fbGetRaw(path+'/out'))||0;
+const path='devices/'+uid+'/'+dev,sp='staffDevices/'+depotKey()+'/'+uid+'/'+dev;
+const out=Math.max(Number(await _fbGetRaw(path+'/out'))||0,Number(await _fbGetRaw(sp+'/out').catch(()=>0))||0);
 // A sign-out this phone has not applied yet always wins, even after an offline sign-in.
 if(out>(Number(localStorage.getItem(K('ack')))||0)){
 if(USER&&USER.username===who){localStorage.setItem(K('ack'),out);bioRemove(who);_tillDrop();_doLogoutNow();showToast('Signed out from another device. Sign in with your password.');}
@@ -8245,12 +8246,33 @@ const rec={user:who,name:await _devName(),seen:{'.sv':'timestamp'}};
 if(out)rec.out=null;
 await _fbSetRaw(path,rec,'PATCH');
 localStorage.setItem(K('uid'),uid);
+await _fbSetRaw(sp,rec,'PATCH').catch(e=>console.warn('Staff phone record',e));
 }catch(e){console.warn('Device check',e);}finally{_devBusy=false;}
 }
 function _devStart(){setTimeout(_devBeat,3000);}
 setInterval(_devBeat,120000);
 addEventListener('online',_devBeat);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)_devBeat();});
+// The Admin's view of staff phones: staffDevices/<depot>/<uid>/<id>.
+function _devStaffCard(){setTimeout(_devStaffList,0);return '<div class="sh">Staff phones</div><div class="card" id="dev-staff">Loading…</div>';}
+async function _devStaffList(){
+if(!document.getElementById('dev-staff')||!USER||USER.role!=='admin')return;
+let html;
+try{
+const rows=[];
+for(const [uid,devs] of Object.entries(await _fbGetRaw('staffDevices/'+depotKey())||{}))
+for(const [id,d] of Object.entries(devs))if(/^[a-f0-9]{24}$/.test(id)&&/^[\w-]{1,128}$/.test(uid)&&d.user!==USER.username)rows.push([uid,id,d]);
+rows.sort((a,b)=>b[2].seen-a[2].seen);
+html=rows.map(([uid,id,d])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0"><div><div style="font-weight:700">${esc(d.user)} · ${esc(d.name)}</div><div style="font-size:14px;color:var(--muted)">${d.out?'Sign-out sent':'Last active '+esc(new Date(d.seen).toLocaleString())}</div></div><button class="btn bo" onclick="_devStaffOut('${uid}','${id}')">Sign out</button></div>`).join('')||'No staff phones recorded yet.';
+}catch(e){const m=String((e&&e.message)||e);html=/HTTP 40[13]/.test(m)?'Permission denied. The staffDevices rules may not be published yet.':'Could not load staff phones. '+esc(m.slice(0,160));}
+const box=document.getElementById('dev-staff');if(box)box.innerHTML=html;
+}
+async function _devStaffOut(uid,id){
+if(!(await _devAskPw())||!USER||USER.role!=='admin')return;
+try{await _fbSetRaw('staffDevices/'+depotKey()+'/'+uid+'/'+id,{out:{'.sv':'timestamp'}},'PATCH');showToast('Sign-out sent.');}
+catch(e){showToast('Could not send. Check your connection.');}
+_devStaffList();
+}
 function _devCard(){setTimeout(_devList,0);return '<div class="sh">Devices</div><div class="card" id="dev-card">Loading…</div>';}
 async function _devList(){
 if(!document.getElementById('dev-card')||!USER)return;
@@ -8258,11 +8280,13 @@ let html;
 try{
 await _devBeat();
 if(!USER)return;
-const uid=firebase.auth().currentUser.uid,me=_devId();
+const cur=firebase.auth().currentUser;
+if(!cur)throw new Error('Sign out, then sign in with your password.');
+const uid=cur.uid,me=_devId();
 const rows=Object.entries(await _fbGetRaw('devices/'+uid)||{}).filter(([id,d])=>/^[a-f0-9]{24}$/.test(id)&&d.user===USER.username).sort((a,b)=>b[1].seen-a[1].seen);
 const others=rows.filter(([id])=>id!==me);
 html=rows.map(([id,d])=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0"><div><div style="font-weight:700">${esc(d.name)}${id===me?' (this device)':''}</div><div style="font-size:14px;color:var(--muted)">${d.out?'Sign-out sent':'Last active '+esc(new Date(d.seen).toLocaleString())}</div></div>${id!==me?`<button class="btn bo" onclick="_devOut('${id}')">Sign out</button>`:''}</div>`).join('')+(others.length>1?'<button class="btn rd" onclick="_devOut()">Sign out all other devices</button>':'')||'No devices recorded yet.';
-}catch(e){console.warn('Device list',e);html='Could not load your devices. Check your connection.';}
+}catch(e){console.warn('Device list',e);const m=String((e&&e.message)||e);html=/HTTP 40[13]/.test(m)?'Could not load your devices: the cloud refused access (permission denied). The device rules may not be published yet.':'Could not load your devices. '+esc(m.slice(0,160));}
 const box=document.getElementById('dev-card');if(box)box.innerHTML=html;
 }
 async function _devAskPw(){
@@ -25901,6 +25925,7 @@ return `<div style="margin-bottom:14px">
 }).join('');
 return `
     ${_devCard()}
+${_devStaffCard()}
 <div class="sh">Login History — All Accounts</div>
     <div class="card">
       <div style="font-size:16px;color:var(--muted);margin-bottom:10px;line-height:1.6">Last 3 sign-ins for every account on this depot, with the IP address each came from. As Admin, use this to spot sign-ins that don't look right.</div>
@@ -26078,7 +26103,7 @@ admin: [
 {id:'sign-in', group:'Account', icon:'lock', label:'Sign-in', desc:'Password, recovery PIN & email, fingerprint, your devices',
 match:['Change Password','Recovery PIN','Recovery Email','Fingerprint Login','Stay Signed In','Devices']},
 {id:'team', group:'Account', icon:'users', label:'Team', desc:'User accounts, role permissions & login history',
-match:['User Accounts','Role Permissions','Login History']},
+match:['User Accounts','Role Permissions','Staff phones','Login History']},
 {id:'my-sites', group:'Account', icon:'store', label:'My Sites', desc:'Add a site, switch between your depots, see each one\'s plan',
 match:['My Sites']},
 {id:'company-billing', group:'Business', icon:'bank', label:'Company & Billing', desc:'Plan, license, company info, branding & policies',
@@ -26410,6 +26435,7 @@ return `
     <div style="height:60px"></div>`;
 }
 const _STGX_SECTIONS = {
+'Staff phones': { t: 'Staff phones', d: 'Where your staff are signed in' },
 'Devices': { t: 'Devices', d: 'Where your account is signed in' },
 'Change Password': { t: 'Change password', d: 'Set a new password for an account' },
 'Recovery PIN': { t: 'Recovery PIN', d: 'Lets the Admin reset a forgotten password' },
@@ -37231,6 +37257,10 @@ res.sort((a,b)=>(b.inTitle?1:0)-(a.inTitle?1:0));
 return res.slice(0,30);
 }
 const WHATS_NEW=[
+{v:'v0.8.28',d:'2026-12-31',t:'Staff phones',r:'a',items:[
+{t:'**Settings**, **Team** lists staff phones and can sign them out.'}]},
+{v:'v0.8.27',d:'2026-12-30',t:'Clearer Devices message',r:'amsc',items:[
+{t:'The Devices list now says why it could not load.'}]},
 {v:'v0.8.26',d:'2026-12-30',t:'Devices list now shows',r:'amsc',items:[
 {t:'Open **Settings**, then **Sign-in**, to see your devices.'}]},
 {v:'v0.8.25',d:'2026-12-30',t:'Tidy the sign-in screen',r:'amsc',items:[
